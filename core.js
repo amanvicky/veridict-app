@@ -1423,7 +1423,7 @@
     const verdictNow = verdict(F);
     const CORE_ALT = new Set(["passport","visa","i94","i797","ead","freshI94",
       "greenCardBack","greenCard","citizenDoc","i485","i20"]);
-    return { findings: F, timeline, verdict: verdictNow, basis, workAuth, i9,
+    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
       alternatives: verdictNow === "ready" ? []
         : missingAlternatives(docs, docs.presentTypes || []).filter(a => CORE_ALT.has(a.type)) };
@@ -1432,6 +1432,28 @@
     if (F.some(f => f.sev === "hold")) return "hold";
     if (F.some(f => f.sev === "review")) return "review";
     return "ready";
+  }
+  // Final conclusion in plain words. RIGHT only when the ready contract is
+  // met (consistent fields + required government evidence matches). WRONG
+  // when a material contradiction/expired/denied hold exists. Everything
+  // else is INSUFFICIENT EVIDENCE — missing, unread (OCR), or unproven
+  // government evidence must never be dressed up as right or wrong.
+  function conclusion(result) {
+    const v = typeof result === "string" ? result : (result || {}).verdict;
+    const F = (result && result.findings) || [];
+    const reasons = sev => F.filter(f => f.sev === sev).slice(0, 3).map(f => f.area + ": " + f.msg);
+    if (v === "ready") return { code: "right", verdict: v,
+      label: "FINAL CONCLUSION: RIGHT — submit",
+      detail: "Documents agree with each other and the required government evidence matches. Submit. (Submission conclusion from the evidence checked, not a government guarantee.)",
+      reasons: reasons("ok") };
+    if (v === "hold") return { code: "wrong", verdict: v,
+      label: "FINAL CONCLUSION: WRONG — do not submit",
+      detail: "A material problem was found: contradiction, expired status, denial, or mismatch against government evidence. Do not submit; get fresh/original copies and re-run.",
+      reasons: reasons("hold") };
+    return { code: "insufficient-evidence", verdict: "review",
+      label: "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — do not submit yet",
+      detail: "Cannot conclude right or wrong yet. Something is missing, unreadable by OCR, or government evidence (fresh CBP / USCIS / CEAC) is not recorded. Complete the items below, then re-run for a right/wrong conclusion.",
+      reasons: reasons("review") };
   }
 
 
@@ -2492,13 +2514,13 @@
   // In-memory only in the app; CSV is the recruiter's own record.
   function batchCsv(rows) {
     const esc = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
-    const head = "candidate,verdict,hold,review,passed,missing,checked_on";
-    return [head, ...(rows || []).map(r => [r.candidate, r.verdict, r.hold,
+    const head = "candidate,conclusion,verdict,hold,review,passed,missing,checked_on";
+    return [head, ...(rows || []).map(r => [r.candidate, r.conclusion || conclusion(r.verdict).code, r.verdict, r.hold,
       r.review, r.passed, (r.missing || []).join("; "), r.checkedOn].map(esc).join(","))].join("\n") + "\n";
   }
   function batchCounts(rows) {
-    const c = { total: (rows || []).length, ready: 0, review: 0, hold: 0 };
-    for (const r of rows || []) if (c[r.verdict] !== undefined) c[r.verdict]++;
+    const c = { total: (rows || []).length, ready: 0, review: 0, hold: 0, right: 0, wrong: 0, insufficientEvidence: 0 };
+    for (const r of rows || []) { if (c[r.verdict] !== undefined) c[r.verdict]++; const cc = r.conclusion || conclusion(r.verdict).code; if (cc === "right") c.right++; else if (cc === "wrong") c.wrong++; else c.insufficientEvidence++; }
     return c;
   }
   const oneLine = v => String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
@@ -2570,6 +2592,8 @@
     const evidence = mismatchTable(docs);
     const lines = [
       "# Client submission packet — Veridict", "",
+      (result.conclusion || conclusion(result)).label,
+      (result.conclusion || conclusion(result)).detail,
       `Verdict: ${result.verdict.toUpperCase()} — submission-readiness, not a legal determination`,
       `Candidate: ${oneLine((docs.candidate || {}).name) || "—"}`,
       `Basis: ${basis}${detectedClass(docs) ? " · " + detectedClass(docs) : ""}`,
@@ -2626,7 +2650,8 @@
       recruiterAttested: !!(docs.recruiterAttested ?? docs.consent),
       candidate: oneLine((docs.candidate || {}).name),
       basis: result.basis || authBasis(docs), statusClass: detectedClass(docs) || "",
-      verdict: result.verdict,
+      verdict: result.verdict, conclusion: (result.conclusion || conclusion(result)).code,
+      conclusionLabel: (result.conclusion || conclusion(result)).label,
       files: (intake.classified || []).map(x => ({ filename: scrubIdentifiers(oneLine(x.filename), docs), type: x.type,
         confidence: x.confidence, sha256: x.sha256 || "" })),
       findings: result.findings.map(f => ({ sev: f.sev, area: f.area,
@@ -2971,7 +2996,7 @@
     }
     return {ok:false,kind:"unknown",reason:"unsupported file type"};
   }
-  const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, parseDate, extractPaste,
+  const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, conclusion, parseDate, extractPaste,
     extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
     redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,

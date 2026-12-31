@@ -213,9 +213,9 @@
   }
 
   const VERDICT_TEXT = {
-    ready: ["READY — submit", "Attestation recorded, standard set for this basis present, fields consistent, required evidence matches."],
-    review: ["REVIEW — resolve the items below first", "Something is missing or unproven. Do not submit on review."],
-    hold: ["HOLD — do not submit", "A material problem was found. Resolve every hold item, then re-run."]
+    ready: ["FINAL CONCLUSION: RIGHT — submit", "Documents agree and required government evidence matches. Submit."],
+    review: ["FINAL CONCLUSION: INSUFFICIENT EVIDENCE — do not submit yet", "Cannot conclude right or wrong yet: missing, unreadable, or government evidence not recorded. Complete items below, re-run."],
+    hold: ["FINAL CONCLUSION: WRONG — do not submit", "Material problem: contradiction, expired, denied, or government mismatch. Get fresh/original copies, re-run."]
   };
   function render(docs, result) {
     lastDocs = docs; lastResult = result;
@@ -226,9 +226,9 @@
     const who = [docs.candidate.name,
       intake ? intake.detectedClass : (docs.visa.class || docs.i94.class || "")]
       .filter(x => x && x !== "Not detected").join(" · ");
-    v.innerHTML = esc(VERDICT_TEXT[result.verdict][0]) +
+    v.innerHTML = esc((result.conclusion && result.conclusion.label) || VERDICT_TEXT[result.verdict][0]) +
       (who ? " · " + esc(who) : "") +
-      "<small>" + esc(VERDICT_TEXT[result.verdict][1]) + "</small>";
+      "<small>" + esc((result.conclusion && result.conclusion.detail) || VERDICT_TEXT[result.verdict][1]) + "</small>";
 
     const n = sev => result.findings.filter(f => f.sev === sev).length;
     const nMiss = intake ? intake.missing.length : 0;
@@ -293,7 +293,7 @@
       result.timeline.map(t =>
         `<tr><td>${esc(t.date)}</td><td>${esc(t.label)}</td><td>${t.daysFromToday < 0 ? "expired " + Math.abs(t.daysFromToday) + " days ago" : "in " + t.daysFromToday + " days"}</td></tr>`).join("");
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = false;
-    $("packetHint").textContent = "Verdict ready to pack: " + result.verdict.toUpperCase() +
+    $("packetHint").textContent = ((result.conclusion && result.conclusion.label) || result.verdict.toUpperCase()) + " · Packet: " +
       ". Packet + audit log carry checker, vendor, version, and hash.";
     renderChecklist();
   }
@@ -327,7 +327,7 @@
     let result;
     try { result = DocTrust.check(docs, today()); }
     catch {
-      result = { verdict: "review", timeline: [], chain: [], alternatives: [],
+      result = { verdict: "review", conclusion: { code: "insufficient-evidence", label: "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — do not submit yet", detail: "Check fault recovered safely; re-run for a right/wrong conclusion." }, timeline: [], chain: [], alternatives: [],
         findings: [{ sev: "review", area: "Check",
           msg: "The check hit a fault and recovered safely. Verdict is REVIEW, never ready, until a clean re-run. Drop the pack again or use Repair under Install & health." }] };
     }
@@ -336,7 +336,7 @@
       lastDocs = docs; lastResult = result;
       $("resultCard").hidden = false;
       $("verdict").className = "verdict review";
-      $("verdict").textContent = "REVIEW — re-run the check";
+      $("verdict").textContent = "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — re-run the check";
       $("status").textContent = "Display recovered. Re-run, or Repair under Install & health.";
     }
     return docs;
@@ -728,7 +728,7 @@
     $("batchCsvBtn").disabled = !batchRows.length;
     el.innerHTML = batchRows.length
       ? `<h3>Batch queue — ${c.total} candidate(s): ${c.ready} ready · ${c.review} review · ${c.hold} hold</h3>` +
-        `<div class="scrollx"><table><tr><th>Candidate</th><th>Verdict</th><th>Hold</th><th>Review</th><th>Missing</th></tr>` +
+        `<div class="scrollx"><table><tr><th>Candidate</th><th>Final conclusion</th><th>Verdict</th><th>Hold</th><th>Review</th><th>Missing</th></tr>` +
         batchRows.map(r => `<tr><td>${esc(r.candidate)}</td><td><b>${esc(r.verdict.toUpperCase())}</b></td><td>${r.hold}</td><td>${r.review}</td><td>${esc((r.missing || []).join(", ") || "—")}</td></tr>`).join("") +
         `</table></div><p class="small">Batch lives in this tab only. Download the CSV before closing. Clear candidate between packs; the batch stays.</p>`
       : "";
@@ -743,7 +743,7 @@
     for (const f of lastResult.findings || []) counts[f.sev === "pass" ? "passed" : f.sev] =
       (counts[f.sev === "pass" ? "passed" : f.sev] || 0) + 1;
     batchRows.push({ candidate: (lastDocs && lastDocs.candidate && lastDocs.candidate.name) || ("Candidate " + (batchRows.length + 1)),
-      verdict: lastResult.verdict, hold: counts.hold || 0, review: counts.review || 0,
+      verdict: lastResult.verdict, conclusion: lastResult.conclusion && lastResult.conclusion.code, hold: counts.hold || 0, review: counts.review || 0,
       passed: counts.passed || 0, missing: (intake && intake.missing) || [], checkedOn: today() });
     renderBatch();
     $("status").textContent = "Added to batch queue (" + batchRows.length + "). Clear candidate for the next pack.";

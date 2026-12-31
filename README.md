@@ -29,3 +29,5 @@ repair. Works offline after the first load, updates itself without reloading
 away a loaded pack, and self-heals: corrupt saved values are quarantined,
 full storage is pruned/retried, faults show a repair path, and a check fault
 falls back to REVIEW, never ready. See `INSTALL.md`.
+
+Final conclusion is plain: **RIGHT — submit** only when documents agree and required government evidence matches; **WRONG — do not submit** on material contradiction/expired/denied/government mismatch; otherwise **INSUFFICIENT EVIDENCE — do not submit yet** (missing, OCR-unreadable, or government evidence not recorded), with the exact items needed to reach right/wrong.
