@@ -227,8 +227,7 @@
     } catch { swState = "unavailable"; }
     rows.push(["Auto-update", swState]);
     rows.push(["Connection", navigator.onLine ? "online" : "offline — checks still run"]);
-    rows.push(["Photo/scan reading (OCR)", "TextDetector" in window
-      ? "on-device OCR available" : "no browser OCR — paste/type fallback, never guessed"]);
+    rows.push(["Photo/scan reading (OCR)", "bundled engine reads scans on this device" + ("TextDetector" in window ? " (browser OCR fast path available)" : "")]);
     rows.push(["Barcode reading", "BarcodeDetector" in window ? "available" : "not in this browser"]);
     rows.push(["Licence verification", window.crypto && crypto.subtle
       ? "WebCrypto available" : "no WebCrypto — premium cannot verify here"]);

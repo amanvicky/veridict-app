@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="veridict-version" content="3.2.0">
 <meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
 <meta name="author" content="Aman Elugam">
@@ -286,7 +286,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <div><b>28</b><span>document types classified — passport to LCA</span></div>
   <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
   <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>128 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+  <div><b>129 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
 </div>
 
 
@@ -390,6 +390,14 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <label>USCIS status recorded<input id="g_uscis" placeholder="Case Was Approved"></label>
     <label>CEAC status recorded<input id="g_ceac" placeholder="Issued"></label>
   </div>
+  <details class="small" style="margin-top:12px"><summary><b>Automatic USCIS check (official Case Status API)</b></summary>
+  <p>USCIS offers an official Case Status API at <a href="https://developer.uscis.gov/" target="_blank" rel="noopener"><b>developer.uscis.gov</b></a>. Production access needs USCIS approval and your credentials must stay on <b>your own backend server</b> — USCIS forbids putting them in a web page. If your agency has that backend, paste its HTTPS endpoint below: Veridict sends only the receipt number, fills the USCIS status automatically, and re-runs the conclusion. No endpoint? Use the egov.uscis.gov check above. CBP and CEAC have no public API, so those stay fresh-copy checks.</p>
+  <div class="grid">
+    <label>Receipt number<input id="uscis_receipt" placeholder="IOE0912345678"></label>
+    <label>Your USCIS API backend endpoint (HTTPS)<input id="uscis_api_url" placeholder="https://your-server.example/uscis-case-status"></label>
+  </div>
+  <div class="row noprint" style="margin-top:10px"><button id="uscisApiBtn" type="button">Check USCIS automatically</button><span id="uscisApiMsg" class="small" role="status"></span></div>
+  </details>
   <div class="row noprint" style="margin-top:14px">
     <button id="run">Re-run check</button>
   </div>
@@ -614,7 +622,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 128 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 129 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -635,8 +643,8 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>128 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
-    <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: browser OCR limits, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>129 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>
 </section>
@@ -647,7 +655,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <div class="grid3">
     <div class="feat"><h3>Cannot prove genuine</h3><p>No public government lookup proves a passport, visa, or Green Card real. Flags are signals, not proof of a fake.</p></div>
     <div class="feat"><h3>Not a legal determination</h3><p>Submission-readiness only. Not Form I-9, not E-Verify, not legal advice. E-Verify stays after hire.</p></div>
-    <div class="feat"><h3>OCR has limits</h3><p>Scans are read on-device only where the browser provides OCR (support is limited). Elsewhere the tool says so and offers paste — it never guesses fields.</p></div>
+    <div class="feat"><h3>OCR has limits</h3><p>Scans are read on this device by a bundled OCR engine (loaded from this site on first use, then cached for offline use) — no document is uploaded to read it. OCR can still misread poor scans, so fields are shown for verification and never guessed.</p></div>
   </div>
 </section>
 

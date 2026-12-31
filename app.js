@@ -364,8 +364,10 @@
       : "Nothing recognized. Check the paste, or type the fields.";
   });
 
-  // On-device OCR only, multi-pass. No third-party script is loaded into a
-  // page that handles identity documents, and no image leaves the device.
+  // On-device OCR only, multi-pass. Fast path: browser TextDetector where it
+  // exists. Otherwise the bundled Tesseract engine (ocr/, Apache-2.0, loaded
+  // from this site only when a scan needs reading) reads the scan in a local
+  // worker. No third-party CDN, and no image leaves the device.
   // Passes: original, upscaled grayscale contrast, threshold. Lines from all
   // passes are merged and de-duplicated; core cleanup fixes number/date
   // confusions. BarcodeDetector reads PDF417/QR payloads the same way.
@@ -397,6 +399,76 @@
     ctx.putImageData(img, 0, 0);
     return canvas;
   }
+
+  // Bundled OCR (Tesseract.js + English traineddata, vendored under ocr/).
+  // Loaded lazily on the first unreadable scan: ~8 MB from this site, then
+  // cached by the service worker for offline use. Documents never upload.
+  let bundledOcrPromise = null, bundledOcrFailed = false;
+  function loadBundledOcr() {
+    if (bundledOcrPromise) return bundledOcrPromise;
+    bundledOcrPromise = (async () => {
+      const base = new URL("ocr/", location.href).href;
+      if (!window.Tesseract) await new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = base + "tesseract.min.js"; s.onload = resolve; s.onerror = reject;
+        document.head.appendChild(s);
+      });
+      const b64 = await (await fetch(base + "eng-data.b64")).text();
+      const bin = atob(b64.trim()), data = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
+      $("status").textContent = "Reading the scan on this device (bundled OCR engine)…";
+      return window.Tesseract.createWorker([{ code: "eng", data }], 1, {
+        workerPath: base + "worker.min.js", corePath: base.replace(/\/$/, ""),
+        cacheMethod: "none", gzip: true
+      });
+    })().catch(e => { bundledOcrFailed = true; bundledOcrPromise = null; throw e; });
+    return bundledOcrPromise;
+  }
+  // Crop to the non-white content box (a card photographed on a page reads
+  // far better cropped + upscaled than as a full page).
+  function contentCrop(bmp) {
+    try {
+      const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const x = c.getContext("2d", { willReadFrequently: true });
+      x.drawImage(bmp, 0, 0, w, h);
+      const px = x.getImageData(0, 0, w, h).data;
+      let x0 = w, y0 = h, x1 = 0, y1 = 0;
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+        const k = (j * w + i) * 4;
+        if (px[k] < 238 || px[k + 1] < 238 || px[k + 2] < 238) {
+          if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j;
+        }
+      }
+      if (x1 <= x0 || y1 <= y0) return null;
+      const pad = 0.02;
+      const rx = Math.max(0, x0 / w - pad), ry = Math.max(0, y0 / h - pad);
+      const rw = Math.min(1 - rx, (x1 - x0) / w + pad * 2), rh = Math.min(1 - ry, (y1 - y0) / h + pad * 2);
+      if (rw > 0.97 && rh > 0.97) return null; // already fills the frame
+      return preprocess(bmp, "contrast", [rx, ry, rw, rh]);
+    } catch { return null; }
+  }
+  async function bundledOcrText(bmp) {
+    try {
+      const worker = await loadBundledOcr();
+      const seen = new Set(), lines = [];
+      const add = t => { for (const line of String(t || "").split(/\r?\n/)) {
+        const key = line.trim().toUpperCase().replace(/\s+/g, " ");
+        if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); } } };
+      const first = await worker.recognize(preprocess(bmp, "contrast"));
+      add(first && first.data && first.data.text);
+      if (lines.join(" ").length < 600) {
+        const crop = contentCrop(bmp);
+        if (crop) { const r = await worker.recognize(crop); add(r && r.data && r.data.text); }
+      }
+      if (lines.join(" ").length < 200) {
+        const r = await worker.recognize(preprocess(bmp, "threshold"));
+        add(r && r.data && r.data.text);
+      }
+      return lines.join("\n");
+    } catch { bundledOcrFailed = true; return ""; }
+  }
   async function ocrTextRaw(bmp) {
     if (!bmp || settings.ocrMode === "off") return "";
     const seen = new Set(), lines = [];
@@ -427,6 +499,14 @@
         if (lines.join(" ").length >= 40) break;
       }
     }
+    if (lines.join(" ").length < 200) {
+      // Browser OCR absent or read too little: bundled engine reads the scan.
+      const bt = await bundledOcrText(bmp);
+      for (const line of bt.split(/\r?\n/)) {
+        const key = line.trim().toUpperCase().replace(/\s+/g, " ");
+        if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); }
+      }
+    }
     return DocTrust.normalizeOcrText(lines.join("\n"));
   }
   async function barcodeTextRaw(bmp) {
@@ -437,7 +517,7 @@
       return codes.map(c => c.rawValue).join("\n");
     } catch { return ""; }
   }
-  const ocrText = bmp => Heal ? Heal.withTimeout(ocrTextRaw(bmp), 20000, "") : ocrTextRaw(bmp);
+  const ocrText = bmp => Heal ? Heal.withTimeout(ocrTextRaw(bmp), 120000, "") : ocrTextRaw(bmp);
   const barcodeText = bmp => Heal ? Heal.withTimeout(barcodeTextRaw(bmp), 6000, "") : barcodeTextRaw(bmp);
   // Scanned PDFs are image-only: pull the embedded JPEG page images out and
   // OCR those, instead of returning no fields for the commonest real pack.
@@ -606,11 +686,11 @@
       `<span class="chip ${x.type === "unknown" ? "unknown" : ""}" title="${esc(x.reasons.join("; "))}">` +
       `${esc(x.label)} · ${esc(x.filename)}</span>`).join("");
     const unread = intake.classified.filter(x => !x.found.length).map(x => x.filename);
-    const ocrMissing = settings.ocrMode !== "off" && !("TextDetector" in window) && unread.length;
+    const ocrMissing = settings.ocrMode !== "off" && bundledOcrFailed && unread.length;
     $("status").textContent =
       `${files.length} file(s) classified. Fields are under “Verify fields”. ` +
       ([...rejected, ...failed].length ? "Skipped: " + [...rejected, ...failed].join(", ") + ". " : "") +
-      (ocrMissing ? "This browser has no on-device OCR, so photos/scans were not read — paste text under “Verify fields” or type the fields. "
+      (ocrMissing ? "The bundled OCR engine could not load, so photos/scans were not read — paste text under “Verify fields” or type the fields. "
         : unread.length ? `No fields read from: ${unread.join(", ")} — check by eye under “Verify fields”. ` : "") +
       "Verify names, dates and numbers before submitting.";
     render(intake.docs, intake.result);
@@ -767,3 +847,23 @@
     } catch { $("shareStatus").textContent = "Copy this link: " + data.url; }
   });
 })();
+
+  // Official USCIS Case Status API via agency backend (credentials never in page)
+  const ub=document.getElementById("uscisApiBtn");
+  if(ub) ub.addEventListener("click", async()=>{
+    const msg=document.getElementById("uscisApiMsg");
+    const receipt=(val("uscis_receipt")||val("n_receipt")||val("e_receipt")||"").replace(/[^A-Za-z0-9]/g,"").toUpperCase();
+    const url=(val("uscis_api_url")||"").trim();
+    if(!/^[A-Z]{3}\d{10}$/.test(receipt)){msg.textContent="Enter a valid 13-character receipt number first.";return;}
+    if(!/^https:\/\//.test(url)){msg.textContent="Paste your HTTPS backend endpoint, or use egov.uscis.gov above.";return;}
+    msg.textContent="Checking USCIS…";
+    try{
+      const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({receiptNumber:receipt})});
+      const d=await r.json();
+      const cs=d.case_status||d.caseStatus||d;
+      const status=cs.current_case_status_text_en||cs.status||cs.caseStatusText||"";
+      if(!r.ok||!status) throw new Error("no status");
+      set("g_uscis",status); msg.textContent="USCIS: "+status+" — conclusion re-run.";
+      document.getElementById("run")?.click();
+    }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
+  });
