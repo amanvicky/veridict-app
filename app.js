@@ -412,6 +412,21 @@
       }
       if (lines.join(" ").length > 900) break; // enough text; skip extra passes
     }
+    if (settings.ocrMode === "enhanced" && lines.join(" ").length < 40) {
+      // Sideways phone photo: try rotated passes before giving up.
+      for (const deg of [90, 270]) {
+        const c = document.createElement("canvas");
+        c.width = bmp.height; c.height = bmp.width;
+        const x = c.getContext("2d");
+        x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180);
+        x.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+        for (const line of (await ocrOnce(c)).split(/\r?\n/)) {
+          const key = line.trim().toUpperCase().replace(/\s+/g, " ");
+          if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); }
+        }
+        if (lines.join(" ").length >= 40) break;
+      }
+    }
     return DocTrust.normalizeOcrText(lines.join("\n"));
   }
   async function barcodeTextRaw(bmp) {
@@ -697,6 +712,51 @@
     location.replace(location.pathname + "?v=" + DocTrust.VERSION);
   }
   // Service worker registration, update checks and repair live in heal.js.
+
+
+  // Government compare + premium batch queue (in-memory only; nothing stored).
+  const batchRows = [];
+  function renderGovCompare(docs) {
+    const el = $("govCompare"); if (!el || !DocTrust.govCompare) return;
+    el.innerHTML = "<tr><th>Field</th><th>Submitted copy</th><th>Government record</th><th>Status</th></tr>" +
+      DocTrust.govCompare(docs).map(r =>
+        `<tr><td>${esc(r.field)}</td><td>${esc(r.submitted)}</td><td>${esc(r.fresh)}</td><td><b>${esc(r.status)}</b></td></tr>`).join("");
+  }
+  function renderBatch() {
+    const el = $("batchOut"); if (!el) return;
+    const c = DocTrust.batchCounts(batchRows);
+    $("batchCsvBtn").disabled = !batchRows.length;
+    el.innerHTML = batchRows.length
+      ? `<h3>Batch queue — ${c.total} candidate(s): ${c.ready} ready · ${c.review} review · ${c.hold} hold</h3>` +
+        `<div class="scrollx"><table><tr><th>Candidate</th><th>Verdict</th><th>Hold</th><th>Review</th><th>Missing</th></tr>` +
+        batchRows.map(r => `<tr><td>${esc(r.candidate)}</td><td><b>${esc(r.verdict.toUpperCase())}</b></td><td>${r.hold}</td><td>${r.review}</td><td>${esc((r.missing || []).join(", ") || "—")}</td></tr>`).join("") +
+        `</table></div><p class="small">Batch lives in this tab only. Download the CSV before closing. Clear candidate between packs; the batch stays.</p>`
+      : "";
+  }
+  const _refresh = refresh;
+  refresh = function () { const d = _refresh(); try { renderGovCompare(d); } catch {} return d; };
+  $("batchBtn").addEventListener("click", async () => {
+    if (!(await requirePremium("auditLog"))) return;
+    refresh();
+    if (!lastResult) return;
+    const counts = { hold: 0, review: 0, passed: 0 };
+    for (const f of lastResult.findings || []) counts[f.sev === "pass" ? "passed" : f.sev] =
+      (counts[f.sev === "pass" ? "passed" : f.sev] || 0) + 1;
+    batchRows.push({ candidate: (lastDocs && lastDocs.candidate && lastDocs.candidate.name) || ("Candidate " + (batchRows.length + 1)),
+      verdict: lastResult.verdict, hold: counts.hold || 0, review: counts.review || 0,
+      passed: counts.passed || 0, missing: (intake && intake.missing) || [], checkedOn: today() });
+    renderBatch();
+    $("status").textContent = "Added to batch queue (" + batchRows.length + "). Clear candidate for the next pack.";
+  });
+  $("batchCsvBtn").addEventListener("click", async () => {
+    if (!(await requirePremium("auditLog"))) return;
+    const blob = new Blob([DocTrust.batchCsv(batchRows)], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = "veridict-batch.csv"; a.click(); URL.revokeObjectURL(a.href);
+  });
+  // Enable batch button once a verdict exists (packet buttons pattern).
+  new MutationObserver(() => { $("batchBtn").disabled = $("packetBtn").disabled; })
+    .observe($("packetBtn"), { attributes: true, attributeFilter: ["disabled"] });
 
   const shareBtn = $("shareBtn");
   if (shareBtn) shareBtn.addEventListener("click", async () => {

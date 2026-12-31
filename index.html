@@ -393,6 +393,9 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <div class="row noprint" style="margin-top:14px">
     <button id="run">Re-run check</button>
   </div>
+  <h3>Government record vs submitted copy</h3>
+  <div class="scrollx"><table id="govCompare"></table></div>
+  <p class="small">Match = same on both. MISMATCH = hold, ask for the original. “Not recorded” keeps the verdict at review.</p>
 </section>
 
 <section class="card" id="packetCard">
@@ -412,8 +415,11 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <button class="ghost" id="auditBtn" disabled>Audit log</button>
     <button class="ghost" id="watchBtn" disabled>Expiry watchlist</button>
     <button class="ghost" id="printBtn" disabled>Print</button>
+    <button class="ghost" id="batchBtn" disabled>Add to batch queue</button>
+    <button class="ghost" id="batchCsvBtn" disabled>Batch CSV</button>
   </div>
   <p class="small" id="packetHint" aria-live="polite">Run a check first. Packet carries the verdict, evidence, and a SHA-256 hash.</p>
+  <div id="batchOut"></div>
 </section>
 
 

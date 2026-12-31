@@ -1922,6 +1922,8 @@
     if (/EMPLOYMENT AUTHORIZATION|I-?766|CARD EXPIRES/.test(t)) add("ead", 5, "EAD fields in text");
     if (/resume|\bcv\b/.test(fn)) add("resume", 5, "filename says resume/CV");
     if (/state ?id|driver|licen[cs]e|\bid\b/.test(fn)) add("stateId", 5, "filename says ID/license");
+    if (/^(california|washington|texas|new york|florida|illinois|georgia|arizona|virginia|colorado|ohio|michigan|pennsylvania|north carolina|new jersey|massachusetts)( \(\d+\))?(\.[a-z0-9]+)?$/.test(fn.trim()))
+      add("stateId", 4, "filename is a US state name (state ID scan)");
     if (/IDENTIFICATION CARD|DRIVER LICEN[CS]E|FEDERAL LIMITS APPLY|REAL ID/.test(t)) add("stateId", 6, "state ID wording in text");
     if (/ANSI|AAMVA|PDF417/.test(t) || /\nDCS[^\n]*\nDAC/.test(t)) add("stateId", 8, "AAMVA barcode payload in text");
     if (/\bLIC#|\b4D LIC|\b4B EXP/.test(t)) add("stateId", 4, "license fields in text");
@@ -2452,7 +2454,52 @@
     t = t.replace(/\b([HLO])\s*-?\s*([12])\s*-?\s*([AB])\b/g, "$1-$2$3");
     t = t.replace(/\bH\s*-?\s*1\s*-?\s*B\b/g, "H-1B").replace(/\bH\s*-?\s*4\b/g, "H-4");
     t = t.replace(/([A-Z0-9<]{20,})/g, m => /</.test(m) ? m.replace(/ /g, "") : m);
+    // Label spellings OCR mangles on real scans, and spaced EAD category.
+    t = t.replace(/\bADMIT\s*UNT[IL1]L\b/gi, "ADMIT UNTIL")
+      .replace(/\bCLASS\s+OF\s+ADM[IL1]SS[IL1]ON\b/gi, "CLASS OF ADMISSION")
+      .replace(/\bARR[IL1]VAL\s*\/\s*DEPARTURE\b/gi, "ARRIVAL/DEPARTURE")
+      .replace(/\bEMPLOYMENT\s+AUTH[O0]R[IL1]ZAT[IL1]ON\b/gi, "EMPLOYMENT AUTHORIZATION")
+      .replace(/\bDR[IL1]VER\s+L[IL1]CEN[CS]E\b/gi, "DRIVER LICENSE")
+      .replace(/\(\s*([A-Z])\s*\)\s*\(\s*(\d{1,2})\s*\)/g, "($1)($2)")
+      .replace(/\bCATEGORY\s*[:\-]?\s*\(?([A-Z])\)?\s*\(?(\d{2})\)?\b/gi, "Category ($1)($2)")
+      .replace(/\b10E(\d{10})\b/g, "IOE$1")
+      .replace(/\b1-?94\b/g, "I-94");
     return t;
+  }
+
+  // Submitted copy vs fresh government record, side by side. Identifiers
+  // masked; status is match / mismatch / not recorded — never guessed.
+  function govCompare(docs) {
+    docs = docs || {};
+    const i = docs.i94 || {}, fr = docs.freshI94 || {}, gov = docs.gov || {};
+    const row = (field, sub, fresh, masked) => {
+      const a = String(sub || "").trim(), b = String(fresh || "").trim();
+      const norm = v => v.toUpperCase().replace(/[\s-]/g, "");
+      return { field, submitted: masked && a ? mask(a) : a || "—",
+        fresh: masked && b ? mask(b) : b || "—",
+        status: !a || !b ? "not recorded" : norm(a) === norm(b) ? "match" : "MISMATCH" };
+    };
+    return [row("Class of admission", i.class, fr.class),
+      row("Admit until", i.admitUntil, fr.admitUntil),
+      row("Passport number", i.passportNo, fr.passportNo, true),
+      row("Admission number", i.admissionNo, fr.admissionNo, true),
+      { field: "USCIS case status", submitted: "—", fresh: gov.uscisStatus || "—",
+        status: gov.uscisStatus ? "recorded" : "not recorded" },
+      { field: "CEAC visa status", submitted: "—", fresh: gov.ceacStatus || "—",
+        status: gov.ceacStatus ? "recorded" : "not recorded" }];
+  }
+  // Premium batch queue: one row per candidate checked this session.
+  // In-memory only in the app; CSV is the recruiter's own record.
+  function batchCsv(rows) {
+    const esc = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+    const head = "candidate,verdict,hold,review,passed,missing,checked_on";
+    return [head, ...(rows || []).map(r => [r.candidate, r.verdict, r.hold,
+      r.review, r.passed, (r.missing || []).join("; "), r.checkedOn].map(esc).join(","))].join("\n") + "\n";
+  }
+  function batchCounts(rows) {
+    const c = { total: (rows || []).length, ready: 0, review: 0, hold: 0 };
+    for (const r of rows || []) if (c[r.verdict] !== undefined) c[r.verdict]++;
+    return c;
   }
   const oneLine = v => String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
   function packetMeta(docs, intake, dateStr) {
@@ -2930,7 +2977,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, batchCsv, batchCounts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
