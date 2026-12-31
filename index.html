@@ -371,8 +371,32 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 </section>
 
 
+<section class="card" id="step3">
+  <p class="step">Government website check · do this before READY</p>
+  <h2>Check on the official government websites</h2>
+  <p class="small"><b>Veridict cannot log in or scrape government sites for you</b> — they require a human and sometimes a CAPTCHA. Do these 3 checks, then drop the fresh printout back above or type only the result fields below and press <b>Re-run check</b>. Veridict then compares government record vs submitted documents. A mismatch = HOLD.</p>
+  <ol class="small" style="line-height:1.7;padding-left:20px">
+    <li><b>CBP I-94 (most important):</b> open <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener"><b>i94.cbp.dhs.gov</b></a> → <b>Get Most Recent I-94</b> → enter name, date of birth, passport number and issuing country from the pack → download/print the fresh I-94 → drop it in Step 1, or fill class / admit-until / passport / admission number below.</li>
+    <li><b>USCIS case status:</b> open <a href="https://egov.uscis.gov/" target="_blank" rel="noopener"><b>egov.uscis.gov</b></a> → enter the receipt number from the I-797 → copy the exact status wording below (example: “Case Was Approved”).</li>
+    <li><b>CEAC visa status:</b> open <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener"><b>ceac.state.gov</b></a> → choose the visa location → enter the application / DS-160 ID → record the result below (example: “Issued”). CEAC proves the visa application, not current stay — CBP controls stay.</li>
+  </ol>
+  <p class="small"><b>No government result recorded = stays REVIEW, never READY</b> for a work-visa pack. Never enter candidate passwords. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> is only after hire, through the employer.</p>
+    <div class="grid">
+    <label>Fresh CBP I-94 — class<input id="f_class" placeholder="H-1B"></label>
+    <label>Admit until<input id="f_until" type="date"></label>
+    <label>Passport number<input id="f_passport"></label>
+    <label>Admission number<input id="f_admission"></label>
+    <label>Retrieved on<input id="f_on" type="date"></label>
+    <label>USCIS status recorded<input id="g_uscis" placeholder="Case Was Approved"></label>
+    <label>CEAC status recorded<input id="g_ceac" placeholder="Issued"></label>
+  </div>
+  <div class="row noprint" style="margin-top:14px">
+    <button id="run">Re-run check</button>
+  </div>
+</section>
+
 <section class="card" id="packetCard">
-  <p class="step">Step 3 · Packet</p>
+  <p class="step">Step 4 · Packet</p>
   <h2>Client packet</h2>
   <div class="grid">
     <label>Checked by
@@ -415,26 +439,6 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <p class="small" id="licStatus" aria-live="polite">Free plan active.</p>
 </section>
 
-<details class="card" id="step3">
-  <summary>Fresh official records — CBP / USCIS / CEAC</summary>
-    <div class="grid">
-    <label>Fresh CBP I-94 — class<input id="f_class" placeholder="H-1B"></label>
-    <label>Admit until<input id="f_until" type="date"></label>
-    <label>Passport number<input id="f_passport"></label>
-    <label>Admission number<input id="f_admission"></label>
-    <label>Retrieved on<input id="f_on" type="date"></label>
-    <label>USCIS status recorded<input id="g_uscis" placeholder="Case Was Approved"></label>
-    <label>CEAC status recorded<input id="g_ceac" placeholder="Issued"></label>
-  </div>
-  <div class="row noprint" style="margin-top:14px">
-    <button id="run">Re-run check</button>
-  </div>
-  <p class="small">Official checks:
-    <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a> ·
-    <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS status</a> ·
-    <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a> ·
-    <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify (after hire)</a></p>
-</details>
 
 <details class="card" id="advanced">
   <summary>Verify fields</summary>
