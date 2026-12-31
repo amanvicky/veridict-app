@@ -1,0 +1,2936 @@
+// Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
+// Veridict core v3.1.0 — document verification for one recruiter, before client submission.
+// Trust nobody: assume a document may be fake or unauthorized until independent
+// traces agree. Documents supplied for verification are the consent to verify;
+// the only attestation is the recruiter's, recorded on the packet/audit log.
+// Pure functions. No network, no storage. Runs in the browser and in Node (tests).
+//
+// Verdict contract:
+//   hold   — a material problem: edited-looking mismatch against fresh government
+//            evidence, expired status, denied case, no recruiter attestation.
+//   review — something is missing or unproven. Resolve it, then re-run.
+//   ready  — recruiter attestation recorded, standard document set for the candidate's basis
+//            present and consistent. Work-visa: fresh CBP I-94 matches, stay
+//            covers assignment. Green Card / US citizen: work authorization
+//            does not expire with the card or passport; see check() branches.
+// File-format signals (editor traces, re-saves) are review, never hold: they are
+// reasons to ask for the original, not proof of a fake.
+(function (root) {
+  "use strict";
+  const VERSION = "3.1.0";
+  const RULES_REVIEWED = "2026-12-31";
+
+  const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const nameTokens = s => (s || "").toString().toUpperCase().replace(/[^A-Z ]/g, " ").split(/\s+/).filter(Boolean);
+  function mask(v, keep = 4) {
+    v = (v || "").toString();
+    if (!v) return "—";
+    if (v.length <= keep) return "•".repeat(v.length);
+    return "•".repeat(Math.max(3, v.length - keep)) + v.slice(-keep);
+  }
+  // Strict calendar date. "2028-02-30" is invalid, not 1 March.
+  function d(s) {
+    if (!s || typeof s !== "string") return null;
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return (dt.getUTCFullYear() === +m[1] && dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[3]) ? dt : null;
+  }
+  const days = (a, b) => Math.round((b - a) / 86400000);
+  const isDS = s => norm(s) === "DS"; // F-1 "duration of status" admit-until
+
+  // ---- Passport MRZ (ICAO 9303, TD3: two lines of 44) ----
+  function checkDigit(str) {
+    const w = [7, 3, 1]; let sum = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str[i]; let v;
+      if (c >= "0" && c <= "9") v = c.charCodeAt(0) - 48;
+      else if (c >= "A" && c <= "Z") v = c.charCodeAt(0) - 55;
+      else if (c === "<") v = 0;
+      else return null;
+      sum += v * w[i % 3];
+    }
+    return String(sum % 10);
+  }
+  function parseMRZ(text) {
+    const out = { ok: false, fields: {}, checks: [], findings: [] };
+    let lines = (text || "").toUpperCase().split(/\r?\n/).map(x => x.replace(/\s+/g, "")).filter(Boolean);
+    if (lines.length === 1 && lines[0].length === 88) lines = [lines[0].slice(0, 44), lines[0].slice(44)];
+    if (lines.length < 2 || lines[0].length !== 44 || lines[1].length !== 44) {
+      out.findings.push({ sev: "review", area: "MRZ", msg: "MRZ is not two 44-character lines. Paste both lines from the passport photo page, exactly as printed." });
+      return out;
+    }
+    const [l1, l2] = lines;
+    const name = l1.slice(5).split("<<");
+    out.fields = {
+      type: l1.slice(0, 2).replace(/</g, ""), issuing: l1.slice(2, 5).replace(/</g, ""),
+      surname: (name[0] || "").replace(/</g, " ").trim(), given: (name[1] || "").replace(/</g, " ").trim(),
+      passportNo: l2.slice(0, 9).replace(/</g, ""), nationality: l2.slice(10, 13).replace(/</g, ""),
+      dob: l2.slice(13, 19), sex: l2[20], expiry: l2.slice(21, 27),
+      personalNo: l2.slice(28, 42).replace(/</g, "")
+    };
+    const tests = [
+      ["passport number", l2.slice(0, 9), l2[9]],
+      ["date of birth", l2.slice(13, 19), l2[19]],
+      ["expiry", l2.slice(21, 27), l2[27]],
+      ["composite", l2.slice(0, 10) + l2.slice(13, 20) + l2.slice(21, 43), l2[43]]
+    ];
+    // Personal-number field is optional: all filler with a filler (or 0) check
+    // character is valid ICAO usage, not an edit.
+    const personal = l2.slice(28, 42);
+    if (!/^<+$/.test(personal)) tests.splice(3, 0, ["personal number", personal, l2[42]]);
+    else out.checks.push({ label: "personal number (unused)", pass: l2[42] === "<" || l2[42] === "0" });
+    for (const [label, data, given] of tests) {
+      const pass = checkDigit(data) === given;
+      out.checks.push({ label, pass });
+      if (!pass) out.findings.push({ sev: "hold", area: "MRZ", msg: `MRZ check digit fails for ${label}. A retyped or edited MRZ often breaks this. Ask for a fresh scan of the photo page.` });
+    }
+    out.ok = out.checks.every(c => c.pass);
+    if (out.ok) out.findings.push({ sev: "ok", area: "MRZ", msg: "All MRZ check digits pass. That proves internal consistency only, not that the passport is genuine." });
+    return out;
+  }
+
+
+  // ---- Card MRZ (ICAO TD1: three lines of 30) — back of a Green Card
+  // (Form I-551) and of a US passport card. Same check-digit idea as TD3.
+  function parseCardMRZ(text) {
+    const out = { ok: false, fields: {}, checks: [], findings: [] };
+    let lines = (text || "").toUpperCase().split(/\r?\n/).map(x => x.replace(/\s+/g, "")).filter(Boolean);
+    if (lines.length === 1 && lines[0].length === 90)
+      lines = [lines[0].slice(0, 30), lines[0].slice(30, 60), lines[0].slice(60)];
+    if (lines.length < 3 || lines.some(l => l.length !== 30)) {
+      out.findings.push({ sev: "review", area: "Card MRZ", msg: "Card MRZ is not three 30-character lines. Paste all three lines from the back of the card, exactly as printed." });
+      return out;
+    }
+    const [l1, l2, l3] = lines;
+    const name = l3.split("<<");
+    out.fields = {
+      type: l1.slice(0, 2).replace(/</g, ""), issuing: l1.slice(2, 5).replace(/</g, ""),
+      cardNo: l1.slice(5, 14).replace(/</g, ""), dob: l2.slice(0, 6), sex: l2[7],
+      expiry: l2.slice(8, 14), nationality: l2.slice(15, 18).replace(/</g, ""),
+      surname: (name[0] || "").replace(/</g, " ").trim(), given: (name[1] || "").replace(/</g, " ").trim()
+    };
+    const tests = [
+      ["card number", l1.slice(5, 14), l1[14]],
+      ["date of birth", l2.slice(0, 6), l2[6]],
+      ["expiry", l2.slice(8, 14), l2[14]],
+      ["composite", l1.slice(5, 30) + l2.slice(0, 7) + l2.slice(8, 15) + l2.slice(18, 29), l2[29]]
+    ];
+    for (const [label, data, given] of tests) {
+      const pass = checkDigit(data) === given;
+      out.checks.push({ label, pass });
+      if (!pass) out.findings.push({ sev: "hold", area: "Card MRZ", msg: `Card MRZ check digit fails for ${label}. A retyped or edited card back often breaks this. Ask for a fresh scan of both sides.` });
+    }
+    out.ok = out.checks.every(c => c.pass);
+    if (out.ok) out.findings.push({ sev: "ok", area: "Card MRZ", msg: "All card MRZ check digits pass. Internal consistency only, not proof the card is genuine." });
+    return out;
+  }
+  const findCardMRZ = t => {
+    const m = (t || "").toUpperCase().match(/[A-Z][A-Z<][A-Z<]{3}[A-Z0-9<]{25}\s*\n[0-9]{6}[0-9<][MF<][0-9]{6}[0-9<][A-Z<]{3}[A-Z0-9<]{11}\s*\n[A-Z<]{30}/);
+    return m ? m[0].replace(/\s*\n\s*/g, "\n") : "";
+  };
+
+  // ---- Work-authorization basis ----
+  // Most candidates here are one of three kinds, and the checks differ:
+  // work visa (employer-specific, expires), Green Card (unrestricted; the
+  // card expires, permanent-resident status does not — conditional residence
+  // is the exception), US citizen (unrestricted; citizenship does not expire
+  // with a passport). Forcing a Green Card holder through visa/I-94 logic
+  // produces false reviews, so the basis is detected first.
+  function authBasis(docs) {
+    docs = docs || {};
+    const explicit = norm(docs.basis || (docs.candidate || {}).basis || "");
+    if (["GREENCARD", "LPR", "PERMANENTRESIDENT", "GC"].includes(explicit)) return "green-card";
+    if (["USCITIZEN", "CITIZEN", "USC", "USCITEZEN"].includes(explicit)) return "us-citizen";
+    if (["WORKVISA", "VISA", "EAD", "NONIMMIGRANT"].includes(explicit)) return "work-visa";
+    const gc = docs.greenCard || {}, uc = docs.usCitizen || {}, p = docs.passport || {};
+    if (uc.docType || uc.certificateNo || uc.placeOfBirth || uc.naturalizationDate ||
+        norm(p.issuing) === "USA" || norm(p.nationality) === "USA" ||
+        /P<USA/.test((p.mrz || "").toUpperCase())) return "us-citizen";
+    if (gc.aNumber || gc.category || gc.residentSince || gc.cardExpires || gc.mrz) return "green-card";
+    return "work-visa";
+  }
+  const isConditionalCategory = cat => /^(CR|CX|C5[12])/.test(norm(cat));
+  const EAD_CATEGORIES = {
+    A03: "refugee", A04: "paroled as refugee", A05: "asylee (granted asylum)",
+    A07: "N-8/N-9 family member", A08: "citizen of Micronesia, Marshall Islands or Palau",
+    A09: "K-3/K-4", A10: "withholding of removal granted", A12: "Temporary Protected Status granted",
+    A17: "spouse of E nonimmigrant (E-1S/E-2S/E-3S)", A18: "spouse of L-1 (L-2/L-2S)",
+    C03: "F-1 student (OPT)", C03A: "F-1 pre-completion OPT", C03B: "F-1 post-completion OPT",
+    C03C: "F-1 STEM OPT", C08: "asylum application pending",
+    C09: "adjustment of status pending (I-485)", C10: "cancellation of removal / NACARA",
+    C14: "deferred action", C16: "creation of record (registry)", C19: "Temporary Protected Status",
+    C20: "legalization (INA 245A)", C22: "legalization (INA 210)", C24: "LIFE Act",
+    C25: "T-visa family", C26: "spouse of H-1B (H-4 EAD)", C31: "VAWA self-petitioner",
+    C33: "DACA deferred action", C36: "spouse/child of CNMI investor"
+  };
+  // Employer names differ in punctuation and suffixes, not in substance.
+  function employerMatch(a, b) {
+    const stop = new Set(["INC", "LLC", "CORP", "CORPORATION", "COMPANY", "CO", "LTD", "THE", "AND"]);
+    const tok = s => nameTokens(s).filter(x => !stop.has(x));
+    const x = tok(a), y = tok(b);
+    if (!x.length || !y.length) return null;
+    return x.some(t => y.includes(t)) && y.some(t => x.includes(t));
+  }
+  function workAuthorization(docs, todayStr) {
+    const basis = authBasis(docs);
+    const gc = docs.greenCard || {}, e = docs.ead || {}, n = docs.i797 || {}, i = docs.i94 || {};
+    if (basis === "us-citizen")
+      return { basis, unrestricted: true, employerSpecific: false, expires: "",
+        label: "US citizen — authorized to work for any employer; citizenship does not expire" };
+    if (basis === "green-card") {
+      const cond = isConditionalCategory(gc.category);
+      return { basis, unrestricted: true, employerSpecific: false,
+        expires: cond ? (gc.cardExpires || "") : "",
+        label: cond
+          ? "Conditional permanent resident — any employer, but conditions must be removed (I-751/I-829) before the card date"
+          : "Lawful permanent resident — authorized to work for any employer; status does not expire with the card" };
+    }
+    if (e.validTo && ["C09", "C08", "A03", "A05", "A10", "A12", "C19", "C33"].includes(normalizeCategory(e.category)))
+      return { basis, unrestricted: true, employerSpecific: false, expires: e.validTo,
+        label: `EAD category ${normalizeCategory(e.category)} (${EAD_CATEGORIES[normalizeCategory(e.category)] || "see card"}) — any employer until the card date` };
+    return { basis, unrestricted: false, employerSpecific: true,
+      expires: (docs.freshI94 || {}).admitUntil || i.admitUntil || n.validTo || e.validTo || "",
+      label: "Employer-specific status — authorized only for the petitioner/employer on the approval, until the admit-until / petition date" };
+  }
+  // Form I-9 guidance only. The employee chooses what to present: one List A,
+  // or one List B plus one List C. An employer must not specify or demand a
+  // particular document, and I-9 is completed after hire, never to pre-screen.
+  function i9Guidance(docs, todayStr) {
+    const today = d(todayStr) || new Date();
+    const unexpired = s => { const dt = d(s); return dt && dt >= today; };
+    const basis = authBasis(docs);
+    const p = docs.passport || {}, gc = docs.greenCard || {}, uc = docs.usCitizen || {},
+      e = docs.ead || {}, sid = docs.stateId || {}, ss = docs.socialSecurity || {};
+    const listA = [], listB = [], listC = [];
+    if (basis === "us-citizen" && (uc.docType === "passport" || uc.docType === "passportCard" || norm(p.issuing) === "USA") &&
+        unexpired(uc.expiry || p.expiry))
+      listA.push(uc.docType === "passportCard" ? "US passport card" : "US passport");
+    if (basis === "green-card" && (unexpired(gc.cardExpires) || gcExtensionEvidence(docs) || gc.noExpiry))
+      listA.push("Permanent Resident Card (Form I-551)" + (gcExtensionEvidence(docs) ? " with extension receipt" : ""));
+    if (unexpired(e.validTo)) listA.push("Employment Authorization Document (Form I-766)");
+    if (basis === "work-visa" && p.number && (docs.i94 || {}).admitUntil)
+      listA.push("Foreign passport with I-94 showing work authorization for a specific employer");
+    if (unexpired(sid.expiry)) listB.push("State driver's license / ID card");
+    if (uc.docType === "birthCertificate" || uc.docType === "crba")
+      listC.push(uc.docType === "crba" ? "Consular Report of Birth Abroad (FS-240)" : "Original/certified US birth certificate");
+    if (ss.unrestricted && !/VALID FOR WORK ONLY|NOT VALID FOR EMPLOYMENT/i.test(ss.legend || ""))
+      listC.push("Social Security card without a work restriction");
+    return { listA, listB, listC, satisfied: listA.length > 0 || (listB.length > 0 && listC.length > 0),
+      note: "Form I-9 is after hire: the employee chooses one List A document, or one List B plus one List C. " +
+        "Do not specify or demand a particular document (not a Green Card, passport, birth certificate or naturalization certificate), " +
+        "and do not use I-9/E-Verify to pre-screen." };
+  }
+
+
+  // ---- Connecting documents ----
+  // The core set proves status; connecting documents prove the story around
+  // it: petition (I-129) and LCA behind an H-1B approval, I-140/I-485/I-765/
+  // I-131 in a Green Card process, I-539 for dependents, I-90/I-751/I-829
+  // receipts behind a card, DS-160 behind a visa, I-20/SEVIS behind F-1,
+  // SSN card (List C only when unrestricted), driver-license barcode,
+  // resume/offer/paystub/W-2 employer history, CBP travel history.
+  // Employer differences here are review, never hold: people change jobs,
+  // staffing layers differ, an offer is for the future. Amounts and SSN
+  // numbers are never extracted or stored.
+  const CONNECTING = ["i129","lca","i140","i485","i765","i131","i539","i90","i751","i829",
+    "ds160","i20","socialSecurity","offerLetter","paystub","w2","travelHistory"];
+  const CONNECTING_LABELS = { i129: "I-129 petition", lca: "LCA (ETA Form 9035)",
+    i140: "I-140 immigrant petition", i485: "I-485 adjustment application",
+    i765: "I-765 EAD application/receipt", i131: "I-131 advance parole / travel document",
+    i539: "I-539 extension/change of status", i90: "I-90 Green Card renewal receipt",
+    i751: "I-751 removal-of-conditions receipt", i829: "I-829 investor removal-of-conditions receipt",
+    ds160: "DS-160 confirmation", i20: "I-20 / SEVIS record",
+    socialSecurity: "Social Security card", offerLetter: "Offer letter",
+    paystub: "Paystub (redacted)", w2: "W-2 (redacted)", travelHistory: "CBP travel history" };
+  const gcExtensionEvidence = docs => {
+    const gc = (docs || {}).greenCard || {};
+    return gc.extensionReceipt || ((docs || {}).i90 || {}).receipt ||
+      ((docs || {}).i751 || {}).receipt || ((docs || {}).i829 || {}).receipt || "";
+  };
+  function connectingFindings(docs, today, basis, clsK) {
+    const F = [], c = docs.candidate || {}, n = docs.i797 || {}, e = docs.ead || {},
+      gc = docs.greenCard || {}, base = nameTokens(c.name);
+    const get = k => docs[k] || {};
+    const present = CONNECTING.filter(k => Object.values(get(k)).some(v => v !== "" && v != null && v !== false));
+    for (const k of present) {
+      const doc = get(k), label = CONNECTING_LABELS[k];
+      if (doc.name && base.length) {
+        const t = nameTokens(doc.name), overlap = t.filter(x => base.includes(x)).length;
+        if (!overlap) F.push({ sev: "hold", area: label, msg: `! Name on ${label} is "${doc.name}", sharing no part with candidate name "${c.name}". Wrong person's document or an edit.` });
+        else if (!(t.length === base.length && t.every(x => base.includes(x))))
+          F.push({ sev: "review", area: label, msg: `Name on ${label} is "${doc.name}", candidate name is "${c.name}". Confirm middle name / spelling.` });
+      }
+      if (doc.receipt && !/^[A-Z]{3}\d{10}$/.test(norm(doc.receipt)))
+        F.push({ sev: "review", area: label, msg: `Receipt number "${mask(doc.receipt)}" on ${label} is not the usual 3 letters + 10 digits. Re-read it.` });
+      if (doc.validFrom && doc.validTo && d(doc.validFrom) && d(doc.validTo) && d(doc.validFrom) > d(doc.validTo))
+        F.push({ sev: "hold", area: label, msg: `! ${label} valid-from ${doc.validFrom} is after valid-to ${doc.validTo}. Internally impossible.` });
+    }
+    // Employer story: petitioner / submitting employer against every
+    // connecting employer mention. Differences are questions, not holds.
+    const anchor = n.employer || c.submittingEmployer || "";
+    const employers = [["I-129 petitioner", get("i129").employer], ["LCA employer", get("lca").employer],
+      ["I-140 petitioner", get("i140").employer], ["resume employer", (docs.resume || {}).employer],
+      ["offer-letter employer", get("offerLetter").employer], ["paystub employer", get("paystub").employer],
+      ["W-2 employer", get("w2").employer]].filter(x => x[1]);
+    for (const [where, emp] of employers) {
+      if (anchor && employerMatch(emp, anchor))
+        F.push({ sev: "ok", area: "Employer chain", msg: `${where} (${emp}) matches ${n.employer ? "the I-797 petitioner" : "the submitting employer"}.` });
+      else if (anchor)
+        F.push({ sev: "review", area: "Employer chain", msg: `${where} is ${emp}, which does not match ${n.employer ? "I-797 petitioner " + n.employer : "submitting employer " + anchor}. Job change, staffing layer, or future offer can explain this — confirm the timeline before submitting.` });
+    }
+    const lca = get("lca"), i129 = get("i129");
+    if (lca.caseNumber && !/^[A-Z]-\d{3}-\d{5}-\d{6}$|^\d{15}$/.test(norm(lca.caseNumber).replace(/(\w)(\d{3})(\d{5})(\d{6})/, "$1-$2-$3-$4")))
+      F.push({ sev: "review", area: "LCA", msg: `LCA case number "${mask(lca.caseNumber)}" does not look like a DOL case number (for example I-200-12345-123456). Re-read it.` });
+    if (lca.validTo && (i129.validFrom || n.validFrom) && d(lca.validTo) && d(i129.validFrom || n.validFrom) &&
+        d(lca.validTo) < d(i129.validFrom || n.validFrom))
+      F.push({ sev: "review", area: "LCA", msg: `! LCA validity ends ${lca.validTo}, before the petition period starts ${i129.validFrom || n.validFrom}. Wrong LCA, or a date was edited.` });
+    if (clsK === "H1B" && present.includes("i129") && !present.includes("lca"))
+      F.push({ sev: "review", area: "LCA", msg: "I-129 is in the set but no certified LCA is. An H-1B petition rests on a certified LCA for the worksite and wage; ask for it." });
+    const i140 = get("i140"), i485 = get("i485"), i765 = get("i765"), i131 = get("i131");
+    if (i140.priorityDate && d(i140.priorityDate) && d(i140.priorityDate) > today)
+      F.push({ sev: "review", area: "I-140", msg: `! I-140 priority date ${i140.priorityDate} is in the future. A date was edited or misread.` });
+    if (i140.priorityDate && i485.receivedDate && d(i140.priorityDate) && d(i485.receivedDate) &&
+        d(i485.receivedDate) < d(i140.priorityDate))
+      F.push({ sev: "review", area: "I-485", msg: `I-485 received ${i485.receivedDate} is before the I-140 priority date ${i140.priorityDate}. Concurrent filing and cross-chargeability can explain some cases; verify both dates.` });
+    if (present.includes("i485"))
+      F.push({ sev: "review", area: "I-485", msg: "I-485 adjustment is in the set. A pending I-485 alone does not authorize work or travel: work needs the C09 EAD, travel needs advance parole (I-131) or a valid visa/status route. Confirm which the candidate holds." });
+    if (normalizeCategory(e.category) === "C09" && !present.includes("i485"))
+      F.push({ sev: "review", area: "I-485", msg: "EAD category is C09 (adjustment pending) but no I-485 receipt is in the set. Ask for the I-485 receipt notice tying the EAD to a pending case." });
+    if (i765.category && e.category && normalizeCategory(i765.category) !== normalizeCategory(e.category))
+      F.push({ sev: "review", area: "I-765", msg: `! I-765 category ${normalizeCategory(i765.category)} differs from EAD card category ${normalizeCategory(e.category)}. One was misread or belongs to another filing.` });
+    if (present.includes("i765") && !e.validTo)
+      F.push({ sev: "review", area: "I-765", msg: "I-765 receipt is in the set but no EAD card. A receipt is not work authorization; a renewal receipt auto-extends only some categories and only with the expired card in the same category. Verify before submitting." });
+    if (i131.validTo && d(i131.validTo) && d(i131.validTo) < today)
+      F.push({ sev: "review", area: "I-131", msg: `Advance parole / travel document expired ${i131.validTo}. Travel on an expired AP can abandon a pending I-485; the candidate needs immigration advice before travelling.` });
+    const i539 = get("i539");
+    if (present.includes("i539") && ["H4","L2","L2S","O3","TD","F2"].includes(classKey(i539.class || "")))
+      F.push({ sev: "review", area: "I-539", msg: `I-539 is for dependent class ${i539.class}. Dependent status alone does not authorize work (H-4 needs C26 EAD; L-2S needs the I-94 to print L-2S).` });
+    for (const k of ["i90","i751","i829"]) if (present.includes(k))
+      F.push({ sev: "ok", area: CONNECTING_LABELS[k], msg: `${CONNECTING_LABELS[k]} in the set${get(k).receipt ? " (receipt " + mask(get(k).receipt) + ")" : ""}. Keep it with the card; check the extension period printed on the notice.` });
+    const ds = get("ds160");
+    if (ds.applicationId && !/^AA[0-9A-Z]{8}$/.test(norm(ds.applicationId)))
+      F.push({ sev: "review", area: "DS-160", msg: `DS-160 application ID "${mask(ds.applicationId)}" does not look like the usual AA + 8 characters. Re-read the confirmation page.` });
+    else if (present.includes("ds160"))
+      F.push({ sev: "ok", area: "DS-160", msg: "DS-160 confirmation in the set. It proves a visa application was submitted, not that a visa was issued or that stay is valid." });
+    const i20 = get("i20");
+    if (present.includes("i20") && clsK && clsK !== "F1" && basis === "work-visa")
+      F.push({ sev: "review", area: "I-20", msg: `I-20/SEVIS record is in the set but the detected class is ${clsK}, not F-1. Old student record, or wrong document — confirm the current status controls.` });
+    if (i20.sevisId && !/^N\d{10}$/.test(norm(i20.sevisId)))
+      F.push({ sev: "review", area: "I-20", msg: `SEVIS ID "${mask(i20.sevisId)}" does not look like N + 10 digits. Re-read the I-20.` });
+    if (i20.programEnd && e.validTo && normalizeCategory(e.category).startsWith("C03") &&
+        d(i20.programEnd) && d(e.validTo) && d(e.validTo) < d(i20.programEnd))
+      F.push({ sev: "review", area: "I-20", msg: `OPT EAD ends ${e.validTo}, before the I-20 program end ${i20.programEnd}. Confirm OPT/STEM dates with the DSO record; the EAD date controls work.` });
+    const ss = get("socialSecurity");
+    if (present.includes("socialSecurity")) {
+      if (/NOT VALID FOR EMPLOYMENT/i.test(ss.legend || ""))
+        F.push({ sev: "hold", area: "Social Security card", msg: "! Social Security card legend reads NOT VALID FOR EMPLOYMENT. It is not a Form I-9 List C document and proves no work authorization." });
+      else if (/VALID FOR WORK ONLY WITH DHS AUTHORIZATION/i.test(ss.legend || ""))
+        F.push({ sev: "review", area: "Social Security card", msg: "Social Security card is restricted (VALID FOR WORK ONLY WITH DHS AUTHORIZATION). It is not a List C document by itself; the DHS authorization document (for example the EAD) is what matters." });
+      else if (ss.unrestricted)
+        F.push({ sev: "ok", area: "Social Security card", msg: "Unrestricted Social Security card recorded: Form I-9 List C after hire, employee's choice with a List B document. Never demand it before hire." });
+      else
+        F.push({ sev: "review", area: "Social Security card", msg: "Social Security card in the set but its legend was not read. Only an unrestricted card is List C; restricted legends change the answer." });
+    }
+    for (const k of ["paystub","w2"]) {
+      const doc = get(k);
+      if (!present.includes(k)) continue;
+      if (doc.containsSsn)
+        F.push({ sev: "review", area: CONNECTING_LABELS[k], msg: `${CONNECTING_LABELS[k]} appears to carry a Social Security number. Redact it before this file goes anywhere near a client packet; Veridict does not store the number or any wage amount.` });
+      else
+        F.push({ sev: "ok", area: CONNECTING_LABELS[k], msg: `${CONNECTING_LABELS[k]} checked for employer/name consistency only; amounts were not extracted.` });
+    }
+    const w2 = get("w2");
+    if (w2.taxYear && (+w2.taxYear > today.getUTCFullYear() || +w2.taxYear < 1990))
+      F.push({ sev: "review", area: "W-2", msg: `! W-2 tax year ${w2.taxYear} does not fit. A digit was edited or misread.` });
+    const th = get("travelHistory"), i94 = docs.i94 || {}, fr = docs.freshI94 || {};
+    if (present.includes("travelHistory")) {
+      const latest = th.latestEntry || "";
+      if (latest && d(latest) && d(latest) > today)
+        F.push({ sev: "review", area: "Travel history", msg: `! Latest travel-history entry ${latest} is in the future. A date was edited or misread.` });
+      else if (latest && (fr.admitUntil || i94.admitUntil) && d(latest) && d(fr.admitUntil || i94.admitUntil) &&
+          d(latest) > d(fr.admitUntil || i94.admitUntil))
+        F.push({ sev: "review", area: "Travel history", msg: `Travel history shows an entry ${latest} after the I-94 admit-until ${fr.admitUntil || i94.admitUntil}. A newer admission likely controls; retrieve the fresh CBP I-94 again.` });
+      else
+        F.push({ sev: "ok", area: "Travel history", msg: `CBP travel history in the set${th.entries ? " (" + th.entries + " dated entries read)" : ""}. It supports entry history; the most recent I-94 still controls stay.` });
+    }
+    return F;
+  }
+
+  // ---- File forensics: signals only, always review ----
+  // Defensive model: a careful editor can clean metadata, recalculate MRZ
+  // digits and flatten an image. So no single file signal proves a fake, and
+  // none is a hold on its own. What catches edits is disagreement between
+  // independent traces: Info dictionary vs XMP, font set vs document type,
+  // barcode vs printed fields, submitted copy vs fresh government record.
+  // Strong signals are prefixed "!" so the recruiter sees them first.
+  const EDITORS = ["photoshop", "illustrator", "gimp", "canva", "snapseed", "picsart", "lightroom",
+    "affinity", "pixelmator", "fotor", "befunky", "ilovepdf", "smallpdf", "sejda", "pdfescape",
+    "foxit pdf editor", "nitro pdf", "pdf-xchange", "master pdf", "inkscape", "photopea"];
+  const GOV_DOCS = ["passport", "visa", "i94", "freshI94", "i797", "ead", "stateId", "greenCard", "usCitizen", "passportCard", "citizenDoc"];
+
+  function latin1(bytes, cap) {
+    const parts = [], end = Math.min(bytes.length, cap || bytes.length);
+    for (let i = 0; i < end; i += 65536)
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 65536, end))));
+    return parts.join("");
+  }
+  const CRC_TABLE = (() => {
+    const t = new Int32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c; }
+    return t;
+  })();
+  function crc32(bytes, start, end) {
+    let c = -1;
+    for (let i = start; i < end; i++) c = (c >>> 8) ^ CRC_TABLE[(c ^ bytes[i]) & 0xff];
+    return (c ^ -1) >>> 0;
+  }
+  // PDF date "D:20261231120000+05'30'" and XMP "2026-12-31T12:00:00+05:30".
+  function parseMetaDate(s) {
+    if (!s) return null;
+    let m = String(s).match(/D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/);
+    if (m) {
+      const dt = new Date(Date.UTC(+m[1], (+m[2] || 1) - 1, +m[3] || 1, +m[4] || 0, +m[5] || 0, +m[6] || 0));
+      return isNaN(dt) ? null : dt;
+    }
+    m = String(s).match(/(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) {
+      const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] || 0, +m[5] || 0, +m[6] || 0));
+      return isNaN(dt) ? null : dt;
+    }
+    m = String(s).match(/(\d{4}):(\d{2}):(\d{2})[ ](\d{2}):(\d{2}):(\d{2})/); // EXIF
+    if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+    return null;
+  }
+  const metaDay = dt => dt ? dt.toISOString().slice(0, 10) : "";
+
+  function inspectPdf(bytes, text, filename, docType, today, findings, meta) {
+    const flag = (strong, msg) => findings.push({ sev: "review", area: "File",
+      msg: `${filename}: ${strong ? "! " : ""}${msg}` });
+    const grab = k => { const m = text.match(new RegExp("/" + k + "\\s*\\(([^)]{0,160})\\)")); return m ? m[1] : ""; };
+    meta.producer = grab("Producer"); meta.creator = grab("Creator");
+    meta.created = grab("CreationDate"); meta.modified = grab("ModDate");
+    meta.version = (text.match(/^%PDF-(\d\.\d)/) || [])[1] || "";
+    const prefix = text.indexOf("%PDF-");
+    if (prefix > 0) flag(true, `${prefix} bytes of junk before the PDF header. A normal export starts at byte 0; ask for the original.`);
+    // Incremental updates: each save appends a new xref + %%EOF and links back
+    // with /Prev. Signing/merging does this too, so it is a question, not proof.
+    let eofs = 0, lastEof = -1;
+    for (let i = 0; i + 5 <= bytes.length; i++)
+      if (bytes[i] === 37 && bytes[i+1] === 37 && bytes[i+2] === 69 && bytes[i+3] === 79 && bytes[i+4] === 70) { eofs++; lastEof = i; }
+    meta.eofCount = eofs;
+    meta.startxrefCount = (text.match(/startxref/g) || []).length;
+    meta.prevCount = (text.match(/\/Prev\s+\d+/g) || []).length;
+    if (eofs > 1) flag(eofs > 2, `saved ${eofs} times (incremental updates, ${meta.prevCount} /Prev link(s)). Common after an edit, also after signing or merging. Ask what changed, or ask for the first save.`);
+    if (lastEof >= 0) {
+      let trailing = 0;
+      for (let i = lastEof + 5; i < bytes.length; i++) if (bytes[i] > 32) trailing++;
+      if (trailing > 0) flag(true, `${trailing} non-whitespace bytes after the final %%EOF. Data appended after a PDF ends is not part of the document a viewer shows.`);
+    }
+    // Replaced objects: the same object number defined again is how an
+    // incremental edit swaps a page, font or image without touching the rest.
+    const objSeen = new Map(); let replaced = 0;
+    for (const m of text.matchAll(/(?:^|[\r\n])(\d+)\s+(\d+)\s+obj\b/g)) {
+      if (objSeen.has(m[1])) replaced++; else objSeen.set(m[1], m[2]);
+    }
+    meta.objects = objSeen.size; meta.replacedObjects = replaced;
+    if (replaced > 0) flag(true, `${replaced} PDF object(s) defined more than once — content was replaced after the first save. Compare against a fresh/original copy.`);
+    if (/\/Linearized\b/.test(text) && eofs > 1)
+      flag(false, "linearized (web-optimised) but also re-saved; the re-save is the part to ask about.");
+    // Dates: Info dictionary against itself, against today, against XMP.
+    const created = parseMetaDate(meta.created), modified = parseMetaDate(meta.modified);
+    if (created && modified && modified < created)
+      flag(true, `PDF modified date ${metaDay(modified)} is before its creation date ${metaDay(created)}. One of them was rewritten.`);
+    if (modified && today && modified.getTime() > today.getTime() + 86400000)
+      flag(true, `PDF modified date ${metaDay(modified)} is in the future. The file clock or the metadata was tampered with.`);
+    if (meta.created && meta.modified && meta.created !== meta.modified && eofs <= 1)
+      flag(false, `PDF created ${meta.created} but modified ${meta.modified}. Ask what changed.`);
+    const xmp = (text.match(/<x:xmpmeta[\s\S]*?<\/x:xmpmeta>/) || [""])[0];
+    if (xmp) {
+      const xtag = name => (xmp.match(new RegExp("<" + name + ">([^<]{1,160})</" + name + ">")) || [])[1] ||
+        (xmp.match(new RegExp(name + "=\"([^\"]{1,160})\"")) || [])[1] || "";
+      meta.xmpProducer = xtag("pdf:Producer"); meta.xmpCreator = xtag("xmp:CreatorTool");
+      const xCreate = parseMetaDate(xtag("xmp:CreateDate")), xModify = parseMetaDate(xtag("xmp:ModifyDate"));
+      const normTool = s => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (meta.producer && meta.xmpProducer && normTool(meta.producer) !== normTool(meta.xmpProducer))
+        flag(true, `producer disagrees with itself: Info dictionary says "${meta.producer}", XMP says "${meta.xmpProducer}". Metadata was rewritten by a second tool.`);
+      if (created && xCreate && Math.abs(created - xCreate) > 2 * 86400000)
+        flag(true, `creation date disagrees: Info ${metaDay(created)} vs XMP ${metaDay(xCreate)}.`);
+      if (modified && xModify && Math.abs(modified - xModify) > 2 * 86400000)
+        flag(true, `modified date disagrees: Info ${metaDay(modified)} vs XMP ${metaDay(xModify)}.`);
+      if (/xmpMM:History|photoshop:History|stEvt:action/.test(xmp))
+        flag(true, "XMP edit history is embedded in the file. The document passed through an editor that recorded its steps.");
+      if (/xmpMM:DerivedFrom|stRef:instanceID/.test(xmp))
+        flag(false, "XMP says this file was derived from another document. Ask for that source file.");
+    }
+    // Fonts. A government printout uses one or two families. A pasted date
+    // often brings its own font, its own subset, or no embedding at all.
+    const fonts = [...new Set([...text.matchAll(/\/BaseFont\s*\/([A-Za-z0-9+\-,_]+)/g)].map(m => m[1]))];
+    meta.fonts = fonts;
+    const families = [...new Set(fonts.map(f => f.replace(/^[A-Z]{6}\+/, "").split(/[-,]/)[0].toLowerCase()))];
+    meta.fontFamilies = families;
+    const hasTextOps = /\([\x20-\x7E]{2,}\)\s*(Tj|TJ)\b/.test(text) || /\]\s*TJ\b/.test(text);
+    meta.hasText = hasTextOps;
+    if (GOV_DOCS.includes(docType) && families.length > 4)
+      flag(true, `${families.length} font families (${families.slice(0, 6).join(", ")}) in a document that should use one or two. Mixed fonts are how pasted text shows up.`);
+    const subset = fonts.filter(f => /^[A-Z]{6}\+/.test(f)), full = fonts.filter(f => !/^[A-Z]{6}\+/.test(f));
+    const famOf = f => f.replace(/^[A-Z]{6}\+/, "").split(/[-,]/)[0].toLowerCase();
+    if (subset.some(s => full.some(f => famOf(f) === famOf(s))))
+      flag(true, "the same font family appears both subset-embedded and full — two different tools wrote text into this file.");
+    const embedded = (text.match(/\/FontFile[23]?\b/g) || []).length;
+    if (fonts.length && hasTextOps && embedded === 0)
+      flag(false, `text uses ${fonts.length} font(s) but none is embedded, so the file renders with substituted fonts. Typical of a re-typed or assembled PDF; compare letter shapes with the original.`);
+    if (/\/Differences\s*\[/.test(text) && !/\/ToUnicode\b/.test(text))
+      flag(false, "custom character encoding without a ToUnicode map: extracted text may not match what is printed. Verify fields by eye, not by copy-paste.");
+    // Overlay tricks: invisible text, white text, tiny text, layers, transparency.
+    if (/\b3\s+Tr\b/.test(text)) flag(true, "invisible text rendering mode (3 Tr) present — text exists that a viewer does not show. Extracted fields may be planted.");
+    if (/\b1\s+1\s+1\s+(rg|RG)\b/.test(text) && hasTextOps) flag(true, "white text colour set in a document with text. White-on-white text can hide or fake field values for copy-paste checks.");
+    const tiny = [...text.matchAll(/\/[A-Za-z0-9]+\s+(\d+(?:\.\d+)?)\s+Tf/g)].map(m => +m[1]).filter(s => s > 0 && s < 3);
+    if (tiny.length) flag(false, `text set at ${Math.min(...tiny)}pt — too small to read, used to hide content or match a layout.`);
+    if (/\/OCProperties\b|\/OCGs\b/.test(text)) flag(true, "optional-content layers present. A layer can show one date on screen and print another; flatten and compare, or ask for the original.");
+    const alpha = [...text.matchAll(/\/(?:CA|ca)\s+(0?\.\d+)\b/g)].map(m => +m[1]).filter(a => a > 0 && a < 1);
+    if (alpha.length) flag(false, "semi-transparent content (alpha < 1). Overlays use transparency to blend a patch into a scan.");
+    const annots = [...new Set([...text.matchAll(/\/Subtype\s*\/([A-Za-z]+)/g)].map(m => m[1]))]
+      .filter(s => ["FreeText", "Stamp", "Caret", "Ink", "Highlight", "Square", "Circle", "Redact"].includes(s));
+    if (annots.length) flag(true, `markup/overlay annotations (${annots.join(", ")}). Text or shapes were placed over the original page.`);
+    if (/\/AcroForm\b/.test(text) && /\/FT\s*\/(Tx|Btn|Ch)\b/.test(text))
+      flag(false, "fillable form fields present. Field values can differ from the printed page; check the field layer against the scan.");
+    if (/\/JavaScript\b|\/JS\s*\(|\/OpenAction\b/.test(text))
+      flag(true, "embedded JavaScript / auto-open action. A document copy should not run code; do not open it outside a sandbox, ask for a plain scan.");
+    if (/\/EmbeddedFiles\b/.test(text)) flag(false, "files are embedded inside this PDF. Ask why, and check them separately.");
+    if (/\/Encrypt\b/.test(text)) flag(false, "PDF is encrypted/permission-locked, so parts of it cannot be inspected here. Ask for an unlocked original.");
+    // Page images: a small second image next to a full-page scan is a patch.
+    const images = [];
+    for (const m of text.matchAll(/\/Subtype\s*\/Image([\s\S]{0,400}?)(?:stream|endobj)/g)) {
+      const d = m[1];
+      const num = k => +(d.match(new RegExp("/" + k + "\\s+(\\d+)")) || [])[1] || 0;
+      images.push({ w: num("Width"), h: num("Height"),
+        filter: (d.match(/\/Filter\s*\/?([A-Za-z0-9]+)/) || [])[1] || "",
+        color: (d.match(/\/ColorSpace\s*\/?([A-Za-z0-9]+)/) || [])[1] || "",
+        bits: num("BitsPerComponent") });
+    }
+    meta.images = images;
+    if (images.length > 1) {
+      const areas = images.map(i => i.w * i.h).filter(Boolean).sort((a, b) => b - a);
+      if (areas.length > 1 && areas[areas.length - 1] < areas[0] * 0.05 && areas[0] > 500000)
+        flag(true, `${images.length} page images, the smallest under 5% of the largest. A small image pasted onto a full-page scan is a classic patch; zoom into every date and number.`);
+      const filters = [...new Set(images.map(i => i.filter).filter(Boolean))];
+      if (filters.length > 1)
+        flag(false, `page images use mixed compression (${filters.join(", ")}). One part of the page came from a different source than the rest.`);
+      const colors = [...new Set(images.map(i => i.color).filter(Boolean))];
+      if (colors.length > 1)
+        flag(false, `page images use mixed colour spaces (${colors.join(", ")}). One part of the page came from a different source.`);
+    }
+    if (["i94", "freshI94", "i797", "ead", "visa", "greenCard", "passportCard", "citizenDoc"].includes(docType) && /\/Image/.test(text) && !hasTextOps)
+      flag(false, "image-only scan, so no fields were read automatically. Paste OCR text of this document in \"Verify extracted fields\" (or type the fields), verify against the scan, then re-run.");
+    if (!findings.length)
+      findings.push({ sev: "ok", area: "File", msg: `${filename}: no editor trace, single save, metadata and fonts consistent. That is absence of evidence, not proof of genuineness.` });
+  }
+
+  // JPEG structure: segments, quantization tables, EXIF/XMP agreement.
+  function parseJpeg(bytes, offset) {
+    const out = { tables: {}, tableDefs: 0, redefined: false, width: 0, height: 0,
+      components: 0, sampling: [], comments: [], appText: "", exif: {}, trailing: 0, sof: "" };
+    let i = offset + 2;
+    const seenTables = {};
+    while (i + 4 <= bytes.length) {
+      if (bytes[i] !== 0xff) break;
+      let marker = bytes[i + 1];
+      while (marker === 0xff && i + 2 < bytes.length) { i++; marker = bytes[i + 1]; }
+      if (marker === 0xd9) { // EOI
+        let trailing = 0;
+        for (let j = i + 2; j < bytes.length; j++) if (bytes[j] > 32) trailing++;
+        out.trailing = trailing; out.end = i + 2; return out;
+      }
+      if (marker === 0xda) { // SOS: entropy data follows; scan for EOI
+        for (let j = i + 2; j + 1 < bytes.length; j++) {
+          if (bytes[j] === 0xff && bytes[j + 1] === 0xd9) {
+            let trailing = 0;
+            for (let k = j + 2; k < bytes.length; k++) if (bytes[k] > 32) trailing++;
+            out.trailing = trailing; out.end = j + 2; return out;
+          }
+          if (bytes[j] === 0xff && bytes[j + 1] !== 0x00 && !(bytes[j + 1] >= 0xd0 && bytes[j + 1] <= 0xd7)) {
+            // another marker inside scan data: restart parsing there
+            i = j; break;
+          }
+          if (j === bytes.length - 2) return out;
+        }
+        continue;
+      }
+      const len = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (len < 2 || i + 2 + len > bytes.length + 2) break;
+      const seg = bytes.subarray(i + 4, Math.min(i + 2 + len, bytes.length));
+      if (marker === 0xdb) { // DQT
+        let p = 0;
+        while (p < seg.length) {
+          const pq = seg[p] >> 4, tq = seg[p] & 15, n = pq ? 128 : 64;
+          const vals = Array.from(seg.subarray(p + 1, p + 1 + n));
+          out.tableDefs++;
+          const key = vals.join(",");
+          if (seenTables[tq] && seenTables[tq] !== key) out.redefined = true;
+          seenTables[tq] = key; out.tables[tq] = vals;
+          p += 1 + n;
+        }
+      } else if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        out.sof = "SOF" + (marker - 0xc0);
+        out.height = (seg[1] << 8) | seg[2]; out.width = (seg[3] << 8) | seg[4];
+        out.components = seg[5];
+        out.sampling = [];
+        for (let c = 0; c < out.components && 6 + c * 3 + 1 < seg.length; c++)
+          out.sampling.push(seg[7 + c * 3].toString(16));
+      } else if (marker === 0xfe) {
+        out.comments.push(latin1(seg, 200));
+      } else if (marker >= 0xe0 && marker <= 0xef) {
+        const txt = latin1(seg, 60000);
+        out.appText += "\n" + txt;
+        if (txt.startsWith("Exif\0\0")) out.exif = parseExif(seg.subarray(6));
+      }
+      i += 2 + len;
+    }
+    return out;
+  }
+  function parseExif(t) {
+    const out = {};
+    try {
+      const le = t[0] === 0x49 && t[1] === 0x49;
+      const u16 = o => le ? t[o] | (t[o + 1] << 8) : (t[o] << 8) | t[o + 1];
+      const u32 = o => le ? (t[o] | (t[o+1] << 8) | (t[o+2] << 16) | (t[o+3] << 24)) >>> 0
+                          : ((t[o] << 24) | (t[o+1] << 16) | (t[o+2] << 8) | t[o+3]) >>> 0;
+      const sizes = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 };
+      const readIfd = (off, tags) => {
+        if (off + 2 > t.length) return 0;
+        const count = u16(off); let next = 0;
+        for (let k = 0; k < count; k++) {
+          const e = off + 2 + k * 12;
+          if (e + 12 > t.length) break;
+          const tag = u16(e), type = u16(e + 2), n = u32(e + 4);
+          const size = (sizes[type] || 1) * n;
+          const valOff = size <= 4 ? e + 8 : u32(e + 8);
+          if (tags[tag]) {
+            if (type === 2) out[tags[tag]] = latin1(t.subarray(valOff, valOff + n), 120).replace(/\0.*$/, "").trim();
+            else if (type === 3) out[tags[tag]] = u16(valOff);
+            else if (type === 4) out[tags[tag]] = u32(valOff);
+          }
+          if (tag === 0x8769) out._exifIfd = u32(e + 8);
+        }
+        if (off + 2 + count * 12 + 4 <= t.length) next = u32(off + 2 + count * 12);
+        return next;
+      };
+      const ifd0 = u32(4);
+      const next = readIfd(ifd0, { 0x010f: "make", 0x0110: "model", 0x0131: "software", 0x0132: "modified" });
+      if (out._exifIfd) readIfd(out._exifIfd, { 0x9003: "original", 0x9004: "digitized",
+        0xa002: "pixelWidth", 0xa003: "pixelHeight" });
+      if (next) { const thumb = {}; const keep = { ...out };
+        readIfd(next, { 0x0201: "thumbOffset", 0x0202: "thumbLength" });
+        out.hasThumbnail = !!(out.thumbOffset && out.thumbLength);
+        Object.assign(out, keep, { hasThumbnail: out.hasThumbnail });
+      }
+    } catch { /* malformed EXIF is itself only a weak signal; caller notes it */ out.malformed = true; }
+    delete out._exifIfd;
+    return out;
+  }
+  function inspectJpeg(bytes, filename, docType, today, findings, meta) {
+    const flag = (strong, msg) => findings.push({ sev: "review", area: "File",
+      msg: `${filename}: ${strong ? "! " : ""}${msg}` });
+    const j = parseJpeg(bytes, 0);
+    meta.width = j.width; meta.height = j.height; meta.components = j.components;
+    meta.quantTables = Object.keys(j.tables).length; meta.exif = j.exif;
+    if (j.trailing > 0) flag(true, `${j.trailing} bytes after the JPEG end-of-image marker. Appended data is not part of the picture a viewer shows.`);
+    if (j.redefined) flag(true, "JPEG quantization table redefined mid-file — the image was re-encoded in pieces, not saved once.");
+    const tables = Object.values(j.tables);
+    if (tables.length >= 2 && tables[0].join(",") === tables[1].join(","))
+      flag(false, "luma and chroma quantization tables are identical, which camera/phone encoders do not produce; an editor re-saved this image.");
+    if (tables.length && tables.every(t => t.every(v => v === 1)))
+      flag(false, "JPEG quality is effectively 100 (all quantization values 1). Phones do not save documents this way; an editor exported it.");
+    if (j.components === 4) flag(false, "4-component (CMYK/YCCK) JPEG. Print-shop colour in a candidate photo means it passed through design software.");
+    if (j.comments.length) flag(false, `JPEG comment segment present: "${j.comments[0].slice(0, 80)}".`);
+    const ex = j.exif || {};
+    if (ex.software) flag(true, `EXIF Software tag: "${ex.software}". The image was written by that program, not straight from a camera.`);
+    const orig = parseMetaDate(ex.original), mod = parseMetaDate(ex.modified);
+    if (orig && mod && mod < orig) flag(true, `EXIF modified ${metaDay(mod)} before the photo was taken ${metaDay(orig)}. Dates were rewritten.`);
+    if (mod && today && mod.getTime() > today.getTime() + 86400000)
+      flag(true, `EXIF modified date ${metaDay(mod)} is in the future.`);
+    if (ex.pixelWidth && j.width && (+ex.pixelWidth !== j.width || +ex.pixelHeight !== j.height))
+      flag(true, `EXIF says ${ex.pixelWidth}x${ex.pixelHeight} but the image is ${j.width}x${j.height} — it was resized/cropped after capture and the EXIF was not updated, or was copied from another photo.`);
+    if (ex.hasThumbnail) flag(false, "EXIF thumbnail embedded. If the thumbnail shows different dates/numbers than the main image, the main image was edited after capture — compare them.");
+    const xmp = j.appText || "";
+    if (/xmpMM:History|photoshop:History|stEvt:action/.test(xmp))
+      flag(true, "XMP edit history embedded in the image. An editor recorded its steps in the file.");
+    if (/xmpMM:DerivedFrom/.test(xmp)) flag(false, "XMP says this image was derived from another file. Ask for that source.");
+    const xmpTool = (xmp.match(/xmp:CreatorTool="([^"]{1,80})"/) || [])[1];
+    if (xmpTool && EDITORS.some(e => xmpTool.toLowerCase().includes(e)))
+      flag(true, `XMP CreatorTool: "${xmpTool}".`);
+    // No EXIF at all is normal after WhatsApp/email forwarding: not flagged.
+  }
+  function inspectPng(bytes, filename, docType, today, findings, meta) {
+    const flag = (strong, msg) => findings.push({ sev: "review", area: "File",
+      msg: `${filename}: ${strong ? "! " : ""}${msg}` });
+    let i = 8; const chunks = []; let badCrc = 0, trailing = 0, textChunks = {};
+    while (i + 12 <= bytes.length) {
+      const len = ((bytes[i] << 24) | (bytes[i+1] << 16) | (bytes[i+2] << 8) | bytes[i+3]) >>> 0;
+      const type = latin1(bytes.subarray(i + 4, i + 8));
+      if (i + 12 + len > bytes.length) { flag(true, `PNG chunk ${type} claims ${len} bytes past end of file — truncated or spliced.`); break; }
+      const stored = ((bytes[i+8+len] << 24) | (bytes[i+9+len] << 16) | (bytes[i+10+len] << 8) | bytes[i+11+len]) >>> 0;
+      if (crc32(bytes, i + 4, i + 8 + len) !== stored) badCrc++;
+      chunks.push(type);
+      if (type === "IHDR" && len >= 13) {
+        meta.width = ((bytes[i+8] << 24) | (bytes[i+9] << 16) | (bytes[i+10] << 8) | bytes[i+11]) >>> 0;
+        meta.height = ((bytes[i+12] << 24) | (bytes[i+13] << 16) | (bytes[i+14] << 8) | bytes[i+15]) >>> 0;
+        meta.bitDepth = bytes[i+16]; meta.colorType = bytes[i+17];
+      }
+      if (type === "tEXt" || type === "iTXt") {
+        const txt = latin1(bytes.subarray(i + 8, i + 8 + Math.min(len, 2000)));
+        const z = txt.indexOf("\0");
+        if (z > 0) textChunks[txt.slice(0, z)] = txt.slice(z + 1).replace(/\0/g, " ").trim();
+      }
+      if (type === "tIME" && len >= 7) {
+        const y = (bytes[i+8] << 8) | bytes[i+9];
+        meta.pngTime = `${y}-${String(bytes[i+10]).padStart(2, "0")}-${String(bytes[i+11]).padStart(2, "0")}`;
+        const dt = parseMetaDate(meta.pngTime);
+        if (dt && today && dt.getTime() > today.getTime() + 86400000)
+          flag(true, `PNG modification time ${meta.pngTime} is in the future.`);
+      }
+      i += 12 + len;
+      if (type === "IEND") {
+        for (let j = i; j < bytes.length; j++) if (bytes[j] > 32) trailing++;
+        break;
+      }
+    }
+    meta.chunks = chunks; meta.textChunks = textChunks;
+    if (badCrc) flag(true, `${badCrc} PNG chunk(s) fail CRC — bytes were changed after the file was written, or it is corrupt. Ask for a fresh copy.`);
+    if (trailing) flag(true, `${trailing} bytes after PNG IEND. Appended data is not part of the picture.`);
+    if (chunks.filter(c => c === "IHDR").length > 1) flag(true, "more than one PNG IHDR header — two images spliced into one file.");
+    if (chunks.includes("acTL")) flag(false, "animated PNG (APNG). A document copy should be a still image; check every frame.");
+    for (const [k, v] of Object.entries(textChunks)) {
+      if (/software|creator|tool/i.test(k)) flag(true, `PNG ${k}: "${String(v).slice(0, 80)}".`);
+      else if (/creation|modify|date/i.test(k)) {
+        const dt = parseMetaDate(v);
+        if (dt && today && dt.getTime() > today.getTime() + 86400000)
+          flag(true, `PNG ${k} ${metaDay(dt)} is in the future.`);
+      }
+    }
+    if (chunks.includes("eXIf")) flag(false, "PNG carries EXIF. Compare its dates/software with the picture; a mismatch means re-save.");
+  }
+
+  // Pixel-level checks on decoded RGBA. Conservative thresholds: text and
+  // photo regions vary naturally, so these flag clusters, not single cells.
+  function analyzeImagePixels(data, width, height, filename) {
+    const findings = [], meta = { width, height };
+    const name = filename || "image";
+    if (!data || width < 64 || height < 64 || data.length < width * height * 4)
+      return { meta, findings };
+    const gray = new Float32Array(width * height);
+    for (let p = 0, q = 0; p < gray.length; p++, q += 4)
+      gray[p] = 0.299 * data[q] + 0.587 * data[q + 1] + 0.114 * data[q + 2];
+    // Clone-stamp / copy-move: identical textured 16x16 blocks far apart.
+    const B = 16, seen = new Map(); let cloneBlocks = 0;
+    for (let y = 0; y + B <= height; y += B) for (let x = 0; x + B <= width; x += B) {
+      let mean = 0;
+      for (let yy = 0; yy < B; yy++) for (let xx = 0; xx < B; xx++) mean += gray[(y + yy) * width + x + xx];
+      mean /= B * B;
+      let varSum = 0; const cells = [];
+      for (let cy = 0; cy < 4; cy++) for (let cx = 0; cx < 4; cx++) {
+        let s = 0;
+        for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < 4; xx++) {
+          const v = gray[(y + cy * 4 + yy) * width + x + cx * 4 + xx];
+          s += v; varSum += (v - mean) * (v - mean);
+        }
+        cells.push(Math.round(s / 16 / 8));
+      }
+      if (varSum / (B * B) < 120) continue; // flat background repeats legitimately
+      const key = cells.join(",");
+      const prev = seen.get(key);
+      if (prev && Math.abs(prev[0] - x) + Math.abs(prev[1] - y) > 64) cloneBlocks++;
+      else if (!prev) seen.set(key, [x, y]);
+    }
+    meta.cloneBlocks = cloneBlocks;
+    if (cloneBlocks >= 3)
+      findings.push({ sev: "review", area: "Image", msg: `${name}: ! ${cloneBlocks} textured blocks repeat exactly elsewhere in the image — copy-move/clone-stamp pattern. Zoom into repeated areas around dates and numbers.` });
+    // Noise / sharpness inconsistency across an 8x8 grid.
+    const gx = 8, gy = 8, noise = [], sharp = [];
+    for (let cy = 0; cy < gy; cy++) for (let cx = 0; cx < gx; cx++) {
+      const x0 = Math.floor(cx * width / gx), x1 = Math.floor((cx + 1) * width / gx);
+      const y0 = Math.floor(cy * height / gy), y1 = Math.floor((cy + 1) * height / gy);
+      let lap = 0, grad = 0, n = 0;
+      for (let y = Math.max(1, y0); y < Math.min(height - 1, y1); y += 2)
+        for (let x = Math.max(1, x0); x < Math.min(width - 1, x1); x += 2) {
+          const c = gray[y * width + x];
+          lap += Math.abs(4 * c - gray[y * width + x - 1] - gray[y * width + x + 1] -
+            gray[(y - 1) * width + x] - gray[(y + 1) * width + x]);
+          grad += Math.abs(c - gray[y * width + x - 1]) + Math.abs(c - gray[(y - 1) * width + x]);
+          n++;
+        }
+      noise.push(n ? lap / n : 0); sharp.push(n ? grad / n : 0);
+    }
+    const median = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] || 0;
+    const medNoise = median(noise), medSharp = median(sharp);
+    meta.medianNoise = Math.round(medNoise * 10) / 10;
+    const noisyCells = noise.filter(v => medNoise > 1 && v > medNoise * 3 && v > 6).length;
+    const quietCells = noise.filter(v => medNoise > 4 && v < medNoise * 0.25).length;
+    meta.noisyCells = noisyCells; meta.quietCells = quietCells;
+    if (noisyCells >= 3)
+      findings.push({ sev: "review", area: "Image", msg: `${name}: ! ${noisyCells} region(s) have over 3x the image's median noise. A pasted patch keeps its source noise; check those regions against dates/numbers.` });
+    if (quietCells >= 3)
+      findings.push({ sev: "review", area: "Image", msg: `${name}: ! ${quietCells} region(s) are far smoother than the rest — blur/heal/smudge pattern, or a clean digital patch on a noisy scan.` });
+    const sharpOut = sharp.filter(v => medSharp > 2 && v > medSharp * 3.5).length;
+    if (sharpOut >= 3)
+      findings.push({ sev: "review", area: "Image", msg: `${name}: ${sharpOut} region(s) are much sharper than the rest. Crisp digital text pasted onto a soft scan looks like this.` });
+    // JPEG block grid: recompression after a crop shifts the 8px grid.
+    const boundary = new Array(8).fill(0), counts = new Array(8).fill(0);
+    for (let y = 0; y < height; y += 3) for (let x = 1; x < width; x++) {
+      boundary[x % 8] += Math.abs(gray[y * width + x] - gray[y * width + x - 1]);
+      counts[x % 8]++;
+    }
+    const scores = boundary.map((v, i) => counts[i] ? v / counts[i] : 0);
+    const best = scores.indexOf(Math.max(...scores));
+    const rest = scores.filter((_, i) => i !== best);
+    const ratio = Math.max(...scores) / (rest.reduce((a, b) => a + b, 0) / rest.length || 1);
+    meta.jpegGridOffset = best; meta.jpegGridRatio = Math.round(ratio * 100) / 100;
+    if (best !== 0 && ratio > 1.18)
+      findings.push({ sev: "review", area: "Image", msg: `${name}: JPEG block grid is offset by ${best}px — the image was cropped or pasted and re-saved after its first JPEG compression. Ask for the uncropped original.` });
+    else if (best === 0 && ratio > 1.35)
+      findings.push({ sev: "review", area: "Image", msg: `${name}: strong JPEG block boundaries — heavy recompression. Fine detail (seals, microprint, digit edges) may already be destroyed; ask for the original.` });
+    // Resampling periodicity in column residuals.
+    const colRes = new Float32Array(width);
+    for (let x = 1; x < width - 1; x++) {
+      let s = 0;
+      for (let y = 0; y < height; y += 4) s += Math.abs(2 * gray[y * width + x] - gray[y * width + x - 1] - gray[y * width + x + 1]);
+      colRes[x] = s;
+    }
+    const meanRes = colRes.reduce((a, b) => a + b, 0) / width;
+    let energy = 0; for (const v of colRes) energy += (v - meanRes) * (v - meanRes);
+    let peak = 0, peakLag = 0;
+    if (energy > 0) for (let lag = 2; lag <= 16 && lag < width / 4; lag++) {
+      let s = 0;
+      for (let x = 0; x + lag < width; x++) s += (colRes[x] - meanRes) * (colRes[x + lag] - meanRes);
+      const r = s / energy;
+      if (r > peak) { peak = r; peakLag = lag; }
+    }
+    meta.resamplePeak = Math.round(peak * 100) / 100; meta.resampleLag = peakLag;
+    if (peak > 0.45)
+      findings.push({ sev: "review", area: "Image", msg: `${name}: periodic resampling pattern (lag ${peakLag}px) — the image was scaled after capture. Scaling alone is innocent; scaling plus any other flag means ask for the original size.` });
+    return { meta, findings };
+  }
+
+  function inspectBytes(bytes, filename, docType, opts) {
+    opts = opts || {};
+    const findings = [];
+    const meta = { filename: filename || "", size: bytes.length };
+    const today = d(opts.today) || new Date();
+    const head = Array.from(bytes.slice(0, 12)).map(b => b.toString(16).padStart(2, "0")).join("");
+    const text = latin1(bytes, 8000000);
+    // "Photoshop 3.0" + 8BIM is a generic JPEG IRB segment written by phone
+    // scanners and screenshot tools. It is not evidence of editing.
+    const low = text.toLowerCase().replace(/photoshop 3\.0/g, "");
+    const isPdf = text.slice(0, 1024).includes("%PDF-"), isJpeg = head.startsWith("ffd8"),
+      isPng = head.startsWith("89504e47"), isGif = text.startsWith("GIF8"),
+      isWebp = text.startsWith("RIFF") && text.slice(8, 12) === "WEBP",
+      isTiff = head.startsWith("49492a00") || head.startsWith("4d4d002a");
+    meta.kind = isPdf ? "PDF" : isJpeg ? "JPEG" : isPng ? "PNG" : isGif ? "GIF" :
+      isWebp ? "WebP" : isTiff ? "TIFF" : "other";
+    for (const e of EDITORS)
+      if (low.includes(e))
+        findings.push({ sev: "review", area: "File", msg: `${filename}: ! editor trace "${e}" in the file data. Merging or compressing also leaves this, so ask for the original file before deciding.` });
+    if (isPdf) inspectPdf(bytes, text, filename, docType, today, findings, meta);
+    else if (isJpeg) inspectJpeg(bytes, filename, docType, today, findings, meta);
+    else if (isPng) inspectPng(bytes, filename, docType, today, findings, meta);
+    else if (isGif) findings.push({ sev: "review", area: "File", msg: `${filename}: GIF image. Document copies should be PDF/JPG/PNG; GIF palette reduction destroys seal and digit detail.` });
+    else if (isWebp) {
+      if (/EXIF|XMP /.test(text.slice(0, 200000)))
+        findings.push({ sev: "review", area: "File", msg: `${filename}: WebP with EXIF/XMP metadata. Compare its software/dates with the picture.` });
+    } else if (isTiff) {
+      if (/photoshop|gimp|affinity/i.test(low))
+        findings.push({ sev: "review", area: "File", msg: `${filename}: TIFF written by an editor (see editor trace). Ask for the scanner original.` });
+    } else if (!/\.(txt|md|csv|json)$/i.test(filename || "")) {
+      findings.push({ sev: "review", area: "File", msg: `${filename}: unrecognized file type. Ask for a PDF or a clear photo.` });
+    }
+    return { meta, findings };
+  }
+
+  // ---- Dates typed or pasted by a human ----
+  // US documents write MM/DD/YYYY. A first part over 12 must be DD/MM.
+  function parseDate(s) {
+    if (!s) return "";
+    s = String(s).trim();
+    if (/^d\s*\/\s*s$/i.test(s)) return "D/S";
+    let m = s.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return d(m[0]) ? m[0] : "";
+    m = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (m) {
+      let a = +m[1], b = +m[2];
+      if (a > 12 && b <= 12) [a, b] = [b, a];
+      const iso = `${m[3]}-${String(a).padStart(2, "0")}-${String(b).padStart(2, "0")}`;
+      return d(iso) ? iso : "";
+    }
+    m = s.match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})/i);
+    if (m) {
+      const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[2].slice(0, 3).toLowerCase()) / 3 + 1;
+      const iso = `${m[3]}-${String(mo).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+      return d(iso) ? iso : "";
+    }
+    m = s.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(\d{4})/i);
+    if (m) {
+      const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[1].slice(0, 3).toLowerCase()) / 3 + 1;
+      const iso = `${m[3]}-${String(mo).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+      return d(iso) ? iso : "";
+    }
+    return "";
+  }
+
+  const classKey = c => {
+    const k = norm(c);
+    if (k === "OPT" || k === "STEMOPT" || k === "F1") return "F1";
+    return k;
+  };
+  const detectedClass = docs =>
+    (docs.visa || {}).class || (docs.i94 || {}).class || (docs.freshI94 || {}).class || (docs.i797 || {}).class || "";
+
+  // ---- Barcode payloads (AAMVA PDF417 on state IDs, MRZ, labelled text) ----
+  // The barcode is a second printing of the same fields. An editor who changes
+  // the visible date usually forgets the barcode, so disagreement is a hold.
+  function normalizeCategory(s) {
+    const m = String(s || "").toUpperCase().replace(/[()\s]/g, "").match(/^([A-Z])(\d{1,2})([A-Z])?/);
+    if (!m) return "";
+    return m[1] + m[2].padStart(2, "0") + (m[3] || "");
+  }
+  function parseBarcode(text) {
+    const t = text || "", out = { fields: {}, findings: [] };
+    const tags = {};
+    for (const m of t.matchAll(/(?:^|[\r\n])(DCS|DAC|DAD|DBB|DBA|DBD|DAQ|DBC|DAY|DAU|DAG|DAI|DAJ|DAK|DCF|DCG|DDE|DDF|DDG|DDA|DDB)([^\r\n]*)/g))
+      tags[m[1]] = m[2].trim();
+    const aamvaDate = s => {
+      if (!/^\d{8}$/.test(s || "")) return "";
+      const canada = /CAN/i.test(tags.DCG || "");
+      const iso = canada ? `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`
+                         : `${s.slice(4,8)}-${s.slice(0,2)}-${s.slice(2,4)}`;
+      return d(iso) ? iso : "";
+    };
+    if (Object.keys(tags).length >= 3) {
+      out.kind = "AAMVA";
+      out.fields = {
+        surname: tags.DCS || "", given: [tags.DAC, tags.DAD].filter(Boolean).join(" "),
+        name: [tags.DAC, tags.DAD, tags.DCS].filter(Boolean).join(" "),
+        dob: aamvaDate(tags.DBB), expiry: aamvaDate(tags.DBA), issueDate: aamvaDate(tags.DBD),
+        number: (tags.DAQ || "").replace(/\s+/g, ""), sex: tags.DBC || "",
+        state: tags.DAJ || "", country: tags.DCG || "", documentDiscriminator: tags.DCF || ""
+      };
+      if (tags.DBB && !out.fields.dob)
+        out.findings.push({ sev: "review", area: "Barcode", msg: "! Barcode date of birth is not a real calendar date. Re-scan the barcode." });
+      if (tags.DBA && !out.fields.expiry)
+        out.findings.push({ sev: "review", area: "Barcode", msg: "! Barcode expiry is not a real calendar date. Re-scan the barcode." });
+      if (out.fields.issueDate && out.fields.expiry && out.fields.issueDate > out.fields.expiry)
+        out.findings.push({ sev: "hold", area: "Barcode", msg: "! Barcode issue date is after its expiry date. The barcode payload is internally impossible." });
+      return out;
+    }
+    const mrz = t.toUpperCase().match(/P<[A-Z<]{42}\s*\n[A-Z0-9<]{44}/);
+    if (mrz) {
+      const m = parseMRZ(mrz[0]);
+      out.kind = "MRZ";
+      out.fields = { name: (m.fields.given + " " + m.fields.surname).trim(),
+        number: m.fields.passportNo, dob: "", expiry: "" };
+      out.findings.push(...m.findings);
+      return out;
+    }
+    const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
+    out.fields = {
+      name: grab(/(?:name|surname,? given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i),
+      number: (grab(/passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i) || "").toUpperCase(),
+      receipt: (grab(/\b([A-Z]{3}\d{10})\b/) || "").toUpperCase(),
+      admissionNo: grab(/admission\s*(?:no\.?|number|#)\s*[:\-]?\s*(\d{11})/i),
+      class: (grab(/(?:class|visa class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase(),
+      category: normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)),
+      dob: parseDate(grab(/(?:dob|date of birth)\s*[:\-]?\s*([0-9\/\-]{8,12})/i)),
+      expiry: parseDate(grab(/(?:expiry|expires|expiration date|valid to)\s*[:\-]?\s*([0-9\/\-]{8,12})/i))
+    };
+    if (Object.values(out.fields).some(Boolean)) out.kind = "labelled";
+    return out;
+  }
+
+  function compareField(F, area, label, a, b, sev = "hold") {
+    if (!a || !b) return;
+    if (norm(a) !== norm(b)) F.push({ sev, area, msg: `${label} differs: "${a}" vs "${b}".` });
+    else F.push({ sev: "ok", area, msg: `${label} matches.` });
+  }
+
+  // docs: {consent, candidate{name,dob,assignmentEnd}, passport{name,dob,number,expiry,mrz},
+  //  visa{name,class,expiry,passportNo}, i94{name,class,admitUntil,passportNo,admissionNo},
+  //  freshI94{class,admitUntil,passportNo,admissionNo,retrievedOn},
+  //  i797{name,class,validFrom,validTo,receipt}, ead{name,category,validFrom,validTo,cardNo},
+  //  resume{name}, gov{uscisStatus,ceacStatus}, fileFindings[]}
+  function check(docs, todayStr) {
+    const F = [...(docs.fileFindings || [])];
+    const today = d(todayStr) || new Date();
+    const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {}, i = docs.i94 || {},
+      fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {}, gov = docs.gov || {},
+      sid = docs.stateId || {}, gc = docs.greenCard || {}, uc = docs.usCitizen || {};
+    const cls = detectedClass(docs), clsK = classKey(cls);
+    const basis = authBasis(docs);
+    const isGC = basis === "green-card", isCitizen = basis === "us-citizen";
+    const workAuth = workAuthorization(docs, todayStr);
+
+    // Documents supplied for verification are consent to verify. No candidate
+    // involvement is provoked; the recruiter attests they received the pack
+    // for this submission. `consent` is kept as a legacy alias.
+    if (!(docs.recruiterAttested ?? docs.consent))
+      F.push({ sev: "hold", area: "Attestation", msg: "Recruiter attestation is not recorded. Tick that these documents were received for verification for this submission." });
+
+    // Completeness: ready must mean the standard set for this basis is present.
+    const missing = (label, hint) => F.push({ sev: "review", area: "Missing", msg: `${label} ${hint}` });
+    if (!c.name) missing("Candidate name", "is not recorded.");
+    if (isGC) {
+      if (!gc.name) missing("Green Card front", "not read yet. Check both sides of the card.");
+      if (!gc.aNumber) missing("USCIS / A-number", "not read from the Green Card front.");
+      if (!gc.category) missing("Green Card category", "not read from the card front.");
+      if (!gc.residentSince) missing("Resident-since date", "not read from the card front.");
+      if (!gc.cardExpires && !gc.noExpiry) missing("Card expiry", "not read from the card front (older cards may have no expiry — record that instead).");
+      if (!gc.mrz) missing("Green Card back", "not in the set. The back MRZ is the second printing of name, date of birth and expiry; ask for both sides.");
+      if (!gc.dob && !c.dob) missing("Date of birth", "not read yet.");
+    } else if (isCitizen) {
+      const docType = uc.docType || (norm(p.issuing) === "USA" ? "passport" : "");
+      if (!docType) missing("Citizenship document", "not identified. US passport / passport card, certified birth certificate, CRBA, or naturalization certificate.");
+      if ((docType === "passport" || docType === "passportCard") && !(uc.number || p.number))
+        missing("US passport number", "not read yet.");
+      if ((docType === "passport" || docType === "passportCard") && !(uc.expiry || p.expiry))
+        missing("US passport expiry", "not read yet.");
+      if (docType === "naturalization" && !uc.certificateNo)
+        missing("Naturalization certificate number", "not read yet.");
+      if (docType === "birthCertificate" && !uc.placeOfBirth)
+        missing("Place of birth", "not read from the birth certificate.");
+      if (!uc.dob && !p.dob && !c.dob) missing("Date of birth", "not read yet.");
+    } else {
+      if (!c.assignmentEnd) missing("Assignment end date", "is not set, so stay coverage cannot be judged.");
+      else if (!d(c.assignmentEnd)) missing("Assignment end date", `"${c.assignmentEnd}" is not a real calendar date.`);
+      if (!p.number) missing("Passport number", "not read yet. Check the bio page.");
+      // Candidates often send the number without the copy. A number alone
+      // verifies nothing: no name spelling, DOB, expiry or edit check.
+      if (p.number && (p.numberOnly || (!p.expiry && !p.name && !p.mrz)))
+        F.push({ sev: "review", area: "Passport", msg: `Passport number ${mask(p.number)} was supplied without the passport copy. That cannot verify name, date of birth, expiry or edits, so this stays review until the bio page (or fresh CBP + USCIS evidence) is seen.` });
+      if (!p.expiry) missing("Passport expiry", "not read yet.");
+      if (!p.name) missing("Passport name", "not read yet. Ready requires the name printed on the passport, not only the candidate name.");
+      if (!c.dob && !p.dob && !p.mrz) missing("Date of birth", "not read from the passport or candidate details. Ready requires a birth date that can be cross-checked.");
+      if (v.class && !v.name) missing("Visa name", "not read yet.");
+      if (i.admitUntil && !i.name) missing("I-94 name", "not read yet.");
+      if (["H1B", "L1", "L1A", "L1B", "O1", "O1A", "O1B"].includes(clsK) && n.validTo && !n.name)
+        missing("I-797 beneficiary name", "not read yet.");
+      if (d(c.assignmentEnd) && d(c.assignmentEnd) < today)
+        F.push({ sev: "review", area: "Assignment", msg: `Assignment end ${c.assignmentEnd} is in the past. Record the actual assignment end date before judging stay coverage.` });
+      if (!cls) missing("Status class", "not detected on any document.");
+      if (clsK && clsK !== "TN" && !v.class) missing("Visa foil", "not in the set. Ask for the visa page.");
+      if (!i.admitUntil) missing("Submitted I-94 admit-until", "not read yet.");
+      if (["H1B", "L1", "L1A", "L1B", "O1", "O1A", "O1B"].includes(clsK) && !n.validTo)
+        missing("I-797 approval notice", "is required for this class and not in the set.");
+      if (clsK === "F1" && !e.validTo)
+        missing("EAD card", "is required for OPT/STEM work and not in the set.");
+      if (clsK === "H4" && !e.validTo)
+        missing("H-4 EAD card", "is required before an H-4 candidate can work.");
+      if (clsK === "O3")
+        F.push({ sev: "hold", area: "Status class", msg: "! O-3 dependents cannot work in the US. Do not submit for a job." });
+    }
+    F.push({ sev: "ok", area: "Work authorization", msg: workAuth.label + "." });
+
+    // Names: same tokens in any order is the same name (surname-first is normal
+    // on visas and MRZ). A subset is a middle-name question. No overlap is hold.
+    const names = [["passport", p.name], ["visa", v.name], ["I-94", i.name], ["I-797", n.name], ["EAD", e.name],
+      ["state ID", sid.name], ["Green Card", gc.name], ["citizenship document", uc.name]]
+      .filter(x => x[1]);
+    const base = nameTokens(c.name);
+    for (const [doc, nm] of names) {
+      const t = nameTokens(nm);
+      if (!base.length || !t.length) continue;
+      const same = t.length === base.length && t.every(x => base.includes(x));
+      if (same) continue;
+      const overlap = t.filter(x => base.includes(x)).length;
+      F.push({
+        sev: overlap ? "review" : "hold", area: "Name",
+        msg: overlap
+          ? `Name on ${doc} is "${nm}", candidate name is "${c.name}". Confirm middle name / spelling order with the candidate.`
+          : `Name on ${doc} is "${nm}", which shares no part with candidate name "${c.name}". Do not submit.`
+      });
+    }
+    if (names.length > 1 && base.length && names.every(x => {
+      const t = nameTokens(x[1]);
+      return t.length === base.length && t.every(y => base.includes(y));
+    })) F.push({ sev: "ok", area: "Name", msg: "Name is consistent on every document supplied." });
+
+    compareField(F, "Identity", "Date of birth (candidate vs passport)", c.dob, p.dob);
+    compareField(F, "Identity", "Date of birth (candidate vs Green Card)", c.dob, gc.dob);
+    compareField(F, "Identity", "Date of birth (Green Card vs state ID)", gc.dob, sid.dob);
+    compareField(F, "Identity", "Date of birth (candidate vs citizenship document)", c.dob, uc.dob);
+    compareField(F, "Identity", "Date of birth (citizenship document vs state ID)", uc.dob, sid.dob);
+    compareField(F, "Identity", "Date of birth (passport vs state ID)", p.dob, sid.dob);
+    compareField(F, "Identity", "Date of birth (candidate vs state ID)", c.dob, sid.dob);
+    const sidExp = d(sid.expiry);
+    if (sidExp && sidExp < today)
+      F.push({ sev: "review", area: "State ID", msg: `State ID expired ${sid.expiry}. Identity evidence only; ask for a current ID.` });
+    else if (sid.name && sidExp)
+      F.push({ sev: "ok", area: "State ID", msg: `State ID in the set, valid to ${sid.expiry}. Supports identity; it does not prove status.` });
+    const petitioner = n.employer || v.employer || "";
+    const submitting = c.submittingEmployer || docs.submittingEmployer || "";
+    if (!isGC && !isCitizen && petitioner && submitting) {
+      if (employerMatch(petitioner, submitting))
+        F.push({ sev: "ok", area: "Petitioner", msg: `I-797 petitioner ${petitioner} matches the submitting employer ${submitting}.` });
+      else
+        F.push({ sev: "review", area: "Petitioner", msg: `! I-797 petitioner is ${petitioner}, submitting employer is ${submitting}. ${cls || "This class"} authorizes work only for that petitioner; the submitting employer must file its own petition (transfer/amended/new) before the candidate works for them. Do not present the current approval as covering this job.` });
+    } else if (!isGC && !isCitizen && petitioner)
+      F.push({ sev: "review", area: "Petitioner", msg: `I-797 petitioner is ${petitioner}. This class authorizes work only for that petitioner; record the submitting employer and confirm it matches, or that a transfer/amended petition will be filed.` });
+    if (c.dob && d(c.dob) && d(c.dob) > today)
+      F.push({ sev: "review", area: "Identity", msg: `Date of birth ${c.dob} is in the future. A field was misread.` });
+    compareField(F, "Identity", "Passport number (visa vs passport)", v.passportNo, p.number);
+    compareField(F, "Identity", "Passport number (I-94 vs passport)", i.passportNo, p.number);
+    if (i.admissionNo && !/^\d{11}$/.test(norm(i.admissionNo)))
+      F.push({ sev: "review", area: "I-94", msg: `Admission number "${mask(i.admissionNo)}" is not 11 digits. Re-read it from the I-94.` });
+    if (n.receipt && !/^[A-Z]{3}\d{10}$/.test(norm(n.receipt)))
+      F.push({ sev: "review", area: "I-797", msg: `Receipt number "${mask(n.receipt)}" is not the usual 3 letters + 10 digits. Re-read it.` });
+
+    if (p.mrz) {
+      const m = parseMRZ(p.mrz);
+      F.push(...m.findings);
+      if (m.fields.passportNo) compareField(F, "MRZ", "Passport number (MRZ vs typed)", m.fields.passportNo, p.number);
+      if (m.fields.expiry && p.expiry && p.expiry.replace(/-/g, "").slice(2) !== m.fields.expiry)
+        F.push({ sev: "hold", area: "MRZ", msg: `Passport expiry typed as ${p.expiry} but the MRZ says ${m.fields.expiry} (YYMMDD). One of them was edited or misread.` });
+      if (m.fields.dob && p.dob && p.dob.replace(/-/g, "").slice(2) !== m.fields.dob)
+        F.push({ sev: "hold", area: "MRZ", msg: `Date of birth typed as ${p.dob} but the MRZ says ${m.fields.dob} (YYMMDD). One of them was edited or misread.` });
+      const mrzName = nameTokens(m.fields.given + " " + m.fields.surname);
+      if (mrzName.length && base.length && !mrzName.every(x => base.includes(x)))
+        F.push({ sev: "review", area: "MRZ", msg: `MRZ name reads "${m.fields.given} ${m.fields.surname}", candidate name is "${c.name}". Confirm spelling.` });
+    }
+
+
+
+    // ---- Green Card (Form I-551) ----
+    if (isGC) {
+      const aNum = norm(gc.aNumber);
+      if (gc.aNumber && !/^A?\d{8,9}$/.test(aNum))
+        F.push({ sev: "review", area: "Green Card", msg: `USCIS/A-number "${mask(gc.aNumber)}" is not the usual A + 8-9 digits. Re-read it from the card front.` });
+      if (aNum && /^(A?)(\d)\2+$/.test(aNum))
+        F.push({ sev: "review", area: "Green Card", msg: "! A-number is a placeholder pattern, not a real number." });
+      if (e.aNumber && gc.aNumber && norm(e.aNumber).replace(/^A/, "") !== aNum.replace(/^A/, ""))
+        F.push({ sev: "hold", area: "Green Card", msg: `! A-number differs: Green Card ${mask(gc.aNumber)} vs EAD ${mask(e.aNumber)}. Documents may belong to different people.` });
+      else if (e.aNumber && gc.aNumber)
+        F.push({ sev: "ok", area: "Green Card", msg: "A-number matches between Green Card and EAD." });
+      const cat = norm(gc.category), conditional = isConditionalCategory(cat);
+      if (gc.category && !/^[A-Z]{1,3}\d{1,2}$/.test(cat))
+        F.push({ sev: "review", area: "Green Card", msg: `Category "${gc.category}" does not look like an immigrant category code (for example IR1, CR1, E21, DV1, AS6). Re-read it.` });
+      const since = d(gc.residentSince), cardExp = d(gc.cardExpires);
+      if (gc.residentSince && !since)
+        F.push({ sev: "review", area: "Green Card", msg: `Resident-since "${gc.residentSince}" is not a real calendar date.` });
+      if (since && since > today)
+        F.push({ sev: "hold", area: "Green Card", msg: `! Resident-since ${gc.residentSince} is in the future. A date was edited or misread.` });
+      if (since && dobDate0(gc, c) && since < dobDate0(gc, c))
+        F.push({ sev: "hold", area: "Green Card", msg: "! Resident-since is before the candidate was born. A date was edited or misread." });
+      if (since && cardExp) {
+        const yrs = days(since, cardExp) / 365.25;
+        if (cardExp < since)
+          F.push({ sev: "hold", area: "Green Card", msg: "! Card expires before resident-since. Internally impossible." });
+        else if (conditional && yrs > 2.6)
+          F.push({ sev: "review", area: "Green Card", msg: `! Category ${cat} is conditional residence (2-year card) but resident-since to card expiry runs ${yrs.toFixed(1)} years. One of the dates/category was misread or edited.` });
+        else if (!conditional && yrs < 8 && !gc.noExpiry)
+          F.push({ sev: "review", area: "Green Card", msg: `! Resident-since to card expiry runs ${yrs.toFixed(1)} years; a standard card is 10 years, a conditional card 2. Verify category and both dates.` });
+        else if (!conditional && yrs > 10.6)
+          F.push({ sev: "review", area: "Green Card", msg: `! Resident-since to card expiry runs ${yrs.toFixed(1)} years, longer than a 10-year card. Verify both dates.` });
+        else
+          F.push({ sev: "ok", area: "Green Card", msg: `${conditional ? "Conditional" : "Standard"} card dates fit: resident since ${gc.residentSince}, card expires ${gc.cardExpires}.` });
+      }
+      if (cardExp && cardExp < today) {
+        if (conditional && !gcExtensionEvidence(docs))
+          F.push({ sev: "hold", area: "Green Card", msg: `Conditional Green Card expired ${gc.cardExpires} with no I-751/I-829 extension receipt in the set. Conditional status itself is at risk; do not submit until removal-of-conditions evidence is seen.` });
+        else if (conditional)
+          F.push({ sev: "review", area: "Green Card", msg: `Conditional card date passed ${gc.cardExpires}; extension receipt recorded. Confirm it is unexpired and keep it with the packet.` });
+        else if (gcExtensionEvidence(docs))
+          F.push({ sev: "ok", area: "Green Card", msg: `Card expired ${gc.cardExpires} but an I-90 extension receipt is recorded. Permanent-resident status does not expire with the card.` });
+        else
+          F.push({ sev: "review", area: "Green Card", msg: `Card expired ${gc.cardExpires}. Permanent-resident status does not expire with the card, so this is not a work-authorization hold — but ask for the I-90 receipt / ADIT stamp or renewed card, because an expired card alone is weak evidence for the client and for Form I-9.` });
+      } else if (cardExp && days(today, cardExp) < 180)
+        F.push({ sev: "review", area: "Green Card", msg: `Card expires in ${days(today, cardExp)} days (${gc.cardExpires}). ${conditional ? "Removal of conditions must be filed in the 90 days before expiry." : "Renewal (I-90) is normally filed within 6 months of expiry."} Tell the client now.` });
+      else if (gc.noExpiry)
+        F.push({ sev: "ok", area: "Green Card", msg: "Older card with no expiry date recorded. Those cards remain valid evidence; confirm the photo still resembles the candidate." });
+      if (gc.mrz) {
+        const m = parseCardMRZ(gc.mrz);
+        F.push(...m.findings);
+        if (m.fields.issuing && m.fields.issuing !== "USA")
+          F.push({ sev: "review", area: "Card MRZ", msg: `Card MRZ issuing country reads ${m.fields.issuing}, not USA. Re-read the back of the card.` });
+        if (m.fields.expiry && gc.cardExpires && gc.cardExpires.replace(/-/g, "").slice(2) !== m.fields.expiry)
+          F.push({ sev: "hold", area: "Card MRZ", msg: `! Card expiry typed as ${gc.cardExpires} but the back MRZ says ${m.fields.expiry} (YYMMDD). Front and back disagree.` });
+        if (m.fields.dob && (gc.dob || c.dob) && (gc.dob || c.dob).replace(/-/g, "").slice(2) !== m.fields.dob)
+          F.push({ sev: "hold", area: "Card MRZ", msg: `! Date of birth typed as ${gc.dob || c.dob} but the back MRZ says ${m.fields.dob} (YYMMDD). Front and back disagree.` });
+        const mrzName = nameTokens(m.fields.given + " " + m.fields.surname);
+        if (mrzName.length && base.length && !mrzName.every(x => base.includes(x)))
+          F.push({ sev: "review", area: "Card MRZ", msg: `Card MRZ name reads "${m.fields.given} ${m.fields.surname}", candidate name is "${c.name}". Confirm spelling / legal name change.` });
+        else if (mrzName.length && base.length)
+          F.push({ sev: "ok", area: "Card MRZ", msg: "Card back MRZ name matches the candidate name." });
+      }
+    }
+    // ---- US citizen ----
+    if (isCitizen) {
+      const docType = uc.docType || (norm(p.issuing) === "USA" ? "passport" : "");
+      const exp = uc.expiry || p.expiry, expD = d(exp);
+      if (docType === "passport" || docType === "passportCard") {
+        if (expD && expD < today)
+          F.push({ sev: "review", area: "US citizen", msg: `US ${docType === "passportCard" ? "passport card" : "passport"} expired ${exp}. Citizenship does not expire, so work authorization is not in doubt — but an expired passport is not a Form I-9 List A document. Ask for a renewed passport or let the employee choose List B + List C at I-9 time; do not demand a specific document.` });
+        else if (expD)
+          F.push({ sev: "ok", area: "US citizen", msg: `Unexpired US ${docType === "passportCard" ? "passport card" : "passport"} to ${exp}: Form I-9 List A, no sponsor, no expiry on work authorization.` });
+        const issued = d(uc.issueDate || p.issueDate);
+        if (issued && expD && days(issued, expD) / 365.25 > 10.6)
+          F.push({ sev: "review", area: "US citizen", msg: "! US passport validity runs longer than 10 years. Verify issue and expiry dates." });
+        if (p.mrz && !/^P<USA/.test(p.mrz.toUpperCase().replace(/\s+/g, "")))
+          F.push({ sev: "review", area: "US citizen", msg: "Passport MRZ does not start P<USA. Confirm this is a US passport, not a foreign passport with a visa." });
+        if (uc.mrz) {
+          const m = parseCardMRZ(uc.mrz);
+          F.push(...m.findings);
+          if (m.fields.expiry && exp && exp.replace(/-/g, "").slice(2) !== m.fields.expiry)
+            F.push({ sev: "hold", area: "Card MRZ", msg: `! Passport card expiry typed as ${exp} but the MRZ says ${m.fields.expiry} (YYMMDD).` });
+        }
+      } else if (docType === "birthCertificate" || docType === "crba") {
+        F.push({ sev: "ok", area: "US citizen", msg: `${docType === "crba" ? "Consular Report of Birth Abroad" : "US birth certificate"} recorded${uc.placeOfBirth ? " (place of birth: " + uc.placeOfBirth + ")" : ""}. Citizenship does not expire. For Form I-9 this is List C only, so the employee also presents a List B identity document of their choice.` });
+        if (uc.certified === false)
+          F.push({ sev: "review", area: "US citizen", msg: "Birth certificate copy is not recorded as original/certified with seal. A plain photocopy is weak evidence; ask to see the certified copy." });
+        if (uc.placeOfBirth && !/(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|PR|GU|VI|AS|MP|USA|UNITED STATES)/i.test(uc.placeOfBirth))
+          F.push({ sev: "review", area: "US citizen", msg: `Place of birth "${uc.placeOfBirth}" does not read as a US state/territory. A foreign birth certificate alone does not prove US citizenship; look for CRBA, naturalization, or a US passport.` });
+      } else if (docType === "naturalization") {
+        F.push({ sev: "ok", area: "US citizen", msg: `Certificate of naturalization recorded${uc.naturalizationDate ? " (" + uc.naturalizationDate + ")" : ""}, number ${mask(uc.certificateNo)}. Citizenship does not expire. Note: this certificate is not on the Form I-9 Lists, so at I-9 time the employee chooses List A or List B + List C — never demand this certificate.` });
+        const nat = d(uc.naturalizationDate);
+        if (nat && nat > today)
+          F.push({ sev: "hold", area: "US citizen", msg: `! Naturalization date ${uc.naturalizationDate} is in the future. A date was edited or misread.` });
+        if (nat && dobDate0(uc, c) && days(dobDate0(uc, c), nat) / 365.25 < 18)
+          F.push({ sev: "review", area: "US citizen", msg: "Naturalization date makes the candidate under 18 at naturalization. Derived citizenship is possible, but verify both dates." });
+      }
+    }
+    function dobDate0(doc, cand) { return d(doc.dob) || d(cand.dob) || null; }
+
+    // ---- Anti-forgery logic: impossible dates, class rules, number formats ----
+    const yearsBetween = (a, b) => (d(a) && d(b)) ? days(d(a), d(b)) / 365.25 : null;
+    const dobDate = d(c.dob) || d(p.dob) || d(sid.dob);
+    if (dobDate) {
+      const age = days(dobDate, today) / 365.25;
+      if (age > 100) F.push({ sev: "review", area: "Identity", msg: `! Date of birth makes the candidate ${Math.floor(age)} years old. A digit was edited or misread.` });
+      else if (age < 14) F.push({ sev: "review", area: "Identity", msg: `! Date of birth makes the candidate ${Math.floor(age)} years old — not a worker. A digit was edited or misread.` });
+    }
+    const durationCheck = (area, label, from, to, maxYears) => {
+      const y = yearsBetween(from, to);
+      if (y === null) return;
+      if (y < 0) F.push({ sev: "hold", area, msg: `! ${label} starts ${from} after it ends ${to}. Internally impossible.` });
+      else if (y > maxYears) F.push({ sev: "review", area, msg: `! ${label} runs ${y.toFixed(1)} years (${from} to ${to}), longer than the usual ${maxYears}. Verify both dates against the document.` });
+    };
+    durationCheck("Passport", "Passport validity", p.issueDate, p.expiry, 10.6);
+    durationCheck("Visa", "Visa validity", v.issueDate, v.expiry, 10.1);
+    durationCheck("EAD", "EAD validity", e.validFrom, e.validTo, 5.1);
+    durationCheck("State ID", "State ID validity", sid.issueDate, sid.expiry, 10.1);
+    durationCheck("I-797", "I-797 validity", n.validFrom, n.validTo,
+      ["H1B", "TN", "L1", "L1A", "L1B", "O1", "O1A", "O1B", "E3"].includes(clsK) ? 3.1 : 5.1);
+    if (clsK === "O1" || clsK === "O1A" || clsK === "O1B")
+      F.push({ sev: "ok", area: "Status class", msg: "O-1 is petitioner/agent-specific: the approval covers the work described in the petition, not any employer or any project." });
+    if (p.issueDate && dobDate && d(p.issueDate) && d(p.issueDate) < dobDate)
+      F.push({ sev: "hold", area: "Passport", msg: "! Passport was issued before the candidate was born. A date was edited or misread." });
+    if (n.validTo && i.admitUntil && d(n.validTo) && d(i.admitUntil) &&
+        days(d(n.validTo), d(i.admitUntil)) > 10)
+      F.push({ sev: "review", area: "I-94", msg: `! Admit-until ${i.admitUntil} is ${days(d(n.validTo), d(i.admitUntil))} days after the I-797 ends ${n.validTo}. The usual grace is 10 days; a longer gap suggests an edited admit-until.` });
+    if (e.validFrom && e.validTo && d(e.validFrom) && d(e.validTo) && d(e.validFrom) > d(e.validTo))
+      F.push({ sev: "hold", area: "EAD", msg: "! EAD valid-from is after valid-to. Internally impossible." });
+    // Classes that cannot simply be submitted for a job.
+    if (["B1", "B2", "B1B2", "B"].includes(clsK))
+      F.push({ sev: "hold", area: "Status class", msg: `! Class ${cls} is visitor status and does not authorize employment. Do not submit for a job.` });
+    if (clsK === "F2")
+      F.push({ sev: "hold", area: "Status class", msg: "! F-2 dependents cannot work in the US. Do not submit for a job." });
+    if (clsK === "H4" && !e.validTo)
+      F.push({ sev: "review", area: "Status class", msg: "H-4 alone does not authorize work; an H-4 EAD (category C26) is required. Ask for the EAD card." });
+    if (clsK === "L2" || clsK === "L2S")
+      F.push({ sev: "review", area: "Status class", msg: "L-2 spouse work authorization is incident to status only with an unexpired I-94 showing L-2S. Confirm the class printed on the I-94." });
+    if (clsK === "TD")
+      F.push({ sev: "hold", area: "Status class", msg: "! TD dependents cannot work in the US. Do not submit for a job." });
+    // EAD category must fit the status class.
+    const cat = normalizeCategory(e.category);
+    if (e.category && !cat)
+      F.push({ sev: "review", area: "EAD", msg: `EAD category "${e.category}" could not be read. Re-read it from the card.` });
+    if (cat) {
+      if (EAD_CATEGORIES[cat])
+        F.push({ sev: "ok", area: "EAD", msg: `EAD category ${cat}: ${EAD_CATEGORIES[cat]}.` });
+      else
+        F.push({ sev: "review", area: "EAD", msg: `! EAD category ${cat} is not a category this tool recognizes. Re-read it from the card; an invented category is a forgery tell.` });
+      const expect = { F1: ["C03", "C03A", "C03B", "C03C"], H4: ["C26"], L2: ["A18"], L2S: ["A18"],
+        E1S: ["A17"], E2S: ["A17"], E3S: ["A17"] }[clsK];
+      if (expect && !expect.includes(cat))
+        F.push({ sev: "review", area: "EAD", msg: `! EAD category ${cat} does not fit class ${cls} (expected ${expect.join("/")}). One of them was misread or belongs to another document.` });
+      else if (expect)
+        F.push({ sev: "ok", area: "EAD", msg: `EAD category ${cat} fits class ${cls}.` });
+    }
+    // Receipt / admission / passport number anatomy.
+    if (n.receipt && /^[A-Z]{3}\d{10}$/.test(norm(n.receipt))) {
+      const r = norm(n.receipt), prefix = r.slice(0, 3);
+      const centers = ["EAC", "IOE", "LIN", "MSC", "NBC", "SRC", "WAC", "YSC", "ZCH", "TSC", "VSC", "NSC", "CSC"];
+      if (!centers.includes(prefix))
+        F.push({ sev: "review", area: "I-797", msg: `! Receipt prefix "${prefix}" is not a known USCIS center code. Re-read the receipt number.` });
+      const fy = 2000 + +r.slice(3, 5), workday = +r.slice(5, 8);
+      if (fy > today.getUTCFullYear() + 1 || fy < 1990)
+        F.push({ sev: "review", area: "I-797", msg: `! Receipt number ${mask(r)} encodes fiscal year ${fy}, which does not fit a current case. Re-read it.` });
+      else if (prefix !== "IOE" && (workday < 1 || workday > 366))
+        F.push({ sev: "review", area: "I-797", msg: `! Receipt number ${mask(r)} encodes workday ${workday}, outside 1-366. Re-read it.` });
+    }
+    if (i.admissionNo && /^\d{11}$/.test(norm(i.admissionNo))) {
+      const a = norm(i.admissionNo);
+      if (/^(\d)\1{10}$/.test(a) || a === "12345678901" || a === "01234567890")
+        F.push({ sev: "review", area: "I-94", msg: `! Admission number ${mask(a)} is a placeholder pattern, not a real admission number.` });
+    }
+    if (p.number && /^(.)\1+$/.test(norm(p.number)))
+      F.push({ sev: "review", area: "Passport", msg: "! Passport number is one repeated character — a placeholder, not a document number." });
+    // Barcode vs printed fields: disagreement is a hold.
+    const barcodeText = docs.barcodeText || sid.barcodeText || p.barcodeText || e.barcodeText || "";
+    if (barcodeText) {
+      const bc = parseBarcode(barcodeText);
+      F.push(...bc.findings);
+      const bf = bc.fields;
+      const maskedCompare = (label, a, b) => {
+        if (!a || !b) return;
+        if (norm(a) !== norm(b))
+          F.push({ sev: "hold", area: "Barcode", msg: `! ${label} differs: printed ${mask(a)} vs barcode ${mask(b)}. The visible field or the barcode was replaced.` });
+        else F.push({ sev: "ok", area: "Barcode", msg: `${label} matches the barcode.` });
+      };
+      maskedCompare("Document number (printed vs barcode)", sid.number || p.number, bf.number);
+      maskedCompare("Receipt number (printed vs barcode)", n.receipt, bf.receipt);
+      maskedCompare("Admission number (printed vs barcode)", i.admissionNo, bf.admissionNo);
+      compareField(F, "Barcode", "Date of birth (document vs barcode)", p.dob || sid.dob || c.dob, bf.dob);
+      compareField(F, "Barcode", "Expiry (document vs barcode)", sid.expiry || p.expiry, bf.expiry);
+      if (bf.name && c.name) {
+        const bt = nameTokens(bf.name);
+        const overlap = bt.filter(x => base.includes(x)).length;
+        if (!overlap) F.push({ sev: "hold", area: "Barcode", msg: `! Barcode name "${bf.name}" shares no part with candidate name "${c.name}".` });
+        else if (!(bt.length === base.length && bt.every(x => base.includes(x))))
+          F.push({ sev: "review", area: "Barcode", msg: `Barcode name reads "${bf.name}", candidate name is "${c.name}". Confirm middle name / spelling.` });
+        else F.push({ sev: "ok", area: "Barcode", msg: "Barcode name matches the candidate name." });
+      }
+      if (bf.class && cls && classKey(bf.class) !== clsK)
+        F.push({ sev: "review", area: "Barcode", msg: `! Barcode class ${bf.class} differs from document class ${cls}.` });
+      if (bf.category && cat && bf.category !== cat)
+        F.push({ sev: "hold", area: "Barcode", msg: `! EAD category printed ${cat} vs barcode ${bf.category}.` });
+      if (bc.kind) F.push({ sev: "ok", area: "Barcode", msg: `${bc.kind} barcode payload was checked against the printed fields.` });
+    }
+
+    // Status class across documents (OPT/STEM/F-1 are one family).
+    const classes = [["visa", v.class], ["I-94", i.class], ["I-797", n.class]].filter(x => x[1]);
+    const uniq = [...new Set(classes.map(x => classKey(x[1])))];
+    if (uniq.length > 1)
+      F.push({ sev: "review", area: "Status class", msg: `Status class differs: ${classes.map(x => x[0] + " " + x[1]).join(", ")}. A change of status or a dependent class can explain this; the latest I-797/I-94 controls.` });
+    else if (uniq.length === 1)
+      F.push({ sev: "ok", area: "Status class", msg: `Status class ${classes[0][1]} is consistent.` });
+
+    // Fresh CBP comparison — the strongest check in the tool, work-visa only.
+    // A Green Card holder or US citizen has no I-94 to compare; asking for
+    // one would be a false review and a document demand they should not face.
+    if (isGC || isCitizen) {
+      F.push({ sev: "ok", area: "Fresh I-94", msg: isGC
+        ? "No I-94 check for a permanent resident: the Green Card front/back agreement is the evidence here."
+        : "No I-94 check for a US citizen: the citizenship document is the evidence here." });
+    } else if (fr.admitUntil || fr.class || fr.admissionNo || fr.passportNo || fr.retrievedOn) {
+      for (const [field, label] of [["admitUntil","admit-until"],["class","class of admission"],
+          ["admissionNo","admission number"],["passportNo","passport number"]])
+        if (!fr[field]) F.push({ sev: "review", area: "Fresh I-94",
+          msg: `Fresh CBP ${label} is not recorded. Ready requires the full fresh record, not one matching date.` });
+      if (!i.admitUntil)
+        F.push({ sev: "review", area: "Fresh I-94", msg: "Fresh CBP I-94 recorded but the submitted copy has no admit-until to compare against." });
+      compareField(F, "Fresh I-94", "Admit-until (submitted copy vs fresh CBP record)", i.admitUntil, fr.admitUntil);
+      compareField(F, "Fresh I-94", "Class of admission (submitted vs fresh CBP)", i.class, fr.class);
+      compareField(F, "Fresh I-94", "Admission number (submitted vs fresh CBP)", i.admissionNo, fr.admissionNo);
+      compareField(F, "Fresh I-94", "Passport number (submitted vs fresh CBP)", i.passportNo, fr.passportNo);
+      const ret = d(fr.retrievedOn);
+      if (!fr.retrievedOn) F.push({ sev: "review", area: "Fresh I-94", msg: "Record the date the fresh CBP I-94 was retrieved." });
+      else if (!ret) F.push({ sev: "review", area: "Fresh I-94", msg: `Retrieved-on date "${fr.retrievedOn}" is not a real calendar date.` });
+      else if (ret > today) F.push({ sev: "review", area: "Fresh I-94", msg: `Fresh CBP I-94 retrieval date ${fr.retrievedOn} is in the future. A field was misread.` });
+      else if (days(ret, today) > 45) F.push({ sev: "review", area: "Fresh I-94", msg: `Fresh CBP I-94 was retrieved ${days(ret, today)} days ago. Retrieve it again for this submission.` });
+      else F.push({ sev: "ok", area: "Fresh I-94", msg: `Fresh CBP I-94 in the pack is dated ${fr.retrievedOn}.` });
+    } else {
+      F.push({ sev: "review", area: "Fresh I-94", msg: "No fresh CBP I-94 comparison yet. Add a fresh CBP printout to the pack or record its fields below. This is the check that catches an edited admit-until date." });
+    }
+
+    // Expiry timeline. An I-797 extension can lawfully extend stay past the
+    // I-94 admit-until, so that combination is review with evidence, not hold.
+    const timeline = [];
+    const addT = (label, dateStr) => { const dt = d(dateStr); if (dt) timeline.push({ label, date: dateStr, daysFromToday: days(today, dt) }); };
+    addT("Visa expiry", v.expiry); addT("I-94 admit until", i.admitUntil);
+    addT("Fresh CBP admit until", fr.admitUntil); addT("I-797 valid to", n.validTo);
+    addT("EAD valid to", e.validTo); addT("Passport expiry", p.expiry); addT("State ID expiry", sid.expiry);
+    addT("Resident since", gc.residentSince); addT("Green Card expires", gc.cardExpires);
+    addT("Citizenship document expiry", uc.expiry); addT("Naturalization date", uc.naturalizationDate);
+    addT("Assignment end", c.assignmentEnd);
+    addT("LCA valid to", (docs.lca || {}).validTo); addT("I-129 valid to", (docs.i129 || {}).validTo);
+    addT("I-140 priority date", (docs.i140 || {}).priorityDate);
+    addT("Advance parole valid to", (docs.i131 || {}).validTo);
+    addT("I-20 program end", (docs.i20 || {}).programEnd);
+    timeline.sort((a, b) => a.date < b.date ? -1 : 1);
+
+    const admitStr = fr.admitUntil || i.admitUntil;
+    const admit = d(admitStr), assignEnd = d(c.assignmentEnd), i797To = d(n.validTo);
+    const extensionCovers = i797To && i797To >= today && (!assignEnd || i797To >= assignEnd);
+    if (!isGC && !isCitizen && isDS(admitStr)) {
+      F.push({ sev: "review", area: "Expiry", msg: "Admit-until is D/S (duration of status). Stay depends on the program/EAD dates, so judge coverage from the EAD and I-20, not this field." });
+    } else if (!isGC && !isCitizen && admitStr && !admit) {
+      F.push({ sev: "review", area: "Expiry", msg: `Admit-until "${admitStr}" is not a real calendar date. Re-read it from the I-94.` });
+    } else if (!isGC && !isCitizen && admit && admit < today) {
+      F.push(extensionCovers
+        ? { sev: "review", area: "Expiry", msg: `I-94 admit-until ${admitStr} has passed, but the I-797 runs to ${n.validTo}. Confirm the extension I-94 attached to the approval notice before submitting.` }
+        : { sev: "hold", area: "Expiry", msg: `Admit-until ${admitStr} is in the past and no covering extension is in the set. Do not submit until status is resolved.` });
+    } else if (!isGC && !isCitizen && admit && assignEnd && admit < assignEnd) {
+      F.push(extensionCovers
+        ? { sev: "review", area: "Expiry", msg: `I-94 stay ends ${admitStr}, before assignment end ${c.assignmentEnd}, but the I-797 runs to ${n.validTo}. Attach the extension evidence to the packet.` }
+        : { sev: "hold", area: "Expiry", msg: `Authorized stay ends ${admitStr}, before assignment end ${c.assignmentEnd}. Extension evidence is needed before submission.` });
+    } else if (!isGC && !isCitizen && admit && days(today, admit) < 90) {
+      F.push({ sev: "review", area: "Expiry", msg: `Authorized stay ends in ${days(today, admit)} days (${admitStr}). Tell the client the extension timeline now, not later.` });
+    }
+    if (n.validFrom && n.validTo && d(n.validFrom) && d(n.validTo) && d(n.validFrom) > d(n.validTo))
+      F.push({ sev: "review", area: "I-797", msg: `I-797 valid-from ${n.validFrom} is after valid-to ${n.validTo}. A date was misread.` });
+    const eadTo = d(e.validTo);
+    if (eadTo && eadTo < today && !isGC && !isCitizen)
+      F.push({ sev: "hold", area: "EAD", msg: `EAD expired ${e.validTo}. A timely renewal receipt auto-extends only some categories; verify the category rule and receipt before submitting.` });
+    else if (eadTo && eadTo < today && (isGC || isCitizen))
+      F.push({ sev: "ok", area: "EAD", msg: `An old EAD expired ${e.validTo}; irrelevant now — ${isGC ? "permanent residence" : "citizenship"} is the work authorization.` });
+    else if (eadTo && assignEnd && eadTo < assignEnd && clsK === "F1")
+      F.push({ sev: "hold", area: "EAD", msg: `EAD ends ${e.validTo}, before assignment end ${c.assignmentEnd}. Work authorization does not cover the assignment.` });
+    else if (eadTo && assignEnd && eadTo < assignEnd && !isGC && !isCitizen && workAuth.unrestricted)
+      F.push({ sev: "review", area: "EAD", msg: `EAD ends ${e.validTo}, before assignment end ${c.assignmentEnd}. Confirm renewal / auto-extension eligibility for category ${cat || "on the card"} and tell the client the timeline.` });
+    const passExp = d(p.expiry);
+    if (passExp && passExp < today && !isGC && !isCitizen)
+      F.push({ sev: "hold", area: "Passport", msg: `Passport expired ${p.expiry}. A renewed passport is needed before submission.` });
+    else if (passExp && passExp >= today && days(today, passExp) < 180 && !isGC)
+      F.push({ sev: "review", area: "Passport", msg: `Passport expires in ${days(today, passExp)} days (${p.expiry}). Short passport validity can shorten admission.` });
+    if (v.expiry && admit && d(v.expiry) && d(v.expiry) < admit)
+      F.push({ sev: "ok", area: "Visa", msg: "Visa foil expires before admit-until. That is normal: the visa is for entry, the I-94 controls stay." });
+
+    // Government status text, classified — "pending" is not a pass.
+    if (n.receipt && !gov.uscisStatus && !isGC && !isCitizen)
+      F.push({ sev: "review", area: "USCIS", msg: `Receipt ${mask(n.receipt)} supplied but no USCIS case status recorded. Check egov.uscis.gov from the receipt in the pack and record the result.` });
+    if (gov.uscisStatus) {
+      const s = gov.uscisStatus.toLowerCase();
+      if (/denied|revoked|rejected|terminated/.test(s))
+        F.push({ sev: "hold", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}". Do not submit.` });
+      else if (/request for evidence|rfe|pending|received|in process|review|fingerprint|interview/.test(s))
+        F.push({ sev: "review", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}" — not an approval yet. Tell the client it is pending.` });
+      else if (/approved|card (was )?(produced|mailed|delivered)|welcome notice/.test(s))
+        F.push({ sev: "ok", area: "USCIS", msg: `USCIS case status recorded: ${gov.uscisStatus}.` });
+      else
+        F.push({ sev: "review", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}" — not recognized as an approval. Verify the exact wording on egov.uscis.gov.` });
+    }
+    if (gov.ceacStatus) {
+      const s = gov.ceacStatus.toLowerCase();
+      if (/refused/.test(s)) F.push({ sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}". Confirm a later issuance before submitting.` });
+      else if (/issued/.test(s)) F.push({ sev: "ok", area: "CEAC", msg: "CEAC visa status recorded: Issued. This covers the visa application, not current stay." });
+      else F.push({ sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" — not an issuance. Verify on the CEAC site.` });
+    }
+    F.push(...connectingFindings(docs, today, basis, clsK));
+    const i9 = i9Guidance(docs, todayStr);
+    F.push({ sev: "ok", area: "Form I-9 (after hire)", msg:
+      (i9.satisfied
+        ? `On the documents seen, the employee could present ${i9.listA.length ? "List A: " + i9.listA.join(", ") : "List B: " + i9.listB.join(", ") + " + List C: " + i9.listC.join(", ")}. `
+        : "No complete List A or List B + List C combination is visible in this set yet; that is settled by the employee's choice after hire, not by demanding documents now. ") +
+      i9.note });
+    const verdictNow = verdict(F);
+    const CORE_ALT = new Set(["passport","visa","i94","i797","ead","freshI94",
+      "greenCardBack","greenCard","citizenDoc","i485","i20"]);
+    return { findings: F, timeline, verdict: verdictNow, basis, workAuth, i9,
+      chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
+      alternatives: verdictNow === "ready" ? []
+        : missingAlternatives(docs, docs.presentTypes || []).filter(a => CORE_ALT.has(a.type)) };
+  }
+  function verdict(F) {
+    if (F.some(f => f.sev === "hold")) return "hold";
+    if (F.some(f => f.sev === "review")) return "review";
+    return "ready";
+  }
+
+
+  // ---- Document chain ----
+  // One document extracts identifiers; each identifier generates the next
+  // official check or document to ask for, with a link to the
+  // official site and the fields to compare when the evidence comes back.
+  // Nothing is scraped, no captcha is solved, nobody logs in as the candidate.
+  // Fresh official copies arrive as documents in the pack; the tool compares.
+  const OFFICIAL = {
+    cbpI94: "https://i94.cbp.dhs.gov/",
+    uscisStatus: "https://egov.uscis.gov/",
+    ceac: "https://ceac.state.gov/ceacstattracker/status.aspx",
+    everify: "https://www.e-verify.gov/",
+    i90: "https://www.uscis.gov/i-90",
+    i751: "https://www.uscis.gov/i-751",
+    i829: "https://www.uscis.gov/i-829",
+    passportRenewal: "https://travel.state.gov/content/travel/en/passports/have-passport/renew.html",
+    i9Lists: "https://www.uscis.gov/i-9-central/form-i-9-acceptable-documents",
+    i129: "https://www.uscis.gov/i-129", lca: "https://flag.dol.gov/programs/labor-condition-applications",
+    i140: "https://www.uscis.gov/i-140", i485: "https://www.uscis.gov/i-485",
+    i765: "https://www.uscis.gov/i-765", i131: "https://www.uscis.gov/i-131",
+    i539: "https://www.uscis.gov/i-539", ds160: "https://ceac.state.gov/genniv/",
+    sevis: "https://studyinthestates.dhs.gov/", ssaCard: "https://www.ssa.gov/number-card",
+    cbpTravel: "https://i94.cbp.dhs.gov/"
+  };
+  function documentChain(docs, todayStr) {
+    docs = docs || {};
+    const basis = authBasis(docs);
+    const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {},
+      i = docs.i94 || {}, fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {},
+      gc = docs.greenCard || {}, uc = docs.usCitizen || {}, gov = docs.gov || {}, sid = docs.stateId || {};
+    const steps = [];
+    const step = (id, from, identifier, action, url, compare, status) =>
+      steps.push({ id, from, identifier: identifier ? mask(identifier) : "",
+        action, url: url || "", compare, status,
+        note: "Internal verification step. No scraping, no login as the candidate, no candidate involvement beyond supplying documents." });
+    if (basis === "work-visa") {
+      if (p.numberOnly || (p.number && !p.expiry && !p.mrz))
+        step("passport-copy", "Passport number in email", p.number,
+          "Ask for the passport bio page copy. A number alone verifies nothing.",
+          "", ["name spelling", "date of birth", "expiry", "MRZ check digits"], "needed");
+      if (p.number)
+        step("fresh-cbp-i94", "Passport number + name + date of birth", p.number,
+          "Get the fresh CBP most-recent-I-94 printout in the document pack and drop it here; it is auto-detected and compared with the submitted copy.",
+          OFFICIAL.cbpI94, ["admit-until", "class of admission", "admission number", "passport number"],
+          fr.admitUntil ? "done" : "needed");
+      if (n.receipt)
+        step("uscis-case-status", "I-797 receipt number", n.receipt,
+          "Check USCIS case status from the receipt in the pack and record the exact wording.",
+          OFFICIAL.uscisStatus, ["approved vs pending/denied", "form type", "petitioner", "validity dates"],
+          gov.uscisStatus ? "done" : "needed");
+      if (v.applicationId || v.class)
+        step("ceac-visa-status", "Visa application / DS-160 ID", v.applicationId || "",
+          "Record CEAC visa application status for the application ID in the pack. Covers the application, not current stay.",
+          OFFICIAL.ceac, ["issued vs refused/processing", "visa class"],
+          gov.ceacStatus ? "done" : "needed");
+      if (e.receipt)
+        step("ead-case-status", "EAD receipt number", e.receipt,
+          "Check the I-765 case status from the receipt and record approval and category.",
+          OFFICIAL.uscisStatus, ["category", "valid-from / valid-to", "card produced/mailed"],
+          gov.uscisStatus ? "done" : "needed");
+      const petitioner = n.employer || v.employer || "", submitting = c.submittingEmployer || "";
+      if (petitioner && submitting && employerMatch(petitioner, submitting) === false)
+        step("new-petition", "Petitioner on I-797 vs submitting employer", "",
+          `Submitting employer (${submitting}) files its own petition; current approval covers ${petitioner} only. Ask for the new receipt/approval before start date.`,
+          OFFICIAL.uscisStatus, ["new petitioner name", "class", "validity dates", "receipt status"], "needed");
+      if (i.admissionNo && !fr.admissionNo)
+        step("admission-compare", "Admission number on submitted I-94", i.admissionNo,
+          "Compare against the fresh CBP record when it arrives; a changed admission number means a different entry or an edit.",
+          OFFICIAL.cbpI94, ["admission number", "admit-until", "class"], "needed");
+    }
+    if (basis === "green-card") {
+      if (!gc.mrz)
+        step("green-card-back", "Green Card front (A-number, category, resident since)", gc.aNumber,
+          "Ask for the back of the card and paste/drop it so the MRZ can be compared with the front.",
+          "", ["name", "date of birth", "card expiry", "MRZ check digits"], "needed");
+      else
+        step("green-card-back", "Green Card front + back MRZ", gc.aNumber,
+          "Front and back compared in this check.", "",
+          ["name", "date of birth", "card expiry", "MRZ check digits"], "done");
+      const cardExp = d(gc.cardExpires), today = d(todayStr) || new Date();
+      if (isConditionalCategory(gc.category))
+        step("remove-conditions", "Conditional category " + norm(gc.category), gc.aNumber,
+          "Removal of conditions evidence: I-751 (marriage) or I-829 (investor) receipt/approval, filed in the 90 days before card expiry.",
+          /C5/.test(norm(gc.category)) ? OFFICIAL.i829 : OFFICIAL.i751,
+          ["receipt date", "extension length", "name", "A-number"],
+          gcExtensionEvidence(docs) ? "done" : "needed");
+      else if (cardExp && cardExp < today)
+        step("i90-extension", "Expired 10-year card (status does not expire)", gc.aNumber,
+          "Ask for the I-90 receipt notice (extends card validity) or ADIT stamp, or the renewed card.",
+          OFFICIAL.i90, ["name", "A-number", "extension period"],
+          gcExtensionEvidence(docs) ? "done" : "needed");
+      if (gc.receipt)
+        step("gc-case-status", "I-90/I-751/I-829 receipt number", gc.receipt,
+          "Check USCIS case status from the receipt and record the wording.",
+          OFFICIAL.uscisStatus, ["received/approved", "form type"], gov.uscisStatus ? "done" : "needed");
+    }
+    if (basis === "us-citizen") {
+      const docType = uc.docType || (norm(p.issuing) === "USA" ? "passport" : "");
+      const exp = d(uc.expiry || p.expiry), today = d(todayStr) || new Date();
+      if ((docType === "passport" || docType === "passportCard") && exp && exp < today)
+        step("passport-renewal", "Expired US passport (citizenship does not expire)", uc.number || p.number,
+          "Renewal is the candidate's choice; for Form I-9 they may instead present List B + List C. Never demand a specific document.",
+          OFFICIAL.passportRenewal, ["name", "date of birth", "new expiry"], "needed");
+      else if (docType)
+        step("citizen-evidence", "Citizenship document", uc.number || uc.certificateNo || "",
+          "No government lookup is needed or available for staffing. The document itself, cross-checked, is the evidence.",
+          OFFICIAL.i9Lists, ["name", "date of birth", "document type"], "done");
+    }
+
+    // Connecting documents: each receipt/identifier generates its next check.
+    const conn = k => docs[k] || {};
+    const receiptStep = (k, form, url) => {
+      const doc = conn(k);
+      if (doc.receipt)
+        step(k + "-case-status", CONNECTING_LABELS[k] + " receipt number", doc.receipt,
+          `Check the ${form} case status on USCIS from the receipt in the pack and record the exact wording.`,
+          OFFICIAL.uscisStatus, ["approved vs pending/denied", "form type", "name", "dates"],
+          gov.uscisStatus ? "done" : "needed");
+      else if (Object.values(doc).some(v => v !== "" && v != null && v !== false))
+        step(k + "-receipt", CONNECTING_LABELS[k], "",
+          `Ask for the ${form} receipt notice so the case can be checked.`,
+          url, ["receipt number", "received date", "name"], "needed");
+    };
+    if (basis === "work-visa") {
+      receiptStep("i129", "I-129", OFFICIAL.i129);
+      if (conn("lca").caseNumber)
+        step("lca-disclosure", "LCA case number", conn("lca").caseNumber,
+          "Compare the certified LCA (employer, worksite, wage level, validity) with the petition; DOL disclosure data is public, the candidate/employer copy controls.",
+          OFFICIAL.lca, ["employer", "worksite", "validity dates", "wage level"], "needed");
+      else if (conn("i129").employer || conn("i129").receipt)
+        step("lca-copy", "I-129 petition", conn("i129").receipt,
+          "Ask for the certified LCA behind the H-1B petition.", OFFICIAL.lca,
+          ["employer", "worksite", "validity dates"], "needed");
+      receiptStep("i539", "I-539", OFFICIAL.i539);
+      if (conn("ds160").applicationId)
+        step("ds160-ceac", "DS-160 application ID", conn("ds160").applicationId,
+          "Record CEAC visa status for the DS-160 ID in the pack; issued/refused/processing.",
+          OFFICIAL.ceac, ["issued vs refused", "visa class", "location"],
+          gov.ceacStatus ? "done" : "needed");
+      if (conn("i20").sevisId)
+        step("sevis-dso", "SEVIS ID on I-20", conn("i20").sevisId,
+          "SEVIS is not a public lookup: use the DSO confirmation document in the pack. Do not log in as the student.",
+          OFFICIAL.sevis, ["program dates", "OPT recommendation", "employer on STEM I-20"], "needed");
+    }
+    receiptStep("i140", "I-140", OFFICIAL.i140);
+    receiptStep("i485", "I-485", OFFICIAL.i485);
+    receiptStep("i765", "I-765", OFFICIAL.i765);
+    receiptStep("i131", "I-131", OFFICIAL.i131);
+    receiptStep("i90", "I-90", OFFICIAL.i90);
+    receiptStep("i751", "I-751", OFFICIAL.i751);
+    receiptStep("i829", "I-829", OFFICIAL.i829);
+    if (conn("socialSecurity").legend || conn("socialSecurity").name)
+      step("ssn-legend", "Social Security card legend", "",
+        "Read the legend only. Unrestricted = List C after hire; restricted legends are not List C. Never record or send the SSN number.",
+        OFFICIAL.ssaCard, ["legend wording", "name"], "done");
+    if (conn("travelHistory").latestEntry || conn("travelHistory").entries)
+      step("travel-history-compare", "CBP travel history", (docs.passport || {}).number,
+        "Compare the CBP travel-history copy in the pack: latest entry against the submitted I-94.",
+        OFFICIAL.cbpTravel, ["latest entry date", "class", "admit-until"],
+        fr.admitUntil ? "done" : "needed");
+    for (const k of ["offerLetter","paystub","w2"])
+      if (conn(k).employer)
+        step(k + "-employer", CONNECTING_LABELS[k] + " employer", "",
+          `Employer on the ${CONNECTING_LABELS[k].toLowerCase()} was compared with the petitioner/submitting employer in this check. Amounts and SSN numbers are never recorded.`,
+          "", ["employer name", "name", k === "w2" ? "tax year" : "date"], "done");
+    if (sid.number && !(docs.barcodeText || sid.barcodeText))
+      step("state-id-barcode", "State ID front", sid.number,
+        "Scan the PDF417 barcode on the back and paste the decoded payload; it is compared with the printed fields.",
+        "", ["name", "date of birth", "expiry", "license number"], "needed");
+    else if (docs.barcodeText || sid.barcodeText)
+      step("state-id-barcode", "State ID barcode payload", sid.number,
+        "Barcode compared with printed fields in this check.", "",
+        ["name", "date of birth", "expiry", "license number"], "done");
+    step("i9-after-hire", "Work authorization basis: " + basis, "",
+      "After hire only: employee chooses one List A, or List B + List C, for Form I-9. Employer must not specify documents or pre-screen with I-9/E-Verify.",
+      OFFICIAL.i9Lists, ["employee's chosen document(s)", "unexpired where a date is printed"], "later");
+    return steps;
+  }
+
+
+  // Chain graph: candidate -> supplied documents -> next official checks.
+  // Nodes/edges are plain data so the page can draw it and the packet can
+  // print it as text. Identifiers stay masked.
+  function documentChainGraph(docs, todayStr) {
+    docs = docs || {};
+    const nodes = [{ id: "candidate", label: (docs.candidate || {}).name || "Candidate", kind: "candidate", status: "done" }];
+    const edges = [], seen = new Set(["candidate"]);
+    const addNode = (id, label, kind, status) => {
+      if (!seen.has(id)) { seen.add(id); nodes.push({ id, label, kind, status: status || "" }); }
+    };
+    const present = new Set(docs.presentTypes || []);
+    for (const [type, label] of Object.entries(DOC_LABELS)) {
+      if (type === "unknown") continue;
+      const doc = docs[type] || {};
+      const has = present.has(type) || Object.values(doc).some(v => v !== "" && v != null && v !== false);
+      if (!has) continue;
+      addNode("doc:" + type, label, "document", "done");
+      edges.push({ from: "candidate", to: "doc:" + type, label: "supplied", status: "done" });
+    }
+    for (const st of documentChain(docs, todayStr)) {
+      addNode("from:" + st.from, st.from, "identifier", st.status);
+      addNode("check:" + st.id, st.action, "official-check", st.status);
+      edges.push({ from: "from:" + st.from, to: "check:" + st.id,
+        label: st.identifier ? "identifier " + st.identifier : "next check", status: st.status, url: st.url || "" });
+    }
+    return { nodes, edges };
+  }
+
+  // ---- Text extraction. Fields are never copied from one document to another:
+  // a value only lands on the document it was read from, so cross-checks stay real.
+  function extractPaste(text) {
+    const t = text || "";
+    const out = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {},
+      greenCard: {}, usCitizen: {}, gov: {}, barcodeText: "", found: [] };
+    const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
+    const set = (o, k, v, label) => { if (v) { o[k] = v; out.found.push(label || k); } };
+    set(out.candidate, "name", grab(/(?:candidate|full name|beneficiary|applicant|name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "name");
+    set(out.candidate, "dob", parseDate(grab(/(?:dob|date of birth)\s*[:\-]?\s*([0-9\/\-]{8,12}|[0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})/i)), "date of birth");
+    const passNo = grab(/passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i);
+    if (passNo && /\d/.test(passNo)) { set(out.passport, "number", passNo.toUpperCase(), "passport number (number only, no copy)"); out.passport.numberOnly = true; }
+    set(out.visa, "class", (grab(/(?:visa\s*class|class of admission|status class|visa type)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase(), "status class");
+    set(out.i94, "admitUntil", parseDate(grab(/(?:admit until|admit-until)\s*[:\-]?\s*(D\s*\/\s*S|[0-9\/\-]{8,12}|[0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})/i)), "admit until");
+    set(out.i94, "admissionNo", grab(/admission\s*(?:no\.?|number|#)\s*[:\-]?\s*([0-9]{9,13})/i), "admission number");
+    set(out.i797, "receipt", (grab(/(?:receipt|uscis receipt)\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Z]{3}[0-9]{10})/i) || "").toUpperCase(), "USCIS receipt");
+    set(out.ead, "category", normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)), "EAD category");
+    set(out.candidate, "submittingEmployer", grab(/(?:submitting employer|employer|client employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i), "submitting employer");
+    const aNum = grab(/(?:uscis\s*#|a-?number|alien number)\s*[:\-]?\s*(A?\d{8,9})/i);
+    if (aNum) set(out.greenCard, "aNumber", aNum.toUpperCase(), "A-number");
+    set(out.greenCard, "category", (grab(/(?:green card category|immigrant category|category)\s*[:\-]\s*([A-Z]{1,3}\d{1,2})/i) || "").toUpperCase(), "Green Card category");
+    set(out.greenCard, "residentSince", firstDateAfter(t, ["resident since"]), "resident since");
+    set(out.greenCard, "cardExpires", firstDateAfter(t, ["card expires"]), "card expiry");
+    if (/green card|permanent resident|form i-?551/i.test(t)) out.found.push("Green Card mentioned");
+    if (/certificate of naturalization|naturalization certificate/i.test(t)) {
+      out.usCitizen.docType = "naturalization"; out.found.push("naturalization certificate");
+      set(out.usCitizen, "certificateNo", grab(/(?:certificate\s*(?:no\.?|number|#))\s*[:\-]?\s*([A-Z0-9-]{6,16})/i), "certificate number");
+    }
+    if (/birth certificate|certificate of live birth/i.test(t)) { out.usCitizen.docType = out.usCitizen.docType || "birthCertificate"; out.found.push("birth certificate"); }
+    const cardMrz = findCardMRZ(t);
+    if (cardMrz) { out.greenCard.mrz = cardMrz; out.found.push("card MRZ (back of card)"); }
+    if (/ANSI|AAMVA|\nDCS|\nDAC|\nDBB/.test(t)) { out.barcodeText = t; out.found.push("barcode payload"); }
+    out.i129 = {}; out.lca = {}; out.i140 = {}; out.i485 = {}; out.i765 = {}; out.i131 = {};
+    out.i539 = {}; out.ds160 = {}; out.i20 = {}; out.travelHistory = {};
+    set(out.ds160, "applicationId", (grab(/\b(AA[0-9A-Z]{8})\b/i) || "").toUpperCase(), "DS-160 application ID");
+    set(out.i20, "sevisId", (grab(/sevis\s*(?:id)?\s*[:\-]?\s*(N\d{10})/i) || "").toUpperCase(), "SEVIS ID");
+    set(out.lca, "caseNumber", (grab(/\b([A-Z]-\d{3}-\d{5}-\d{6})\b/i) || "").toUpperCase(), "LCA case number");
+    set(out.i140, "priorityDate", firstDateAfter(t, ["priority date"]), "I-140 priority date");
+    const mrz = t.toUpperCase().match(/P<[A-Z<]{42}\s*\n[A-Z0-9<]{44}/);
+    if (mrz) set(out.passport, "mrz", mrz[0].replace(/\s*\n\s*/, "\n"), "MRZ");
+    return out;
+  }
+  function firstDateAfter(text, labels) {
+    for (const label of labels) {
+      const re = new RegExp(label + "[^0-9A-Za-z]{0,20}(D\\s*\\/\\s*S|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}[\\/\\-][0-9]{1,2}[\\/\\-][0-9]{4}|[0-9]{1,2}\\s+[A-Za-z]{3,9}\\s+[0-9]{4})", "i");
+      const m = (text || "").match(re);
+      if (m) { const v = parseDate(m[1]); if (v) return v; }
+    }
+    return "";
+  }
+  function extractDocumentFields(type, text) {
+    const t = text || "", base = extractPaste(t);
+    const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
+    const name = grab(/(?:beneficiary|applicant|full name|name|surname,? given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i) || base.candidate.name || "";
+    const cls = (grab(/(?:class of admission|visa class|status class|class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase();
+    const passNo = (() => { const v = grab(/passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i); return v && /\d/.test(v) ? v.toUpperCase() : ""; })();
+    const out = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {},
+      resume: {}, stateId: {}, greenCard: {}, usCitizen: {}, barcodeText: base.barcodeText || "", found: [] };
+    for (const k of CONNECTING) out[k] = {};
+    const found = x => { if (x) out.found.push(x); };
+    if (name) { out.candidate.name = name.replace(/\s+/g, " "); found("name"); }
+    if (type === "passport" || type === "passportCard") {
+      const us = type === "passportCard" || /UNITED STATES OF AMERICA|U\.S\. DEPARTMENT OF STATE|P<USA/i.test(t);
+      out.passport = { name, number: passNo, dob: base.candidate.dob || firstDateAfter(t, ["date of birth", "birth"]),
+        expiry: firstDateAfter(t, ["date of expiry", "expiration date", "expiry", "expires"]),
+        issueDate: firstDateAfter(t, ["date of issue", "issue date", "issued"]), mrz: base.passport.mrz || "",
+        issuing: us ? "USA" : "", nationality: us ? "USA" : "" };
+      if (out.passport.dob) out.candidate.dob = out.passport.dob;
+      if (us) {
+        out.usCitizen = { name, dob: out.passport.dob, docType: type === "passportCard" ? "passportCard" : "passport",
+          number: passNo, expiry: out.passport.expiry, issueDate: out.passport.issueDate,
+          mrz: findCardMRZ(t) };
+        found("US " + (type === "passportCard" ? "passport card" : "passport"));
+      }
+      found(passNo && "passport number"); found(out.passport.expiry && "passport expiry"); found(out.passport.mrz && "MRZ");
+    } else if (type === "visa") {
+      out.visa = { name, class: cls, passportNo: passNo,
+        expiry: firstDateAfter(t, ["expiration date", "visa expiry", "expiry", "expires"]),
+        issueDate: firstDateAfter(t, ["issue date", "date of issue", "issued"]) };
+      found(cls && "visa class"); found(out.visa.expiry && "visa expiry");
+    } else if (type === "i94" || type === "freshI94") {
+      const doc = { name, class: cls, passportNo: passNo,
+        admitUntil: base.i94.admitUntil || firstDateAfter(t, ["admit until", "valid until", "stay until"]),
+        admissionNo: base.i94.admissionNo || grab(/admission\s*(?:no\.?|number|#)\s*[:\-]?\s*([0-9]{9,13})/i) };
+      if (type === "freshI94") doc.retrievedOn = firstDateAfter(t, ["retrieved on", "retrieved", "checked on"]);
+      out[type] = doc;
+      found(doc.admitUntil && "admit until"); found(doc.admissionNo && "admission number"); found(cls && "class");
+    } else if (type === "i797") {
+      out.i797 = { name, class: cls,
+        employer: grab(/(?:petitioner|employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i),
+        receipt: base.i797.receipt || (grab(/\b([A-Z]{3}[0-9]{10})\b/) || "").toUpperCase(),
+        validFrom: firstDateAfter(t, ["valid from", "validity period from"]),
+        validTo: firstDateAfter(t, ["valid to", "valid until", "validity period to"]) };
+      const range = t.match(/([0-9]{1,2}[\/\-][0-9]{1,2}[\/\-][0-9]{4})\s*(?:to|through|-)\s*([0-9]{1,2}[\/\-][0-9]{1,2}[\/\-][0-9]{4})/i);
+      if (range && (!out.i797.validFrom || !out.i797.validTo)) {
+        out.i797.validFrom = out.i797.validFrom || parseDate(range[1]);
+        out.i797.validTo = out.i797.validTo || parseDate(range[2]);
+      }
+      found(out.i797.receipt && "receipt"); found(out.i797.validTo && "valid to");
+    } else if (type === "ead") {
+      out.ead = { name, category: base.ead.category || normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)),
+        validFrom: firstDateAfter(t, ["valid from", "card valid from"]),
+        validTo: firstDateAfter(t, ["card expires", "valid to", "expires", "expiry"]),
+        cardNo: grab(/(?:card\s*(?:no\.?|number|#))\s*[:\-]?\s*([A-Z0-9-]{8,16})/i),
+        aNumber: (grab(/(?:uscis\s*#|a-?number)\s*[:\-]?\s*(A?\d{8,9})/i) || "").toUpperCase() };
+      found(out.ead.category && "category"); found(out.ead.validTo && "card expiry");
+    } else if (type === "stateId") {
+      // AAMVA-style card OCR: "1 SURNAME 2 GIVEN NAMES 3 DOB .. 4b EXP .. 4d LIC# .."
+      const sur = grab(/\b1\s+([A-Z][A-Z' -]{1,40}?)\s+2\s+/), giv = grab(/\b2\s+([A-Z][A-Z' -]{1,40}?)\s+3\s+(?:DOB|D\.O\.B)/i);
+      out.stateId = { name: (giv && sur ? giv + " " + sur : name).replace(/\s+/g, " ").trim(),
+        dob: firstDateAfter(t, ["3 dob", "dob", "date of birth"]),
+        expiry: firstDateAfter(t, ["4b exp", "exp", "expires", "expiration"]),
+        issueDate: firstDateAfter(t, ["4a iss", "iss", "issue date", "issued"]),
+        number: grab(/(?:lic#?|license\s*(?:no\.?|number)|id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i) };
+      const bc = parseBarcode(t);
+      if (bc.kind === "AAMVA") {
+        out.barcodeText = t;
+        out.stateId.name = out.stateId.name || bc.fields.name;
+        out.stateId.dob = out.stateId.dob || bc.fields.dob;
+        out.stateId.expiry = out.stateId.expiry || bc.fields.expiry;
+        out.stateId.issueDate = out.stateId.issueDate || bc.fields.issueDate;
+        out.stateId.number = out.stateId.number || bc.fields.number;
+        found("barcode payload");
+      }
+      if (out.stateId.name && !out.candidate.name) out.candidate.name = out.stateId.name;
+      found(out.stateId.name && "state ID name"); found(out.stateId.dob && "state ID DOB"); found(out.stateId.expiry && "state ID expiry");
+    } else if (type === "greenCard") {
+      const sur = grab(/(?:surname|last name)\s*[:\-]?\s*([A-Za-z][A-Za-z' -]{1,40})/i);
+      const giv = grab(/(?:given names?|first name)\s*[:\-]?\s*([A-Za-z][A-Za-z' -]{1,40})/i);
+      out.greenCard = {
+        name: (giv && sur ? giv + " " + sur : name).replace(/\s+/g, " ").trim(),
+        dob: base.candidate.dob || firstDateAfter(t, ["date of birth", "birth"]),
+        aNumber: (grab(/(?:uscis\s*#|a-?number|alien number)\s*[:\-]?\s*(A?\d{8,9})/i) || "").toUpperCase(),
+        category: (grab(/(?:category)\s*[:\-]?\s*([A-Z]{1,3}\d{1,2})/i) || "").toUpperCase(),
+        residentSince: firstDateAfter(t, ["resident since"]),
+        cardExpires: firstDateAfter(t, ["card expires", "expires"]),
+        countryOfBirth: grab(/country of birth\s*[:\-]?\s*([A-Za-z ]{2,40})/i),
+        mrz: findCardMRZ(t),
+        extensionReceipt: /i-?90|i-?751|i-?829|extension notice|receipt notice/i.test(t) ? "recorded" : "",
+        noExpiry: /no expiration|no expiry/i.test(t)
+      };
+      if (out.greenCard.name && !out.candidate.name) out.candidate.name = out.greenCard.name;
+      if (out.greenCard.dob && !out.candidate.dob) out.candidate.dob = out.greenCard.dob;
+      found(out.greenCard.aNumber && "A-number"); found(out.greenCard.category && "category");
+      found(out.greenCard.residentSince && "resident since"); found(out.greenCard.cardExpires && "card expiry");
+      found(out.greenCard.mrz && "card MRZ (back)");
+    } else if (type === "citizenDoc") {
+      const natural = /naturalization|naturalization/i.test(t);
+      const crba = /consular report of birth|FS-?240|DS-?1350|FS-?545/i.test(t);
+      out.usCitizen = {
+        name, dob: base.candidate.dob || firstDateAfter(t, ["date of birth", "birth"]),
+        docType: natural ? "naturalization" : crba ? "crba" : "birthCertificate",
+        placeOfBirth: grab(/(?:place of birth|city of birth|born in)\s*[:\-]?\s*([A-Za-z][A-Za-z .,'-]{2,60})/i),
+        certificateNo: grab(/(?:certificate\s*(?:no\.?|number|#))\s*[:\-]?\s*([A-Z0-9-]{6,16})/i),
+        naturalizationDate: natural ? firstDateAfter(t, ["naturalization date", "date of naturalization", "naturalized on"]) : "",
+        certified: /certified|official seal|raised seal/i.test(t) ? true : undefined
+      };
+      if (out.usCitizen.name && !out.candidate.name) out.candidate.name = out.usCitizen.name;
+      if (out.usCitizen.dob && !out.candidate.dob) out.candidate.dob = out.usCitizen.dob;
+      found(out.usCitizen.docType); found(out.usCitizen.placeOfBirth && "place of birth");
+    } else if (type === "email") {
+      // Candidate email: passport number in the body is number-only evidence.
+      if (passNo) { out.passport = { number: passNo, numberOnly: true }; found("passport number (number only, no copy)"); }
+      const lines = t.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      const mailAt = lines.findIndex(x => /[\w.+-]+@[\w-]+\.[\w.]+/.test(x));
+      const sig = mailAt > 0 ? lines[mailAt - 1] : "";
+      if (/^[A-Za-z][A-Za-z .'-]{2,50}$/.test(sig) && !out.candidate.name) { out.candidate.name = sig; found("candidate name (signature)"); }
+    } else if (CONNECTING.includes(type)) {
+      const receipt = (grab(/(?:receipt|uscis receipt)\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Z]{3}[0-9]{10})/i) ||
+        grab(/\b([A-Z]{3}[0-9]{10})\b/) || "").toUpperCase();
+      const employer = grab(/(?:petitioner|employer|company name|company)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i);
+      const doc = { name, employer, receipt, class: cls,
+        validFrom: firstDateAfter(t, ["valid from", "validity period from", "employment start", "start date"]),
+        validTo: firstDateAfter(t, ["valid to", "valid until", "validity period to", "expiration date", "expires"]),
+        receivedDate: firstDateAfter(t, ["received date", "receipt date", "date received", "filing date"]) };
+      if (type === "lca") {
+        doc.caseNumber = (grab(/\b([A-Z]-\d{3}-\d{5}-\d{6})\b/i) || "").toUpperCase();
+        doc.wageLevel = grab(/wage level\s*[:\-]?\s*(I{1,3}|IV|[1-4])/i);
+        doc.worksite = grab(/(?:worksite|work site|place of employment)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i);
+        found(doc.caseNumber && "LCA case number"); found(doc.worksite && "worksite");
+      }
+      if (type === "i140") {
+        doc.priorityDate = firstDateAfter(t, ["priority date"]);
+        doc.category = (grab(/(?:preference category|category)\s*[:\-]?\s*(EB-?[1-5]|E[123]\d)/i) || "").toUpperCase();
+        found(doc.priorityDate && "priority date");
+      }
+      if (type === "i485") {
+        doc.aNumber = (grab(/(?:uscis\s*#|a-?number)\s*[:\-]?\s*(A?\d{8,9})/i) || "").toUpperCase();
+        found(doc.aNumber && "A-number");
+      }
+      if (type === "i765") {
+        doc.category = base.ead.category || normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i));
+        found(doc.category && "I-765 category");
+      }
+      if (type === "i131") doc.documentType = /advance parole/i.test(t) ? "advance parole" : /refugee travel/i.test(t) ? "refugee travel document" : /reentry permit/i.test(t) ? "reentry permit" : "";
+      if (type === "ds160") {
+        doc.applicationId = (grab(/\b(AA[0-9A-Z]{8})\b/i) || "").toUpperCase();
+        doc.location = grab(/(?:location|consulate|embassy)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,50})/i);
+        found(doc.applicationId && "DS-160 application ID");
+      }
+      if (type === "i20") {
+        doc.sevisId = (grab(/sevis\s*(?:id)?\s*[:\-]?\s*(N\d{10})/i) || "").toUpperCase();
+        doc.school = grab(/school name\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,70})/i);
+        doc.programStart = firstDateAfter(t, ["program start date", "program start"]);
+        doc.programEnd = firstDateAfter(t, ["program end date", "program end"]);
+        doc.level = grab(/(?:education level|level of education)\s*[:\-]\s*([A-Za-z][A-Za-z .'-]{2,40})/i);
+        found(doc.sevisId && "SEVIS ID"); found(doc.programEnd && "program end");
+      }
+      if (type === "socialSecurity") {
+        doc.legend = /NOT VALID FOR EMPLOYMENT/i.test(t) ? "NOT VALID FOR EMPLOYMENT"
+          : /VALID FOR WORK ONLY WITH DHS AUTHORIZATION/i.test(t) ? "VALID FOR WORK ONLY WITH DHS AUTHORIZATION" : "";
+        doc.unrestricted = !doc.legend && /SOCIAL SECURITY/i.test(t) ? true : false;
+        delete doc.receipt; delete doc.employer; delete doc.class;
+        found(doc.legend ? "SSN card legend (restricted)" : "SSN card (unrestricted legend)");
+      }
+      if (type === "offerLetter") {
+        doc.title = grab(/(?:position|job title|role)\s*[:\-]\s*([A-Za-z][A-Za-z .,'\/-]{2,60})/i);
+        doc.startDate = firstDateAfter(t, ["start date", "starting on", "begin on"]);
+        found(doc.employer && "offer employer"); found(doc.startDate && "offer start date");
+      }
+      if (type === "paystub" || type === "w2") {
+        doc.containsSsn = /\b\d{3}-\d{2}-\d{4}\b/.test(t);
+        if (type === "paystub") doc.payPeriodEnd = firstDateAfter(t, ["pay period end", "period ending", "pay date"]);
+        if (type === "w2") doc.taxYear = grab(/\b(20\d{2})\b\s*(?:form\s*)?w-?2/i) || grab(/w-?2[^\n]{0,30}\b(20\d{2})\b/i);
+        found(doc.employer && "employer"); found(doc.containsSsn && "SSN present — redact before sharing");
+      }
+      if (type === "travelHistory") {
+        const dates = [...t.matchAll(/\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/g)]
+          .map(m => parseDate(m[0])).filter(Boolean).sort();
+        doc.entries = dates.length;
+        doc.latestEntry = dates.length ? dates[dates.length - 1] : "";
+        doc.retrievedOn = firstDateAfter(t, ["retrieved on", "retrieved", "checked on"]);
+        found(doc.entries && "travel-history entries");
+      }
+      out[type] = doc;
+      if (doc.name && !out.candidate.name) out.candidate.name = doc.name;
+      found(doc.receipt && "receipt"); found(doc.employer && "employer");
+      found(doc.validTo && "valid to"); found(doc.documentType && doc.documentType);
+    } else if (type === "resume") {
+      const lines = t.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      const first = lines.find(x => /^[A-Za-z][A-Za-z .'-]{2,50}$/.test(x) && !/resume|curriculum|summary|experience|education/i.test(x)) || "";
+      out.resume = { name: name || first,
+        employer: grab(/(?:current employer|present employer|employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i),
+        email: (t.match(/[\w.+-]+@[\w-]+\.[\w.]+/) || [""])[0],
+        phone: (t.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/) || [""])[0] };
+      if (out.resume.name && !out.candidate.name) out.candidate.name = out.resume.name;
+      found(out.resume.email && "resume email");
+    }
+    return out;
+  }
+
+  // ---- Classification of dropped files ----
+  const DOC_LABELS = { passport: "Passport", visa: "Visa", i94: "I-94 (submitted copy)",
+    freshI94: "Fresh CBP I-94", i797: "I-797 approval notice", ead: "EAD card",
+    resume: "Resume", stateId: "State ID / driver's license", email: "Candidate email",
+    greenCard: "Green Card (Form I-551)", passportCard: "US passport card",
+    citizenDoc: "Citizenship document", unknown: "Unknown document", ...CONNECTING_LABELS };
+  function classifyDocument(filename, text) {
+    const fn = (filename || "").toLowerCase().replace(/[_-]+/g, " ");
+    const t = (text || "").toUpperCase();
+    const scores = { passport: 0, visa: 0, i94: 0, freshI94: 0, i797: 0, ead: 0, resume: 0,
+      stateId: 0, email: 0, greenCard: 0, passportCard: 0, citizenDoc: 0 };
+    for (const k of CONNECTING) scores[k] = 0;
+    const reasons = {};
+    const add = (type, pts, why) => { scores[type] += pts; (reasons[type] = reasons[type] || []).push(why); };
+    if (/\bpassport\b|bio ?page/.test(fn)) add("passport", 5, "filename says passport");
+    if (/P<[A-Z]{3}/.test(t)) add("passport", 6, "MRZ found");
+    if (/\bPASSPORT\b/.test(t) && /DATE OF (BIRTH|EXPIR)|PLACE OF BIRTH|NATIONALITY/.test(t)) add("passport", 4, "passport fields in text");
+    if (/\bvisa\b|foil/.test(fn)) add("visa", 5, "filename says visa");
+    if (/UNITED STATES OF AMERICA\s+VISA|VISA CLASS|CONTROL NUMBER/.test(t)) add("visa", 5, "visa fields in text");
+    if (/i ?94|arrival/.test(fn)) add("i94", 5, "filename says I-94");
+    if (/ARRIVAL\/DEPARTURE RECORD|ADMIT UNTIL|ADMISSION NUMBER|CLASS OF ADMISSION/.test(t)) add("i94", 5, "I-94 fields in text");
+    if (/fresh|cbp|most recent/.test(fn) && /i ?94|cbp/.test(fn)) add("freshI94", 7, "filename says fresh/CBP I-94");
+    if (/MOST RECENT I-?94|I94\.CBP\.DHS\.GOV/.test(t)) add("freshI94", 7, "fresh CBP wording in text");
+    if (/i ?797|approval notice|notice of action/.test(fn)) add("i797", 6, "filename says I-797");
+    if (/I-?797|NOTICE OF ACTION|APPROVAL NOTICE/.test(t)) add("i797", 5, "I-797 fields in text");
+    if (/\bead\b|i ?766|employment authorization|work permit/.test(fn)) add("ead", 6, "filename says EAD");
+    if (/EMPLOYMENT AUTHORIZATION|I-?766|CARD EXPIRES/.test(t)) add("ead", 5, "EAD fields in text");
+    if (/resume|\bcv\b/.test(fn)) add("resume", 5, "filename says resume/CV");
+    if (/state ?id|driver|licen[cs]e|\bid\b/.test(fn)) add("stateId", 5, "filename says ID/license");
+    if (/IDENTIFICATION CARD|DRIVER LICEN[CS]E|FEDERAL LIMITS APPLY|REAL ID/.test(t)) add("stateId", 6, "state ID wording in text");
+    if (/ANSI|AAMVA|PDF417/.test(t) || /\nDCS[^\n]*\nDAC/.test(t)) add("stateId", 8, "AAMVA barcode payload in text");
+    if (/\bLIC#|\b4D LIC|\b4B EXP/.test(t)) add("stateId", 4, "license fields in text");
+    if (/green ?card|permanent resident|i ?551|lpr/.test(fn)) add("greenCard", 6, "filename says Green Card / I-551");
+    if (/PERMANENT RESIDENT CARD|RESIDENT SINCE|FORM I-?551|USCIS #/.test(t)) add("greenCard", 6, "Green Card fields in text");
+    if (/CARD EXPIRES/.test(t) && /CATEGORY|RESIDENT/.test(t)) add("greenCard", 3, "card expiry + category in text");
+    if (findCardMRZ(t) && /USA/.test(findCardMRZ(t).slice(0, 5))) add("greenCard", 5, "card MRZ (back) in text");
+    if (/passport ?card/.test(fn)) add("passportCard", 7, "filename says passport card");
+    if (/UNITED STATES PASSPORT CARD|PASSPORT CARD/.test(t)) add("passportCard", 6, "passport card wording in text");
+    if (/birth certificate|naturalization|naturalization|crba|fs ?240/.test(fn)) add("citizenDoc", 6, "filename says citizenship document");
+    if (/CERTIFICATE OF NATURALIZATION|CERTIFICATE OF LIVE BIRTH|BIRTH CERTIFICATE|CONSULAR REPORT OF BIRTH/.test(t))
+      add("citizenDoc", 6, "citizenship document wording in text");
+    if (/e-?mail|message/.test(fn)) add("email", 4, "filename says email");
+    if (/AUTHORIZE REPRESENTATION|PLEASE FIND|ATTACHMENT/.test(t) && /PASSPORT\s*(NO\.?|NUMBER)/.test(t))
+      add("email", 6, "candidate email with passport number in body");
+
+    const fnDoc = (re, type, why) => { if (re.test(fn)) add(type, 6, why); };
+    fnDoc(/i ?129|petition.*nonimmigrant/, "i129", "filename says I-129");
+    if (/FORM I-?129|PETITION FOR A NONIMMIGRANT WORKER/.test(t)) add("i129", 6, "I-129 wording in text");
+    fnDoc(/\blca\b|labor condition|eta ?9035/, "lca", "filename says LCA");
+    if (/LABOR CONDITION APPLICATION|ETA FORM 9035/.test(t)) add("lca", 6, "LCA wording in text");
+    fnDoc(/i ?140|immigrant petition/, "i140", "filename says I-140");
+    if (/FORM I-?140|IMMIGRANT PETITION FOR ALIEN WORKERS|PRIORITY DATE/.test(t)) add("i140", 6, "I-140 wording in text");
+    fnDoc(/i ?485|adjustment of status/, "i485", "filename says I-485");
+    if (/FORM I-?485|APPLICATION TO REGISTER PERMANENT RESIDENCE|ADJUST STATUS/.test(t)) add("i485", 6, "I-485 wording in text");
+    fnDoc(/i ?765/, "i765", "filename says I-765");
+    if (/FORM I-?765|APPLICATION FOR EMPLOYMENT AUTHORIZATION/.test(t)) add("i765", 6, "I-765 wording in text");
+    fnDoc(/i ?131|advance parole|travel document/, "i131", "filename says I-131 / advance parole");
+    if (/FORM I-?131|ADVANCE PAROLE|APPLICATION FOR TRAVEL DOCUMENT/.test(t)) add("i131", 6, "I-131 wording in text");
+    fnDoc(/i ?539/, "i539", "filename says I-539");
+    if (/FORM I-?539|EXTEND\/CHANGE NONIMMIGRANT STATUS/.test(t)) add("i539", 6, "I-539 wording in text");
+    fnDoc(/i ?90\b|replace.*permanent resident/, "i90", "filename says I-90");
+    if (/FORM I-?90\b|APPLICATION TO REPLACE PERMANENT RESIDENT CARD/.test(t)) add("i90", 6, "I-90 wording in text");
+    fnDoc(/i ?751/, "i751", "filename says I-751");
+    if (/FORM I-?751|REMOVE CONDITIONS ON PERMANENT RESIDENCE/.test(t)) add("i751", 6, "I-751 wording in text");
+    fnDoc(/i ?829/, "i829", "filename says I-829");
+    if (/FORM I-?829|PETITION BY INVESTOR TO REMOVE CONDITIONS/.test(t)) add("i829", 6, "I-829 wording in text");
+    fnDoc(/ds ?160|confirmation page/, "ds160", "filename says DS-160");
+    if (/DS-?160|NONIMMIGRANT VISA APPLICATION CONFIRMATION/.test(t)) add("ds160", 6, "DS-160 wording in text");
+    fnDoc(/i ?20\b|sevis/, "i20", "filename says I-20/SEVIS");
+    if (/FORM I-?20\b|CERTIFICATE OF ELIGIBILITY FOR NONIMMIGRANT|SEVIS ID/.test(t)) add("i20", 6, "I-20 wording in text");
+    fnDoc(/social security|\bssn\b|ss card/, "socialSecurity", "filename says Social Security card");
+    if (/SOCIAL SECURITY/.test(t) && /VALID FOR WORK ONLY|NOT VALID FOR EMPLOYMENT|THIS NUMBER HAS BEEN ESTABLISHED/.test(t))
+      add("socialSecurity", 6, "Social Security card wording in text");
+    fnDoc(/offer letter|offer of employment/, "offerLetter", "filename says offer letter");
+    if (/OFFER OF EMPLOYMENT|PLEASED TO OFFER YOU|WE ARE PLEASED TO OFFER/.test(t)) add("offerLetter", 5, "offer-letter wording in text");
+    fnDoc(/pay ?stub|pay ?slip|earnings statement/, "paystub", "filename says paystub");
+    if (/PAY STUB|PAYSLIP|EARNINGS STATEMENT|PAY PERIOD/.test(t)) add("paystub", 5, "paystub wording in text");
+    fnDoc(/\bw ?2\b|wage and tax/, "w2", "filename says W-2");
+    if (/FORM W-?2|WAGE AND TAX STATEMENT/.test(t)) add("w2", 6, "W-2 wording in text");
+    fnDoc(/travel history|arrival.*departure history/, "travelHistory", "filename says travel history");
+    if (/TRAVEL HISTORY|ARRIVAL\/DEPARTURE HISTORY/.test(t)) add("travelHistory", 6, "travel-history wording in text");
+    const resumeHits = ["PROFESSIONAL SUMMARY", "WORK EXPERIENCE", "EMPLOYMENT HISTORY", "TECHNICAL SKILLS", "EDUCATION"]
+      .filter(x => t.includes(x)).length;
+    if (resumeHits >= 2) add("resume", 2 + resumeHits, "resume sections in text");
+    if (scores.freshI94 > 0) scores.i94 = Math.max(0, scores.i94 - 3);
+    const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+    const [type, score] = ranked[0], second = ranked[1][1];
+    if (!score) return { type: "unknown", label: DOC_LABELS.unknown, confidence: 0, score: 0,
+      reasons: ["No filename or text signal matched. Rename the file (passport / visa / i94 / i797 / i129 / lca / i140 / i485 / i765 / i131 / i539 / i90 / i751 / i829 / ds160 / i20 / ead / green-card / passport-card / birth-certificate / state-id / ssn-card / offer-letter / paystub / w2 / travel-history / email / resume) and drop it again. Photos need browser OCR or pasted text."] };
+    return { type, label: DOC_LABELS[type], score,
+      confidence: Math.min(98, Math.round(45 + score * 6 + Math.max(0, score - second) * 4)),
+      reasons: reasons[type] || [] };
+  }
+
+  // ---- Missing-document alternatives ----
+  // Candidates rarely send the perfect set. For each missing document, name
+  // the lawful alternatives that prove the same thing, what each does not
+  // prove, and whether it can lift the verdict. Some gaps have no substitute
+  // (an H-4 without an EAD cannot work) and the engine says so plainly
+  // instead of inventing a workaround. Alternatives never turn review into
+  // ready by themselves unless the replacement evidence is actually recorded.
+  function missingAlternatives(docs, presentTypes) {
+    docs = docs || {};
+    const present = new Set(presentTypes || []);
+    const basis = authBasis(docs), cls = detectedClass(docs), k = classKey(cls);
+    const p = docs.passport || {}, gc = docs.greenCard || {}, uc = docs.usCitizen || {},
+      fr = docs.freshI94 || {}, gov = docs.gov || {};
+    const out = [];
+    const TYPE_OF = [
+      [/^Passport bio/, "passport"], [/^Visa foil/, "visa"], [/^Submitted I-94/, "i94"],
+      [/^I-797/, "i797"], [/EAD/, "ead"], [/^Fresh CBP/, "freshI94"],
+      [/^Back of the Green/, "greenCardBack"], [/^Current evidence/, "greenCard"],
+      [/^State ID/, "stateId"], [/Citizenship|Unexpired US|Certified birth/, "citizenDoc"],
+      [/^I-129/, "i129"], [/^Certified LCA/, "lca"], [/^I-140/, "i140"], [/^I-485/, "i485"],
+      [/^Advance parole/, "i131"], [/^DS-160/, "ds160"], [/^I-20/, "i20"],
+      [/^Social Security/, "socialSecurity"], [/barcode/, "barcode"],
+      [/^Employer-history/, "offerLetter"], [/^CBP travel/, "travelHistory"], [/^Resume/, "resume"]];
+    const add = (missing, alternatives, note) => out.push({
+      type: (TYPE_OF.find(([re]) => re.test(missing)) || [])[1] || "",
+      missing, alternatives, note: note || "" });
+    const alt = (doc, proves, limits, effect, url) =>
+      ({ doc, proves, limits, effect, url: url || "" });
+    if (basis === "work-visa") {
+      if (!present.has("passport") || p.numberOnly)
+        add("Passport bio page", [
+          alt("Fresh CBP I-94 printout in the pack", "Passport number, class and admit-until as CBP recorded them",
+            "Does not show name spelling, date of birth, passport expiry or edits on the bio page", "review until bio page seen", OFFICIAL.cbpI94),
+          alt("Visa foil copy", "Name, class, passport number the visa was issued into",
+            "Visa expiry is entry validity, not stay; no date of birth/expiry of passport", "review"),
+          alt("State ID / driver's license", "Identity: name, date of birth, photo",
+            "Proves identity only, never status or passport validity", "review")
+        ], "A passport number in an email is not a document. The bio page is still asked for.");
+      if (!present.has("visa") && k !== "TN")
+        add("Visa foil", [
+          alt("I-797 approval notice + submitted I-94", "Approved class, petitioner and authorized stay",
+            "Does not prove a visa was issued for re-entry after travel", "can support ready if fresh CBP matches"),
+          alt("CEAC status recorded as Issued", "Visa application was issued",
+            "Application status only, not current stay", "supporting evidence", OFFICIAL.ceac)
+        ], k === "TN" ? "" : "The visa is for entry; the I-94 controls stay. A missing foil alone should not block a submission with strong I-94/I-797 evidence.");
+      if (k === "TN" && !present.has("visa"))
+        add("Visa foil (TN)", [
+          alt("I-94 showing TN + support letter/credentials", "TN class, employer and profession",
+            "Mexican citizens need a TN visa to enter; Canadians generally do not", "normal for Canadian TN")
+        ]);
+      if (!present.has("i94"))
+        add("Submitted I-94 copy", [
+          alt("Fresh CBP I-94 printout in the pack", "The official current record: class, admit-until, admission number",
+            "Nothing to compare an edited copy against, so ask what the candidate originally sent", "replaces the submitted copy", OFFICIAL.cbpI94),
+          alt("I-797 with attached I-94 (approval notice tear-off)", "Stay granted by USCIS after extension/change of status",
+            "CBP site may not show a USCIS-issued I-94; a CBP no-result is not proof of a fake", "supporting evidence")
+        ]);
+      if (["H1B", "L1", "L1A", "L1B", "O1", "O1A", "O1B"].includes(k) && !present.has("i797"))
+        add("I-797 approval notice", [
+          alt("USCIS case status recorded as Approved (receipt number in the pack)",
+            "A case with that receipt was approved", "Does not show petitioner, class validity dates or beneficiary name as printed", "review until notice seen", OFFICIAL.uscisStatus),
+          alt("Visa foil annotation + I-94 class", "Class and often petitioner name at issuance",
+            "Petitioner/validity may have changed since issuance (transfer, amendment)", "review")
+        ], "For employer-specific classes the approval notice is the core evidence; alternatives support, they do not replace it.");
+      if (k === "H4" && !present.has("ead"))
+        add("H-4 EAD card", [],
+          "No substitute. H-4 status alone does not authorize work; a C26 EAD (or a change to a work class) is required before submission for a job.");
+      if (k === "F1" && !present.has("ead"))
+        add("EAD card (OPT/STEM)", [
+          alt("I-20 with OPT recommendation + USCIS receipt", "OPT was recommended and applied for",
+            "Work cannot start until the EAD is approved and the start date arrives", "review, do not submit as work-ready")
+        ]);
+      if ((k === "L2" || k === "L2S") && !present.has("ead"))
+        add("EAD card (L-2)", [
+          alt("Unexpired I-94 showing L-2S", "Work authorization incident to L-2 spouse status",
+            "I-94 must actually print L-2S; plain L-2 needs an A18 EAD", "can support ready")
+        ]);
+      if (!fr.admitUntil)
+        add("Fresh CBP I-94 comparison", [
+          alt("Fresh CBP I-94 printout in the pack", "Official record compared field by field",
+            "No public API exists for agencies; anyone offering passport-number lookup is guessing", "required for ready", OFFICIAL.cbpI94)
+        ]);
+    }
+    if (basis === "green-card") {
+      if (!gc.mrz)
+        add("Back of the Green Card", [
+          alt("Front of card + state ID", "Name, A-number, category, dates, plus independent identity",
+            "No second printing to compare; an edited front has nothing to disagree with", "review until back seen"),
+          alt("I-90/I-751/I-829 receipt notice", "USCIS case tied to the same A-number",
+            "Receipt proves a filing, not the card fields", "supporting evidence", OFFICIAL.uscisStatus)
+        ]);
+      const cardExp = d(gc.cardExpires);
+      if (cardExp && cardExp < new Date() && !gcExtensionEvidence(docs))
+        add("Current evidence of permanent residence", isConditionalCategory(gc.category) ? [
+          alt("I-751 receipt notice (marriage) / I-829 receipt (investor)",
+            "Conditional status extended while removal of conditions is pending",
+            "Must be unexpired and match name/A-number", "required; without it, hold",
+            /C5/.test(norm(gc.category)) ? OFFICIAL.i829 : OFFICIAL.i751)
+        ] : [
+          alt("I-90 receipt notice", "Card validity extended while renewal is pending; status never expired",
+            "Keep with the expired card; check the extension period printed", "lifts review", OFFICIAL.i90),
+          alt("ADIT stamp in passport", "Temporary evidence of permanent residence from USCIS",
+            "Time-limited; check stamp validity", "lifts review"),
+          alt("Machine-readable immigrant visa with temporary I-551 stamp", "Temporary permanent-resident evidence after admission",
+            "Valid only for the period stated on the stamp/visa", "lifts review")
+        ]);
+      if (!present.has("stateId"))
+        add("State ID", [
+          alt("Green Card alone", "Form I-9 List A: identity and work authorization together",
+            "Nothing else is needed for I-9; do not demand extra documents", "not required")
+        ]);
+    }
+    if (basis === "us-citizen") {
+      const docType = uc.docType || (norm(p.issuing) === "USA" ? "passport" : "");
+      const exp = d(uc.expiry || p.expiry);
+      if (!docType)
+        add("Citizenship document", [
+          alt("US passport or passport card (unexpired)", "Citizenship + identity; Form I-9 List A",
+            "Expired passport still evidences citizenship for submission, but is not List A", "any one suffices"),
+          alt("Certified US birth certificate / CRBA (FS-240)", "Citizenship by birth; Form I-9 List C",
+            "Needs a List B identity document at I-9 time, employee's choice", "any one suffices"),
+          alt("Naturalization certificate", "Citizenship by naturalization",
+            "Not on the Form I-9 Lists; never demand it — employee chooses List A or B + C after hire", "any one suffices")
+        ], "Ask for one, not all. The candidate chooses what to share; the employee chooses for Form I-9.");
+      else if ((docType === "passport" || docType === "passportCard") && exp && exp < new Date())
+        add("Unexpired US passport", [
+          alt("Renewed US passport / passport card", "List A again", "Candidate's timing and cost", "lifts review", OFFICIAL.passportRenewal),
+          alt("Certified birth certificate + state ID", "List C + List B at I-9 time",
+            "Employee's choice after hire, not a pre-submission demand", "lifts review"),
+          alt("Unrestricted Social Security card + state ID", "List C + List B at I-9 time",
+            "Card must not carry a work restriction legend", "lifts review")
+        ], "Citizenship does not expire; this is about evidence strength and Form I-9, not work authorization.");
+      else if (docType === "birthCertificate" && uc.certified === false)
+        add("Certified birth certificate", [
+          alt("Original/certified copy with seal", "List C citizenship evidence",
+            "Plain photocopy is weak evidence", "lifts review"),
+          alt("US passport / passport card", "List A, citizenship + identity",
+            "Candidate may not hold one; do not demand a specific document", "alternative")
+        ]);
+    }
+
+    const connHas = k => present.has(k) || Object.values(docs[k] || {}).some(v => v !== "" && v != null && v !== false);
+    if (basis === "work-visa" && ["H1B","L1","L1A","L1B","O1","O1A","O1B"].includes(k) && !connHas("i129"))
+      add("I-129 petition copy", [
+        alt("I-797 approval notice", "Petition was approved, petitioner, class, validity",
+          "Does not show worksite, wage or job duties as petitioned", "supporting evidence"),
+        alt("USCIS case status recorded as Approved", "A case with that receipt was approved",
+          "No petitioner/dates as printed", "review until notice seen", OFFICIAL.uscisStatus)
+      ], "The petition copy is supporting evidence; the approval notice remains the core document.");
+    if (basis === "work-visa" && k === "H1B" && !connHas("lca"))
+      add("Certified LCA", [
+        alt("I-797 approval + offer letter", "Approved H-1B and the offered role/employer",
+          "Does not prove the LCA worksite/wage the petition rested on", "review until LCA seen", OFFICIAL.lca)
+      ]);
+    if (!connHas("i140") && (connHas("i485") || normalizeCategory((docs.ead || {}).category) === "C09"))
+      add("I-140 approval / priority date", [
+        alt("I-485 receipt notice", "Adjustment case is pending with USCIS",
+          "Does not show priority date or preference category", "supporting evidence", OFFICIAL.i485)
+      ]);
+    if (!connHas("i485") && normalizeCategory((docs.ead || {}).category) === "C09")
+      add("I-485 receipt notice", [
+        alt("USCIS case status for the I-485 receipt (receipt in the pack)", "Adjustment case pending/approved",
+          "Needs the receipt number from the candidate", "review until receipt seen", OFFICIAL.uscisStatus)
+      ], "A C09 EAD rests on a pending I-485; without the receipt the chain has a gap.");
+    if (!connHas("ead") && connHas("i765"))
+      add("EAD card", [
+        alt("I-765 receipt + expired EAD in the same category", "Possible auto-extension for eligible categories",
+          "Category-specific and time-limited; verify the current USCIS rule", "review, verify category", OFFICIAL.i765)
+      ], "An I-765 receipt alone is not work authorization.");
+    if (connHas("i485") && !connHas("i131"))
+      add("Advance parole (I-131), if travel is planned", [
+        alt("Valid visa + status route back in", "Re-entry without AP in some classes (for example H/L)",
+          "Leaving without AP abandons many pending I-485s; immigration advice required", "advice before travel", OFFICIAL.i131)
+      ]);
+    if (basis === "work-visa" && !connHas("ds160") && present.has("visa"))
+      add("DS-160 confirmation", [
+        alt("Visa foil + CEAC status recorded as Issued", "Visa application outcome and class",
+          "DS-160 answers themselves are not needed for submission", "not required", OFFICIAL.ceac)
+      ]);
+    if (k === "F1" && !connHas("i20"))
+      add("I-20 with OPT/STEM recommendation", [
+        alt("DSO confirmation letter/email the candidate supplies", "SEVIS active, OPT recommended, employer recorded",
+          "SEVIS is not a public lookup; DSO is the source", "review until seen", OFFICIAL.sevis)
+      ]);
+    if (!connHas("socialSecurity"))
+      add("Social Security card", [
+        alt("Any List A document, or List B + another List C (employee's choice after hire)",
+          "Form I-9 completed lawfully after hire",
+          "Never demand an SSN card before hire; restricted cards are not List C", "not required", OFFICIAL.i9Lists)
+      ]);
+    if (present.has("stateId") && !(docs.barcodeText || (docs.stateId || {}).barcodeText))
+      add("Driver-license barcode (PDF417 payload)", [
+        alt("Back-of-card photo the candidate supplies, decoded on-device",
+          "Barcode fields compared with the printed front",
+          "A photo alone proves nothing until decoded and compared", "review until compared")
+      ]);
+    if (!connHas("offerLetter") && !connHas("paystub") && !connHas("w2"))
+      add("Employer-history evidence (offer letter / paystub / W-2, redacted)", [
+        alt("Resume employer history + I-797 petitioner", "Claimed employer timeline against the approval",
+          "Resume is self-reported; paystub/W-2 must be redacted (no SSN, no amounts needed)", "packet support")
+      ]);
+    if (basis === "work-visa" && !connHas("travelHistory"))
+      add("CBP travel history", [
+        alt("Fresh CBP I-94 printout in the pack", "Most recent admission, class and admit-until",
+          "Travel history adds entry pattern; the latest I-94 controls stay", "supporting evidence", OFFICIAL.cbpTravel)
+      ]);
+    if (!present.has("resume"))
+      add("Resume", [
+        alt("Candidate profile summary / LinkedIn export the candidate supplies",
+          "Role history for the client packet", "Not identity or status evidence; never a substitute for documents", "packet only")
+      ]);
+    return out;
+  }
+
+  function missingDocuments(docs, presentTypes) {
+    const present = new Set(presentTypes || []);
+    const cls = detectedClass(docs), k = classKey(cls), basis = authBasis(docs);
+    let required = [], recommended = [];
+    if (basis === "green-card") {
+      required = [["greenCard", "Green Card front and back (Form I-551)"]];
+      if (!(docs.greenCard || {}).mrz)
+        recommended.push({ type: "greenCardBack", label: "Back of the Green Card, so the MRZ can be compared with the front" });
+    } else if (basis === "us-citizen") {
+      const has = present.has("passport") || present.has("passportCard") || present.has("citizenDoc");
+      required = has ? [] : [["citizenDoc", "Citizenship document (US passport/card, certified birth certificate, CRBA, or naturalization certificate)"]];
+      if (!present.has("stateId"))
+        recommended.push({ type: "stateId", label: "State ID if the candidate chooses List B + List C at I-9 time (their choice, do not demand it)" });
+    } else {
+      required = [["passport", (docs.passport || {}).numberOnly
+        ? "Passport bio page (number supplied, copy missing)" : "Passport bio page"],
+        ["i94", "Submitted I-94 copy"]];
+      if (k !== "TN") required.push(["visa", "Visa foil"]);
+      if (["H1B", "L1", "L1A", "L1B", "O1", "O1A", "O1B"].includes(k)) required.push(["i797", "I-797 approval notice"]);
+      if (k === "F1" || k === "H4") required.push(["ead", "EAD card"]);
+      if (!present.has("freshI94") && !(docs.freshI94 || {}).admitUntil)
+        recommended.push({ type: "freshI94", label: "Fresh CBP I-94 printout in the pack" });
+    }
+    const missing = required.filter(([type]) => !present.has(type)).map(([type, label]) => ({ type, label }));
+    if (!present.has("resume")) recommended.push({ type: "resume", label: "Resume for the client packet" });
+    if (basis === "work-visa" && ["H1B","L1","L1A","L1B","O1","O1A","O1B"].includes(k) && !present.has("i129"))
+      recommended.push({ type: "i129", label: "I-129 petition copy (supporting; approval notice is core)" });
+    if (basis === "work-visa" && k === "H1B" && !present.has("lca"))
+      recommended.push({ type: "lca", label: "Certified LCA behind the H-1B petition" });
+    if (k === "F1" && !present.has("i20"))
+      recommended.push({ type: "i20", label: "I-20 with OPT/STEM recommendation (SEVIS via DSO, no public lookup)" });
+    if (basis === "work-visa" && !present.has("travelHistory"))
+      recommended.push({ type: "travelHistory", label: "CBP travel history printout (supports the fresh I-94)" });
+    return { missing, recommended, alternatives: missingAlternatives(docs, presentTypes),
+      class: basis === "green-card" ? "Green Card (LPR)"
+      : basis === "us-citizen" ? "US citizen" : (cls || "Not detected"), basis };
+  }
+  function mergeInto(target, source, conflicts, path) {
+    for (const [k, v] of Object.entries(source || {})) {
+      if (v === undefined || v === null || v === "" || k === "found") continue;
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        target[k] = target[k] || {};
+        mergeInto(target[k], v, conflicts, (path ? path + "." : "") + k);
+      } else if (!target[k]) target[k] = v;
+      else if (norm(target[k]) !== norm(v) && String(target[k]).trim() !== String(v).trim())
+        conflicts.push({ field: (path ? path + "." : "") + k, kept: String(target[k]), other: String(v) });
+    }
+  }
+  function intakePack(files, opts) {
+    opts = opts || {};
+    const docs = { recruiterAttested: !!(opts.recruiterAttested ?? opts.consent), consent: !!(opts.recruiterAttested ?? opts.consent), basis: opts.basis || "",
+      candidate: { name: "", dob: "", assignmentEnd: opts.assignmentEnd || "",
+        submittingEmployer: opts.submittingEmployer || "" },
+      passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {}, resume: {}, stateId: {},
+      greenCard: {}, usCitizen: {},
+      gov: opts.gov || {}, barcodeText: opts.barcodeText || "", fileFindings: [], meta: opts.meta || {} };
+    for (const k of CONNECTING) docs[k] = {};
+    const classified = [], conflicts = [];
+    for (const f of files || []) {
+      const c = classifyDocument(f.name || f.filename || "", f.text || "");
+      const fields = extractDocumentFields(c.type, f.text || "");
+      mergeInto(docs, fields, conflicts, "");
+      docs.fileFindings.push(...(f.fileFindings || []));
+      classified.push({ filename: f.name || f.filename || "unnamed", type: c.type,
+        label: c.label, confidence: c.confidence, reasons: c.reasons, found: fields.found,
+        sha256: f.sha256 || "" });
+    }
+    if (!docs.candidate.name)
+      docs.candidate.name = docs.passport.name || docs.visa.name || docs.i94.name ||
+        docs.greenCard.name || docs.usCitizen.name || docs.stateId.name || docs.resume.name ||
+      docs.i129.name || docs.i140.name || docs.i485.name || docs.offerLetter.name || "";
+    const present = [...new Set(classified.map(x => x.type).filter(x => x !== "unknown"))];
+    const miss = missingDocuments(docs, present);
+    docs.presentTypes = present;
+    const result = check(docs, opts.today);
+    for (const x of classified.filter(x => x.type === "unknown"))
+      result.findings.push({ sev: "review", area: "Intake", msg: `${x.filename}: could not classify. ${x.reasons[0]}` });
+    for (const type of present.filter(t => t !== "greenCard" && classified.filter(x => x.type === t).length > 1))
+      result.findings.push({ sev: "review", area: "Intake", msg: `More than one ${DOC_LABELS[type]} dropped. Confirm which is the latest; fields from the first readable copy were kept.` });
+    for (const c of conflicts.slice(0, 8))
+      result.findings.push({ sev: "review", area: "Intake conflict", msg: `${c.field} differs between dropped files ("${redactText(c.kept).text}" vs "${redactText(c.other).text}"). Verify the field below.` });
+    result.verdict = verdict(result.findings);
+    docs.presentTypes = present;
+    return { docs, classified, present, missing: miss.missing, recommended: miss.recommended,
+      alternatives: miss.alternatives,
+      detectedClass: miss.class, conflicts, result, verdict: result.verdict };
+  }
+
+  // ---- Evidence table, redaction, packet ----
+  // Evidence table: basis-filtered, both sides present only. Empty-vs-empty
+  // is not a match and an irrelevant basis row is noise that costs trust.
+  // Dates of birth are shown as year only outside the device form.
+  function mismatchTable(docs) {
+    docs = docs || {};
+    const basis = authBasis(docs);
+    const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {}, i = docs.i94 || {},
+      f = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {}, sid = docs.stateId || {},
+      gc = docs.greenCard || {}, uc = docs.usCitizen || {};
+    const yr = x => x ? String(x).slice(0, 4) : "";
+    const work = basis === "work-visa";
+    const rows = [
+      ...(work ? [
+        ["Name (candidate vs passport)", c.name, p.name],
+        ["Birth year (candidate vs passport)", yr(c.dob), yr(p.dob)],
+        ["Passport number (passport vs visa/I-94)", mask(p.number), mask(v.passportNo || i.passportNo)],
+        ["Status class (visa vs I-94/I-797)", v.class, i.class || n.class],
+        ["Admit until (submitted vs fresh CBP)", i.admitUntil, f.admitUntil],
+        ["Admission number (submitted vs fresh)", mask(i.admissionNo), mask(f.admissionNo)],
+        ["Stay vs assignment end", f.admitUntil || i.admitUntil, c.assignmentEnd],
+        ["EAD valid to vs assignment end", e.validTo, e.validTo ? c.assignmentEnd : ""],
+        ["Petitioner vs submitting employer", n.employer || v.employer, c.submittingEmployer],
+        ["I-129 petitioner vs I-797 petitioner", (docs.i129 || {}).employer, n.employer],
+        ["LCA employer vs petitioner", (docs.lca || {}).employer, n.employer || c.submittingEmployer],
+        ["I-765 category vs EAD category", (docs.i765 || {}).category, e.category],
+        ["Latest travel entry vs admit-until", (docs.travelHistory || {}).latestEntry, f.admitUntil || i.admitUntil]
+      ] : []),
+      ...(basis === "green-card" ? [
+        ["Name (candidate vs Green Card)", c.name, gc.name],
+        ["Birth year (candidate vs Green Card)", yr(c.dob), yr(gc.dob)],
+        ["A-number (Green Card vs EAD)", mask(gc.aNumber), mask(e.aNumber)]
+      ] : []),
+      ...(basis === "us-citizen" ? [
+        ["Name (candidate vs citizenship document)", c.name, uc.name],
+        ["Birth year (candidate vs citizenship document)", yr(c.dob), yr(uc.dob)]
+      ] : []),
+      ["Birth year (passport vs state ID)", yr(p.dob), yr(sid.dob)],
+      ["Name (candidate vs state ID)", c.name, sid.name],
+      ["I-140 petitioner vs petitioner", (docs.i140 || {}).employer, n.employer || c.submittingEmployer],
+      ["Resume employer vs petitioner/submitting", (docs.resume || {}).employer, n.employer || c.submittingEmployer],
+      ["Offer-letter employer vs submitting employer", (docs.offerLetter || {}).employer, c.submittingEmployer],
+      ["Paystub employer vs petitioner/submitting", (docs.paystub || {}).employer, n.employer || c.submittingEmployer],
+      ["W-2 employer vs petitioner/submitting", (docs.w2 || {}).employer, n.employer || c.submittingEmployer]
+    ].filter(r => r[1] && r[2] && r[1] !== "—" && r[2] !== "—");
+    return rows.map(([field, a, b]) => ({
+      field, left: a, right: b,
+      status: norm(a) === norm(b) || (/class/i.test(field) && classKey(a) === classKey(b)) ? "match"
+        : /assignment/.test(field) && d(a) && d(b) && d(a) >= d(b) ? "match"
+        : /Petitioner|employer/i.test(field) && employerMatch(a, b) ? "match"
+        : /travel entry/i.test(field) && d(a) && d(b) && d(a) <= d(b) ? "match"
+        : /Name/.test(field) && nameTokens(a).length === nameTokens(b).length &&
+          nameTokens(a).every(x => nameTokens(b).includes(x)) ? "match"
+        : "mismatch"
+    }));
+  }
+  function redactText(text) {
+    let count = 0;
+    const sub = (re, rep) => { text = text.replace(re, (...m) => { count++; return typeof rep === "function" ? rep(...m) : rep; }); };
+    text = text || "";
+    sub(/\b[\w.+-]+@[\w-]+\.[\w.]+\b/g, "[email redacted]");
+    sub(/\b(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/g, "[phone redacted]");
+    sub(/\b[A-Z]{3}\d{10}\b/g, m => "[receipt " + mask(m) + "]");
+    sub(/\b\d{11}\b/g, m => "[admission " + mask(m) + "]");
+    sub(/(passport\s*(?:no\.?|number|#)\s*[:\-]\s*)([A-Z0-9]{6,12})/gi,
+      (m, p1, p2) => /\d/.test(p2) ? p1 + "[passport " + mask(p2) + "]" : m);
+    sub(/\bP<[A-Z<]{20,}/g, "[MRZ redacted]");
+    sub(/\b\d{3}-\d{2}-\d{4}\b/g, "[SSN redacted]");
+    sub(/\bAA[0-9A-Z]{8}\b/g, m => "[DS-160 " + mask(m) + "]");
+    sub(/\bN\d{10}\b/g, m => "[SEVIS " + mask(m) + "]");
+    sub(/\b[A-Z]-\d{3}-\d{5}-\d{6}\b/g, m => "[LCA " + mask(m) + "]");
+    // Identifier-shaped tokens (passport numbers in filenames, long digit
+    // runs) never travel into packets or audit logs unmasked.
+    sub(/\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{7,}\b/g, m => mask(m));
+    sub(/\b\d{7,}\b/g, m => mask(m));
+    return { text, count };
+  }
+  function scrubIdentifiers(text, docs) {
+    let out = redactText(text || "").text;
+    const ids = [(docs.passport || {}).number, (docs.i94 || {}).admissionNo,
+      (docs.freshI94 || {}).admissionNo, (docs.i797 || {}).receipt, (docs.ead || {}).cardNo,
+      (docs.stateId || {}).number, (docs.greenCard || {}).aNumber, (docs.ead || {}).aNumber,
+      (docs.usCitizen || {}).number, (docs.usCitizen || {}).certificateNo, (docs.greenCard || {}).receipt,
+      parseBarcode(docs.barcodeText || "").fields.number,
+      parseBarcode(docs.barcodeText || "").fields.receipt,
+      parseBarcode(docs.barcodeText || "").fields.admissionNo,
+      ...CONNECTING.flatMap(k => [(docs[k] || {}).receipt, (docs[k] || {}).caseNumber,
+        (docs[k] || {}).applicationId, (docs[k] || {}).sevisId, (docs[k] || {}).aNumber])].filter(Boolean);
+    for (const id of ids) out = out.split(id).join(mask(id));
+    return out;
+  }
+  function hashString(str) {
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 + ch, 0x85ebca6b) >>> 0;
+    }
+    return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+  }
+  // SHA-256 (pure JS, no dependency) so packet/audit integrity works offline
+  // and in Node tests. This is an integrity hash, not a cryptographic
+  // signature: it proves the packet was not edited after generation only
+  // when the hash is compared with a copy kept separately (audit log).
+  function sha256Hex(input) {
+    const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+    const bitLen = bytes.length * 8;
+    const padded = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+    padded.set(bytes); padded[bytes.length] = 0x80;
+    const dv = new DataView(padded.buffer);
+    dv.setUint32(padded.length - 4, bitLen >>> 0);
+    dv.setUint32(padded.length - 8, Math.floor(bitLen / 4294967296));
+    let h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const w = new Uint32Array(64), rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < padded.length; off += 64) {
+      for (let t = 0; t < 16; t++) w[t] = dv.getUint32(off + t * 4);
+      for (let t = 16; t < 64; t++) {
+        const s0 = rotr(w[t-15],7) ^ rotr(w[t-15],18) ^ (w[t-15] >>> 3);
+        const s1 = rotr(w[t-2],17) ^ rotr(w[t-2],19) ^ (w[t-2] >>> 10);
+        w[t] = (w[t-16] + s0 + w[t-7] + s1) >>> 0;
+      }
+      let [a,b,c,dd,e,f,g,hh] = h;
+      for (let t = 0; t < 64; t++) {
+        const S1 = rotr(e,6) ^ rotr(e,11) ^ rotr(e,25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (hh + S1 + ch + K[t] + w[t]) >>> 0;
+        const S0 = rotr(a,2) ^ rotr(a,13) ^ rotr(a,22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        hh=g; g=f; f=e; e=(dd+t1)>>>0; dd=c; c=b; b=a; a=(t1+t2)>>>0;
+      }
+      h = h.map((x, idx) => (x + [a,b,c,dd,e,f,g,hh][idx]) >>> 0);
+    }
+    return h.map(x => x.toString(16).padStart(8, "0")).join("");
+  }
+  // OCR cleanup: fix the confusions that actually break extraction on scans
+  // (O/0 and l/1 inside numbers and dates, broken MRZ filler, spaced dates).
+  // Applied only inside number/date-shaped tokens, never to names.
+  function normalizeOcrText(text) {
+    let t = (text || "").replace(/[|]/g, "I").replace(/\u00a0/g, " ");
+    // Month-name dates as printed on visas/I-797s: 30 SEP 2028, SEP 30, 2028.
+    const MON = { JAN:1,FEB:2,MAR:3,APR:4,MAY:5,JUN:6,JUL:7,AUG:8,SEP:9,SEPT:9,OCT:10,NOV:11,DEC:12 };
+    const md = (m, d, y) => String(MON[m.toUpperCase()]).padStart(2, "0") + "/" +
+      String(d).padStart(2, "0") + "/" + y;
+    t = t.replace(/\b(\d{1,2})[\s\-](JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*[\s\-,]+(\d{4})\b/gi,
+      (m, d, mon, y) => md(mon, d, y));
+    t = t.replace(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/gi,
+      (m, mon, d, y) => md(mon, d, y));
+    // O/l/I inside date-shaped tokens, then spaced dates.
+    t = t.replace(/\b[\dOIl]{1,2}\s*[\/\-.]\s*[\dOIl]{1,2}\s*[\/\-.]\s*[\dOIl]{4}\b/g,
+      m => m.replace(/O/g, "0").replace(/[Il]/g, "1"));
+    t = t.replace(/\b(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{4})\b/g, "$1/$2/$3");
+    // Spaced receipt / admission numbers: IOE 123 456 7890.
+    t = t.replace(/\b([A-Za-z]{3})\s+(\d{3})\s+(\d{3})\s+(\d{4})\b/g,
+      (m, pre, a, b, c) => pre.toUpperCase() + a + b + c);
+    t = t.replace(/\b([A-Za-z]{3})([0-9OIl]{9,10})\b/g,
+      (m, pre, num) => pre.toUpperCase() + num.replace(/O/g, "0").replace(/[Il]/g, "1"));
+    t = t.replace(/\b\d[\dOIl]{9,10}\b/g, m => m.replace(/O/g, "0").replace(/[Il]/g, "1"));
+    // Class spellings OCR produces: H1B, H 1 B, L-1 A.
+    t = t.replace(/\b([HLO])\s*-?\s*([12])\s*-?\s*([AB])\b/g, "$1-$2$3");
+    t = t.replace(/\bH\s*-?\s*1\s*-?\s*B\b/g, "H-1B").replace(/\bH\s*-?\s*4\b/g, "H-4");
+    t = t.replace(/([A-Z0-9<]{20,})/g, m => /</.test(m) ? m.replace(/ /g, "") : m);
+    return t;
+  }
+  const oneLine = v => String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  function packetMeta(docs, intake, dateStr) {
+    const meta = { ...((intake || {}).meta || {}), ...(docs.meta || {}) };
+    return {
+      checker: oneLine(meta.checker) || "—",
+      vendor: oneLine(meta.vendor) || "—",
+      checkedAt: oneLine(meta.checkedAt || dateStr || ""),
+      version: VERSION, rulesReviewed: RULES_REVIEWED
+    };
+  }
+  function clientPacket(docs, result, intake, dateStr) {
+    intake = intake || {};
+    result = result || check(docs, dateStr);
+    const basis = result.basis || authBasis(docs);
+    const meta = packetMeta(docs, intake, dateStr);
+    // Filenames stay out of the client packet: candidates name files with
+    // passport numbers, birth dates and worse. Label + hash is the evidence.
+    const received = (intake.classified || []).map(x =>
+      `- ${oneLine(x.label)}${x.sha256 ? " (sha256 " + String(x.sha256).slice(0, 16) + "…)" : ""}`);
+    const missingLabels = (intake.missing || []).map(x => x.label);
+    // Alternatives only for documents actually missing in this pack. The old
+    // packet listed alternatives for present documents next to "nothing
+    // missing" — a contradiction in client-facing output.
+    const missingTypes = new Set((intake.missing || []).map(x => x.type));
+    let alts = result.alternatives || [];
+    if (result.verdict === "ready") alts = [];
+    else if (intake.classified || intake.missing)
+      alts = alts.filter(a => a.type && missingTypes.has(a.type));
+    const next = result.verdict === "ready"
+      ? ["Ready for client submission. Keep this packet, the audit log, and the fresh official copies together."]
+      : result.verdict === "hold"
+        ? ["Do not submit. Resolve every HOLD finding, get fresh/original copies, then re-run."]
+        : ["Resolve the REVIEW items and missing documents, complete the needed chain steps, then re-run before submission."];
+    const keyDates = [];
+    if (basis === "work-visa") {
+      if ((docs.passport || {}).number || (docs.passport || {}).expiry)
+        keyDates.push(`- Passport ${mask(docs.passport.number)} expires ${docs.passport.expiry || "—"}${docs.passport.numberOnly ? " (number only, copy not seen)" : ""}`);
+      if ((docs.visa || {}).class) keyDates.push(`- Visa ${docs.visa.class} expires ${docs.visa.expiry || "—"}`);
+      if ((docs.i94 || {}).admitUntil || (docs.freshI94 || {}).admitUntil)
+        keyDates.push(`- I-94 admit until ${(docs.i94 || {}).admitUntil || "—"}; fresh CBP admit until ${(docs.freshI94 || {}).admitUntil || "not in pack"}${(docs.freshI94 || {}).retrievedOn ? " (dated " + docs.freshI94.retrievedOn + ")" : ""}`);
+      if ((docs.i797 || {}).validTo || (docs.i797 || {}).employer)
+        keyDates.push(`- I-797 petitioner ${oneLine(docs.i797.employer) || "—"}, valid to ${docs.i797.validTo || "—"}, receipt ${mask(docs.i797.receipt)}`);
+      if ((docs.ead || {}).category) keyDates.push(`- EAD ${docs.ead.category} valid to ${docs.ead.validTo || "—"}`);
+      if ((docs.candidate || {}).submittingEmployer) keyDates.push(`- Submitting employer ${oneLine(docs.candidate.submittingEmployer)}`);
+    }
+    if (basis === "green-card" && (docs.greenCard || {}).category)
+      keyDates.push(`- Green Card category ${docs.greenCard.category}, resident since ${docs.greenCard.residentSince || "—"}, card expires ${docs.greenCard.cardExpires || "—"}, A-number ${mask(docs.greenCard.aNumber)}`);
+    if (basis === "us-citizen" && (docs.usCitizen || {}).docType)
+      keyDates.push(`- Citizenship document ${docs.usCitizen.docType}, expires ${docs.usCitizen.expiry || "—"}, number ${mask(docs.usCitizen.number || docs.usCitizen.certificateNo)}`);
+    if ((docs.stateId || {}).expiry) keyDates.push(`- State ID ${mask(docs.stateId.number)} expires ${docs.stateId.expiry}`);
+    if ((docs.candidate || {}).assignmentEnd) keyDates.push(`- Assignment end ${docs.candidate.assignmentEnd}`);
+    for (const k of CONNECTING) {
+      const doc = docs[k] || {};
+      if (!Object.values(doc).some(v => v !== "" && v != null && v !== false)) continue;
+      keyDates.push(`- ${CONNECTING_LABELS[k]}: ${[doc.employer, doc.class, doc.category,
+        doc.receipt ? "receipt " + mask(doc.receipt) : "",
+        doc.caseNumber ? "case " + mask(doc.caseNumber) : "",
+        doc.applicationId ? "ID " + mask(doc.applicationId) : "",
+        doc.sevisId ? "SEVIS " + mask(doc.sevisId) : "",
+        doc.priorityDate ? "priority " + doc.priorityDate : "",
+        doc.validTo ? "valid to " + doc.validTo : "",
+        doc.programEnd ? "program end " + doc.programEnd : "",
+        doc.legend ? "legend: " + doc.legend : "",
+        doc.taxYear ? "tax year " + doc.taxYear : "",
+        doc.latestEntry ? "latest entry " + doc.latestEntry : ""].filter(Boolean).join(", ") || "in set"}`);
+    }
+    const evidence = mismatchTable(docs);
+    const lines = [
+      "# Client submission packet — Veridict", "",
+      `Verdict: ${result.verdict.toUpperCase()} — submission-readiness, not a legal determination`,
+      `Candidate: ${oneLine((docs.candidate || {}).name) || "—"}`,
+      `Basis: ${basis}${detectedClass(docs) ? " · " + detectedClass(docs) : ""}`,
+      `Work authorization: ${(result.workAuth || workAuthorization(docs, dateStr)).label}`,
+      `Checked by: ${meta.checker} · Vendor: ${meta.vendor} · Checked at: ${meta.checkedAt}`,
+      `Veridict v${meta.version} · Rules reviewed ${meta.rulesReviewed}`,
+      "Recruiter attestation: documents were received for verification for this submission.", "",
+      "## Documents received", ...(received.length ? received : ["- Fields entered manually; no files classified"]),
+      "", "## Missing / still needed",
+      ...(missingLabels.length ? missingLabels.map(x => "- " + x) : ["- Nothing missing from the standard set for this basis"]),
+      "", "## Key dates (identifiers masked)",
+      ...(keyDates.length ? keyDates : ["- None recorded"]),
+      "", "## Evidence table (both sides read; birth year only)",
+      ...(evidence.length ? evidence.map(r => `- ${r.field}: ${r.left} vs ${r.right} — ${r.status}`) : ["- No comparable field pairs were read"]),
+      "", "## Findings",
+      ...result.findings.filter(f => f.sev !== "ok").map(f => `- [${f.sev.toUpperCase()}] ${f.area}: ${scrubIdentifiers(f.msg, docs)}`),
+      ...(result.findings.some(f => f.sev === "ok")
+        ? ["", "## Checks that passed", ...result.findings.filter(f => f.sev === "ok").map(f => `- ${f.area}: ${scrubIdentifiers(f.msg, docs)}`)] : []),
+      "", "## Timeline",
+      ...result.timeline.map(t => `- ${t.date} — ${t.label} (${t.daysFromToday < 0 ? Math.abs(t.daysFromToday) + " days ago" : "in " + t.daysFromToday + " days"})`),
+      ...(alts.length ? ["", "## Alternatives for missing documents",
+        ...alts.flatMap(a => [
+          `- Missing: ${a.missing}${a.note ? " — " + a.note : ""}`,
+          ...(a.alternatives.length
+            ? a.alternatives.map(x => `  - Alternative: ${x.doc}. Proves: ${x.proves}. Limits: ${x.limits}. Effect: ${x.effect}.${x.url ? " Official: " + x.url : ""}`)
+            : ["  - No substitute. This document/evidence is required."])])] : []),
+      "", "## Document chain (next official checks, no scraping)",
+      ...(result.chain || documentChain(docs, dateStr)).map(st =>
+        `- [${st.status.toUpperCase()}] From ${st.from}${st.identifier ? " (" + st.identifier + ")" : ""}: ${st.action}` +
+        `${st.url ? " Official: " + st.url : ""} Compare on return: ${st.compare.join(", ")}.`),
+      "", "## Form I-9 (after hire, employee chooses)",
+      `- ${(result.i9 || i9Guidance(docs, dateStr)).note}`,
+      "", "## Next step", ...next.map(x => "- " + x),
+      "", "## Limits",
+      "Trust-nobody verification: documents are assumed possibly fake or unauthorized until independent traces agree.",
+      "Local document checks plus official-source copies in the pack. Not a government determination, not Form I-9, not E-Verify, not legal advice. Documents were not uploaded by Veridict."
+    ];
+    const body = scrubIdentifiers(lines.join("\n"), docs);
+    const hash = sha256Hex(body);
+    return body + `\n\nPacket SHA-256: ${hash}\n` +
+      `Recorded by: ${meta.checker} (${meta.vendor}), ${meta.checkedAt}. This hash is an integrity check, not a cryptographic signature. ` +
+      "Compare this hash with the audit log copy; any edit after generation changes it.\n";
+  }
+  const report = (docs, result, dateStr) => clientPacket(docs, result, {}, dateStr);
+  // Tamper-evident audit record the company keeps (the tool stores nothing):
+  // who checked, when, which files (hashes), which version, what verdict.
+  function auditLog(docs, result, intake, dateStr) {
+    intake = intake || {}; result = result || check(docs, dateStr);
+    const meta = packetMeta(docs, intake, dateStr);
+    const packet = clientPacket(docs, result, intake, dateStr);
+    const record = {
+      tool: "Veridict", version: VERSION, rulesReviewed: RULES_REVIEWED,
+      checkedAt: meta.checkedAt, checker: meta.checker, vendor: meta.vendor,
+      recruiterAttested: !!(docs.recruiterAttested ?? docs.consent),
+      candidate: oneLine((docs.candidate || {}).name),
+      basis: result.basis || authBasis(docs), statusClass: detectedClass(docs) || "",
+      verdict: result.verdict,
+      files: (intake.classified || []).map(x => ({ filename: scrubIdentifiers(oneLine(x.filename), docs), type: x.type,
+        confidence: x.confidence, sha256: x.sha256 || "" })),
+      findings: result.findings.map(f => ({ sev: f.sev, area: f.area,
+        msg: scrubIdentifiers(f.msg, docs) })),
+      missing: (intake.missing || []).map(x => x.label),
+      recommended: (intake.recommended || []).map(x => x.label),
+      packetSha256: (packet.match(/Packet SHA-256: ([a-f0-9]{64})/) || [])[1] || sha256Hex(packet)
+    };
+    record.recordSha256 = sha256Hex(JSON.stringify({ ...record }));
+    return JSON.stringify(record, null, 2);
+  }
+  // Internal draft for the recruiter: only what is missing, plain ask.
+  // Documents supplied are consent to verify; this provokes nothing else.
+  function missingRequest(docs, intake) {
+    intake = intake || {};
+    const items = [...(intake.missing || []), ...(intake.recommended || [])].map(x => x.label);
+    const name = oneLine((docs.candidate || {}).name) || "candidate";
+    if (!items.length) return `No missing documents for ${name}. Nothing to request.`;
+    return [`Hi, for the client submission we still need the following for ${name}:`,
+      ...items.map(x => `- ${x}`),
+      "Please send clear copies (front and back where a card). Thank you."].join("\n");
+  }
+  function expiryWatchlist(docs, result, dateStr) {
+    result = result || check(docs, dateStr);
+    const name = (docs.candidate || {}).name || "candidate";
+    return (result.timeline || []).filter(t => d(t.date)).map(t => ({
+      candidate: name, item: t.label, date: t.date, daysFromToday: t.daysFromToday,
+      urgency: t.daysFromToday < 0 ? "expired" : t.daysFromToday <= 30 ? "urgent"
+        : t.daysFromToday <= 90 ? "soon" : "watch"
+    })).sort((a, b) => a.date < b.date ? -1 : 1);
+  }
+  function watchlistCsv(rows) {
+    const q = v => { let x = String(v ?? ""); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x;
+      return '"' + x.replace(/"/g, '""') + '"'; };
+    return ["candidate,item,date,days_from_check,urgency",
+      ...rows.map(r => [r.candidate, r.item, r.date, r.daysFromToday, r.urgency].map(q).join(","))].join("\n") + "\n";
+  }
+  function watchlistIcs(rows, dateStr) {
+    const stamp = (dateStr || "").replace(/-/g, "") + "T000000Z";
+    const escIcs = v => oneLine(v).replace(/([,;\\])/g, "\\$1");
+    const events = rows.flatMap(r => [90, 30, 7].map(daysBefore => {
+      const dt = d(r.date); if (!dt) return "";
+      const when = new Date(dt.getTime() - daysBefore * 86400000).toISOString().slice(0, 10).replace(/-/g, "");
+      return ["BEGIN:VEVENT",
+        `UID:${sha256Hex(r.candidate + r.item + r.date + daysBefore).slice(0, 24)}@veridict`,
+        `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${when}`,
+        `SUMMARY:${escIcs(r.candidate)} — ${escIcs(r.item)} expires ${r.date} (${daysBefore} days)`,
+        "END:VEVENT"].join("\r\n");
+    })).filter(Boolean);
+    return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Veridict//Expiry Watchlist//EN",
+      ...events, "END:VCALENDAR"].join("\r\n") + "\r\n";
+  }
+
+
+
+  // ---- Signed offline licence (premium gate) ----
+  // Asymmetric signature: the private signing key lives only with the owner
+  // (never in this repo or the page); the page carries only the public key.
+  // A forged or edited licence therefore cannot verify: changing buyer,
+  // company, plan, seats or features breaks the ECDSA P-256 signature.
+  // Honest limit: this stops keygens and licence editing. No purely
+  // client-side gate can stop someone patching the JavaScript itself; that
+  // is why premium value is also tied to the named buyer/company on the
+  // packet/audit record, and revocation ids ship with each release.
+  const LICENCE_PUBLIC_JWK = Object.freeze({
+    kty: "EC", crv: "P-256",
+    x: "Aq5NeParHYzEbXdp6fBjPB9D_hb80Hs5jIT8ECBeKlo",
+    y: "nbYZDqlPglSxffejSynB1vGj272wBDO8ELEwsV9yeMk"
+  });
+  const LICENCE_KEY_FINGERPRINT =
+    "a9d3f8c516410bafa454e30294c08a30e76e18b4d92366b878934b31ae5efbc1";
+  const LICENCE_REVOKED_IDS = Object.freeze([]);
+  const PREMIUM_FEATURES = Object.freeze(
+    ["pdfPacket", "auditLog", "expiryWatchlist", "printPacket"]);
+  const b64urlToBytes = s => {
+    s = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    const bin = typeof atob === "function" ? atob(s)
+      : Buffer.from(s, "base64").toString("binary");
+    return Uint8Array.from(bin, c => c.charCodeAt(0));
+  };
+  const licenceCanonical = p => JSON.stringify(p, Object.keys(p).sort());
+  function parseLicence(key) {
+    const fail = reason => ({ ok: false, reason });
+    const parts = String(key || "").trim().split(".");
+    if (parts.length !== 3 || parts[0] !== "VRD1") return fail("Not a Veridict licence key.");
+    let payload;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[1])));
+    } catch { return fail("Licence payload is unreadable."); }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload))
+      return fail("Licence payload is invalid.");
+    // Re-encoding must round-trip: non-canonical payloads are rejected so a
+    // second, differently-encoded payload cannot ride a valid signature.
+    const re = btoa(String.fromCharCode(...new TextEncoder().encode(licenceCanonical(payload))))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    if (re !== parts[1]) return fail("Licence payload is not in canonical form.");
+    if (payload.v !== 1 || payload.product !== "veridict") return fail("Licence is for another product.");
+    if (!["single", "team"].includes(payload.plan)) return fail("Licence plan is invalid.");
+    if (!/^[0-9a-f-]{36}$/i.test(payload.licenceId || "")) return fail("Licence id is invalid.");
+    if (LICENCE_REVOKED_IDS.includes(payload.licenceId)) return fail("This licence has been revoked.");
+    if (!oneLine(payload.buyer) || !oneLine(payload.company)) return fail("Licence buyer/company is missing.");
+    if (!/^[a-f0-9]{64}$/.test(payload.emailHash || "")) return fail("Licence email binding is invalid.");
+    if (!d(payload.issued) || payload.issued > new Date().toISOString().slice(0, 10))
+      return fail("Licence issue date is invalid.");
+    const seats = Number(payload.seats);
+    if (!Number.isInteger(seats) || seats < 1 || seats > 100 ||
+        (payload.plan === "single" && seats !== 1)) return fail("Licence seats are invalid.");
+    if (Number(payload.major) !== Number(VERSION.split(".")[0]))
+      return fail("Licence is for a different major version of Veridict.");
+    if (!Array.isArray(payload.features) ||
+        payload.features.some(f => !PREMIUM_FEATURES.includes(f)) ||
+        PREMIUM_FEATURES.some(f => !payload.features.includes(f)))
+      return fail("Licence features are invalid.");
+    let sig;
+    try { sig = b64urlToBytes(parts[2]); } catch { return fail("Licence signature is unreadable."); }
+    if (sig.length !== 64) return fail("Licence signature length is invalid.");
+    return { ok: true, payload, signedText: "VRD1." + parts[1], signature: sig };
+  }
+  async function verifyLicence(key, opts) {
+    opts = opts || {};
+    // Tamper check: embedded public key must match its fingerprint, checked
+    // on every verification, not once at load.
+    if (sha256Hex(LICENCE_PUBLIC_JWK.x + "." + LICENCE_PUBLIC_JWK.y) !== LICENCE_KEY_FINGERPRINT)
+      return { ok: false, reason: "Licence verifier failed its integrity check." };
+    const parsed = parseLicence(key);
+    if (!parsed.ok) return parsed;
+    const subtle = (globalThis.crypto || {}).subtle;
+    if (!subtle) return { ok: false, reason: "This browser cannot verify licences (no WebCrypto)." };
+    try {
+      const pub = await subtle.importKey("jwk", opts.publicJwk || LICENCE_PUBLIC_JWK,
+        { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      const valid = await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub,
+        parsed.signature, new TextEncoder().encode(parsed.signedText));
+      if (!valid) return { ok: false, reason: "Licence signature does not verify. The key was edited or forged." };
+    } catch { return { ok: false, reason: "Licence verification failed." }; }
+    // Binding: activation must name the licensed buyer and company. A copied
+    // key used under another agency name does not unlock premium, and the
+    // licensed name is what the packet/audit record can be checked against.
+    if (opts.buyer !== undefined || opts.company !== undefined) {
+      const normName = s => norm(oneLine(s));
+      if (normName(opts.buyer) !== normName(parsed.payload.buyer) ||
+          normName(opts.company) !== normName(parsed.payload.company))
+        return { ok: false, reason: "Licence is issued to a different buyer/company." };
+    }
+    return { ok: true, payload: parsed.payload,
+      plan: parsed.payload.plan, seats: parsed.payload.seats,
+      features: [...parsed.payload.features],
+      licenceHash: sha256Hex(String(key).trim()) };
+  }
+  const licenceAllows = (verified, feature) =>
+    !!(verified && verified.ok && PREMIUM_FEATURES.includes(feature) &&
+       verified.features.includes(feature));
+
+  const DEFAULT_SETTINGS = Object.freeze({
+    ocrMode: "enhanced", // enhanced | standard | off
+    pdfPacket: true,
+    autoAudit: true,
+    dropFirst: true,
+    requireCheckerVendor: true,
+    showTerms: true
+  });
+  function normalizeSettings(input) {
+    const s = { ...DEFAULT_SETTINGS, ...(input || {}) };
+    if (!["enhanced", "standard", "off"].includes(s.ocrMode)) s.ocrMode = DEFAULT_SETTINGS.ocrMode;
+    for (const k of ["pdfPacket", "autoAudit", "dropFirst", "requireCheckerVendor", "showTerms"])
+      s[k] = s[k] !== false;
+    return s;
+  }
+  function termsSecuritySheet() {
+    return [
+      "# Veridict — terms, security and retention sheet", "",
+      `Veridict v${VERSION} · Rules reviewed ${RULES_REVIEWED}`, "",
+      "## What Veridict is",
+      "A local submission-readiness checker for candidate documents supplied for verification.",
+      "It is not a government determination, Form I-9, E-Verify, background-check report, or legal advice.",
+      "Ready, review and hold describe submission readiness from the documents and evidence in the pack.", "",
+      "## Security and privacy",
+      "- Documents are read in the browser on the recruiter's device and are not uploaded by Veridict.",
+      "- No account, analytics, advertising tracker or third-party script is used by the checker page.",
+      "- Only user options and, if entered, checker/vendor names are stored in this browser's local storage. On a shared device, clear them in Options/browser settings after use.",
+      "- Candidate documents, extracted fields and verdicts are not stored by Veridict.",
+      "- Downloaded packets mask identifiers and carry a SHA-256 integrity hash; audit logs carry file hashes.",
+      "- The recruiter's device, browser profile, email and downloaded records remain the company's responsibility.", "",
+      "## Verification rules",
+      "- Documents supplied for verification are consent to verify; no extra candidate involvement is provoked.",
+      "- Trust nobody: a document is assumed possibly fake or unauthorized until independent traces agree.",
+      "- A passport number without the passport copy stays review, never ready.",
+      "- File-format flags are review signals, not proof of forgery. Material disagreement can hold submission.",
+      "- Government sites are not scraped; captchas are not solved; nobody logs in as the candidate.",
+      "- E-Verify and Form I-9 are after-hire employer processes and must not be used to pre-screen.",
+      "- Apply the same submission check consistently. Do not demand a specific document, or extra documents, because of citizenship, immigration status or national origin; have counsel review the request list.",
+      "- A hold or review is a reason to resolve evidence, not a finding about the person and not an instruction to reject them.", "",
+      "## Retention guidance",
+      "- Keep the packet, audit log and fresh official copies together only for the period your company policy and counsel require.",
+      "- Restrict access to people with a submission, audit or contract need; delete local downloads when that need ends.",
+      "- Do not forward full identity documents when a masked packet answers the client's question.", "",
+      "## Limits",
+      "Veridict cannot prove a passport, visa, Green Card or citizenship document genuine where no public government lookup exists.",
+      "OCR is a draft and extracted fields must be checked against the documents before submission.",
+      "Have immigration counsel review document-request timing, retention and client wording before company-wide use.", ""
+    ].join("\n");
+  }
+  // Small dependency-free PDF writer for the short client packet. Text is
+  // wrapped and paginated; non-ASCII is transliterated to plain ASCII so
+  // byte offsets in the cross-reference table stay exact.
+  function packetPdf(docs, result, intake, dateStr) {
+    const text = clientPacket(docs, result, intake, dateStr)
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[—–]/g, "-").replace(/[·•]/g, "-").replace(/[“”]/g, '"')
+      .replace(/[‘’]/g, "'").replace(/[^\x09\x0A\x0D\x20-\x7E]/g, "?");
+    const wrapped = [];
+    for (const raw of text.split("\n")) {
+      let line = raw.replace(/\t/g, "  ");
+      if (!line) { wrapped.push(""); continue; }
+      while (line.length > 92) {
+        let cut = line.lastIndexOf(" ", 92);
+        if (cut < 40) cut = 92;
+        wrapped.push(line.slice(0, cut).trimEnd());
+        line = "  " + line.slice(cut).trimStart();
+      }
+      wrapped.push(line);
+    }
+    const pages = [];
+    for (let i = 0; i < wrapped.length; i += 48) pages.push(wrapped.slice(i, i + 48));
+    if (!pages.length) pages.push(["Veridict client packet"]);
+    const escPdf = s => s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+    const objects = [];
+    const add = body => { objects.push(body); return objects.length; };
+    const catalogId = 1, pagesId = 2, fontId = 3;
+    objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
+    objects[fontId - 1] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    const pageIds = [];
+    for (const page of pages) {
+      const stream = ["BT", "/F1 9 Tf", "42 752 Td", "13 TL",
+        ...page.map(line => `(${escPdf(line)}) Tj T*`), "ET"].join("\n");
+      const contentId = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+      const pageId = add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] ` +
+        `/Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`);
+      pageIds.push(pageId);
+    }
+    objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map(id => id + " 0 R").join(" ")}] /Count ${pageIds.length} >>`;
+    let pdf = "%PDF-1.4\n";
+    const offsets = [0];
+    objects.forEach((body, i) => {
+      offsets[i + 1] = pdf.length;
+      pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objects.length; i++)
+      pdf += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return pdf;
+  }
+
+  const CHECKLISTS = {
+    "H-1B": ["Passport bio page + MRZ", "H-1B visa foil (if stamped)", "Submitted I-94 copy",
+      "Fresh CBP I-94 printout in the pack", "I-797 approval notice with receipt", "I-129 petition + certified LCA (supporting)", "Resume"],
+    "OPT": ["Passport bio page + MRZ", "F-1 visa foil", "Submitted I-94 copy",
+      "Fresh CBP I-94 printout in the pack", "EAD card", "I-20 with OPT recommendation", "I-765 receipt if EAD pending", "Resume"],
+    "STEM OPT": ["Passport bio page + MRZ", "F-1 visa foil", "Submitted I-94 copy",
+      "Fresh CBP I-94 printout in the pack", "STEM EAD card", "I-20 with STEM recommendation", "Resume"],
+    "TN": ["Passport bio page + MRZ", "Submitted I-94 copy showing TN",
+      "Fresh CBP I-94 printout in the pack", "Support letter / credentials", "Resume"],
+    "L-1": ["Passport bio page + MRZ", "L-1 visa foil", "Submitted I-94 copy",
+      "Fresh CBP I-94 printout in the pack", "I-797 / blanket L evidence", "Resume"],
+    "O-1": ["Passport bio page + MRZ", "O-1 visa foil", "Submitted I-94 copy",
+      "Fresh CBP I-94 printout in the pack", "I-797 approval (petitioner/agent)", "Petition work plan / itinerary", "Resume"],
+    "EAD": ["EAD card front and back", "Category check against status", "Receipt notice if renewal/auto-extension claimed",
+      "Passport or state ID for identity", "Resume"],
+    "Green Card": ["Green Card front (name, USCIS/A-number, category, resident since, card expires)",
+      "Green Card back (MRZ compared with front)", "State ID if available (identity, optional)",
+      "I-90 / I-751 / I-829 receipt only if card expired or conditional", "I-140/I-485 receipts if adjustment history is claimed", "Resume"],
+    "US Citizen": ["One of: US passport / passport card, certified birth certificate, CRBA, naturalization certificate",
+      "State ID if available (identity, optional)", "Resume",
+      "Never demand a specific document; employee chooses for Form I-9 after hire"]
+  };
+  function checklistFor(cls) {
+    const k = Object.keys(CHECKLISTS).find(x => norm(x) === norm(cls)) ||
+      (/green|permanent resident|lpr/i.test(cls || "") ? "Green Card"
+      : /citizen/i.test(cls || "") ? "US Citizen"
+      : /STEM/i.test(cls || "") ? "STEM OPT" : /OPT/i.test(cls || "") ? "OPT"
+      : /^O-?1/i.test(cls || "") ? "O-1" : /^L-?1/i.test(cls || "") ? "L-1"
+      : /^H-?1/i.test(cls || "") ? "H-1B" : null);
+    return k ? { class: k, items: CHECKLISTS[k] }
+      : { class: cls || "General", items: ["Passport bio page + MRZ", "Visa foil", "Submitted I-94 copy",
+          "Fresh CBP I-94 printout in the pack", "Approval notice / EAD if applicable", "Resume"] };
+  }
+
+  // Text inside a file, read locally. Plain text directly; PDF text-showing
+  // operators where present. Scanned PDFs yield little — the UI says so.
+  function extractBytesText(bytes, filename) {
+    const name = (filename || "").toLowerCase();
+    let raw = "";
+    for (let i = 0; i < bytes.length && raw.length < 3000000; i += 65536)
+      raw += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 65536, bytes.length)));
+    if (/\.(txt|md|csv|json)$/.test(name) || !raw.startsWith("%PDF")) {
+      try { return new TextDecoder("utf-8", { fatal: false }).decode(bytes); } catch { return raw; }
+    }
+    // Window scan around text-showing operators instead of a global regex
+    // over megabytes of compressed binary, which can backtrack for minutes.
+    const pieces = [];
+    const unescape = x => x.replace(/\\([()\\])/g, "$1").replace(/\\n/g, "\n");
+    let scanned = 0;
+    for (let at = raw.indexOf(" Tj"); at >= 0 && scanned < 4000; at = raw.indexOf(" Tj", at + 3), scanned++) {
+      const win = raw.slice(Math.max(0, at - 600), at);
+      const m = win.match(/\((?:\\.|[^\\()]){2,}\)\s*$/);
+      if (m) pieces.push(unescape(m[0].slice(1, m[0].lastIndexOf(")"))));
+    }
+    scanned = 0;
+    for (let at = raw.indexOf(" TJ"); at >= 0 && scanned < 4000; at = raw.indexOf(" TJ", at + 3), scanned++) {
+      const win = raw.slice(Math.max(0, at - 1200), at);
+      const m = win.match(/\[((?:\((?:\\.|[^\\()])*\)|-?\d+\s*)+)\]\s*$/);
+      if (m) pieces.push([...m[1].matchAll(/\((?:\\.|[^\\()])*\)/g)]
+        .map(x => unescape(x[0].slice(1, -1))).join(""));
+    }
+    const joined = pieces.join("\n");
+    // Compressed image bytes can contain "(...) Tj" byte patterns by chance.
+    // Real document text is mostly printable words; binary fragments are not.
+    const printable = (joined.match(/[\x20-\x7E\n]/g) || []).length;
+    if (joined.trim().length >= 20 && printable / Math.max(1, joined.length) > 0.9 &&
+        /[A-Za-z]{3,}\s+[A-Za-z]{3,}/.test(joined)) return joined;
+    // Image-only scan: compressed image bytes are not text. Returning printable
+    // fragments of them only invents garbage fields, so return nothing and
+    // let the file finding point at OCR paste / manual entry.
+    return "";
+  }
+
+  // Extension is a claim, not evidence. A renamed executable/archive must
+  // never be parsed as a candidate document.
+  function validateFileSignature(bytes, filename) {
+    const ext = ((filename || "").toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || "";
+    const b = bytes || new Uint8Array();
+    const starts = arr => arr.every((v,i) => b[i] === v);
+    if (ext === "pdf") return starts([0x25,0x50,0x44,0x46,0x2d]) ? {ok:true,kind:"pdf"} : {ok:false,kind:"pdf",reason:"file does not start with a PDF header"};
+    if (ext === "jpg" || ext === "jpeg") return starts([0xff,0xd8,0xff]) ? {ok:true,kind:"jpeg"} : {ok:false,kind:"jpeg",reason:"file does not start with a JPEG header"};
+    if (ext === "png") return starts([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]) ? {ok:true,kind:"png"} : {ok:false,kind:"png",reason:"file does not start with a PNG header"};
+    if (ext === "txt" || ext === "md") {
+      const sample = b.subarray(0, Math.min(b.length, 8192));
+      return sample.includes(0) ? {ok:false,kind:"text",reason:"text file contains binary data"} : {ok:true,kind:"text"};
+    }
+    return {ok:false,kind:"unknown",reason:"unsupported file type"};
+  }
+  const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, parseDate, extractPaste,
+    extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
+    redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
+    hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
+    expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
+    EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  root.DocTrust = api;
+})(typeof window !== "undefined" ? window : globalThis);

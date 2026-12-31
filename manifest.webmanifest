@@ -1,0 +1,30 @@
+{
+  "background_color": "#0b2440",
+  "description": "Free local candidate document check for US staffing. Ready, review or hold before client submission. Nothing uploads.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "any",
+      "src": "logo.svg",
+      "type": "image/svg+xml"
+    },
+    {
+      "purpose": "any",
+      "sizes": "1024x1024",
+      "src": "logo.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "favicon.png",
+      "type": "image/png"
+    }
+  ],
+  "name": "Veridict \u2014 candidate document check",
+  "scope": ".",
+  "short_name": "Veridict",
+  "start_url": ".",
+  "theme_color": "#0b2440"
+}

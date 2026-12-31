@@ -1,0 +1,708 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="veridict-version" content="3.1.0">
+<meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
+<meta name="author" content="Aman Elugam">
+<title>Veridict — H-1B, I-94 & candidate document check for US staffing</title>
+<meta name="description" content="Free local check before client submission: compare passport, visa, I-94, I-797, EAD, Green Card or US citizen documents and get ready, review or hold. Nothing uploads.">
+<link rel="icon" href="logo.svg?v=3.1.0" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest?v=3.1.0">
+<meta name="theme-color" content="#0b2440">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Veridict">
+<meta property="og:title" content="Veridict — check the candidate pack before the client does">
+<meta property="og:description" content="Illustrative case: the submitted I-94 said 2028, the fresh CBP record said 2026. Free, local, nothing uploads.">
+<meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Veridict — candidate document check for US staffing">
+<meta name="twitter:description" content="Drop the pack. Get ready, review or hold before client submission. Free and local — nothing uploads.">
+<style>
+:root{
+  --navy:#0b2440;--navy2:#123a63;--gold:#c9a227;--gold-d:#9a7b14;--teal:#0e7c7b;
+  --ink:#17202b;--mut:#5b6b7c;--line:#d8e0e9;--bg:#eef2f6;--card:#fff;
+  --ok:#137333;--okbg:#e6f4ea;--rev:#8a5200;--revbg:#fef3d8;--hold:#b3261e;--holdbg:#fce8e6;
+}
+@media(prefers-color-scheme:dark){:root{
+  --ink:#e8edf3;--mut:#a7b2c0;--line:#2b3d55;--bg:#081426;--card:#0f2138;
+  --ok:#5fd08a;--okbg:#12351f;--rev:#f2c14e;--revbg:#3a2c07;--hold:#ff8a80;--holdbg:#3d1512;
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.5 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 16px 56px}
+
+/* header */
+.topbar{background:var(--navy);color:#fff;border-bottom:3px solid var(--gold)}
+.topbar-in{max-width:1060px;margin:0 auto;padding:14px 16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.topbar img{display:block}
+.brand{font-size:22px;font-weight:800;letter-spacing:.02em;line-height:1.1}
+.brand span{color:var(--gold)}
+.tagline{font-size:13px;color:#c4d3e4;margin-top:2px}
+.top-pills{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.top-pills span{font-size:12px;font-weight:600;color:#dce8f5;border:1px solid #33567c;border-radius:99px;padding:3px 10px}
+.top-pills b{color:var(--gold);font-weight:700}
+
+.hero{padding:26px 0 4px}
+h1{font-size:30px;line-height:1.18;margin:0 0 8px;color:var(--navy)}
+@media(prefers-color-scheme:dark){h1{color:#fff}}
+.sub{color:var(--mut);max-width:660px;margin:0;font-size:16px}
+.sub b{color:var(--ink)}
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 2px;padding:0;list-style:none}
+.steps li{flex:1;min-width:150px;background:var(--card);border:1px solid var(--line);border-top:3px solid var(--teal);border-radius:8px;padding:10px 12px;font-size:14px}
+.steps li:nth-child(2){border-top-color:var(--gold)}
+.steps li:nth-child(3){border-top-color:var(--navy2)}
+.steps b{display:block;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);margin-bottom:2px}
+
+/* cards + type */
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0}
+.step{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--teal);margin:0 0 4px}
+h2{font-size:20px;margin:0 0 10px}
+h3{font-size:15px;margin:18px 0 6px}
+.small{font-size:13px;color:var(--mut)}
+a{color:var(--navy2)}
+@media(prefers-color-scheme:dark){a{color:#8fc7ff}}
+ul{margin:6px 0;padding-left:20px}
+details{margin:10px 0}
+summary{cursor:pointer;font-weight:600;padding:8px 0}
+summary:hover{color:var(--teal)}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:12px;top:12px;background:#fff;color:#000;padding:8px;z-index:9}
+
+/* forms */
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{font-size:13px;color:var(--mut);display:block}
+input,textarea,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:7px;font:inherit;font-size:15px;margin-top:3px;background:var(--card);color:var(--ink)}
+input:focus,textarea:focus,select:focus{border-color:var(--teal);outline:2px solid rgba(14,124,123,.25)}
+textarea{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+button{font:inherit;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid var(--navy);background:var(--navy);color:#fff;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .1s ease}
+button:hover:not(:disabled){background:var(--navy2)}
+button:active:not(:disabled){transform:translateY(1px)}
+button.ghost{background:transparent;color:var(--navy2);border-color:var(--line)}
+@media(prefers-color-scheme:dark){button.ghost{color:#8fc7ff}}
+button.ghost:hover:not(:disabled){border-color:var(--teal);color:var(--teal);background:transparent}
+button.primary{background:var(--gold);border-color:var(--gold-d);color:#241a00}
+button.primary:hover:not(:disabled){background:#d9b23a}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.consent{display:flex;gap:10px;align-items:flex-start;font-size:15px;color:var(--ink);cursor:pointer}
+.consent input{width:18px;height:18px;margin-top:2px;accent-color:var(--teal);flex:none}
+
+/* step 1 */
+.attest{background:#f4f8f8;border:1px solid #cfe3e2;border-radius:10px;padding:12px 14px;margin:0 0 14px}
+@media(prefers-color-scheme:dark){.attest{background:#0d2b33;border-color:#1d4a4a}}
+.attest .small{display:block;margin-top:3px}
+.dropzone{border:2px dashed var(--navy2);border-radius:14px;padding:38px 18px;text-align:center;cursor:pointer;background:#fbfcfe;transition:border-color .15s ease,background .15s ease}
+@media(prefers-color-scheme:dark){.dropzone{background:#0c1d33}}
+.dropzone:hover,.dropzone:focus-visible{border-color:var(--gold);background:#fdf9ec}
+@media(prefers-color-scheme:dark){.dropzone:hover,.dropzone:focus-visible{background:#1a2c14}}
+.dropzone.drag{border-style:solid;border-color:var(--teal);background:var(--okbg)}
+.dropzone b{font-size:22px;display:block;margin-bottom:6px;color:var(--navy)}
+@media(prefers-color-scheme:dark){.dropzone b{color:#fff}}
+.dropzone .small{display:block;max-width:560px;margin:0 auto}
+#status{margin:12px 0 0}
+.chip{display:inline-block;padding:5px 11px;border-radius:99px;border:1px solid var(--line);font-size:13px;margin:3px 3px 3px 0;background:var(--card)}
+.chip.unknown{background:var(--revbg)}
+
+/* verdict */
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+#resultCard:not([hidden]){animation:rise .35s ease both}
+.verdict{font-size:25px;font-weight:800;padding:18px;border-radius:12px;border-left:6px solid}
+.verdict.ready{background:var(--okbg);color:var(--ok);border-color:var(--ok)}
+.verdict.review{background:var(--revbg);color:var(--rev);border-color:var(--gold)}
+.verdict.hold{background:var(--holdbg);color:var(--hold);border-color:var(--hold)}
+.verdict small{display:block;font-size:14px;font-weight:600;margin-top:4px}
+.counts{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 2px}
+.counts span{font-size:13px;font-weight:700;border:1px solid var(--line);border-radius:8px;padding:6px 12px;background:var(--card)}
+.counts .c-hold{color:var(--hold);border-color:var(--hold)}
+.counts .c-review{color:var(--rev);border-color:var(--gold)}
+.counts .c-ok{color:var(--ok);border-color:var(--ok)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 4px;padding:14px;background:var(--navy);border-radius:12px}
+.actions button{flex:1 1 auto;white-space:nowrap}
+.actions button.ghost{background:transparent;color:#dce8f5;border-color:#33567c}
+.actions button.ghost:hover:not(:disabled){border-color:var(--gold);color:#fff}
+.finding{padding:9px 12px;border-left:4px solid var(--line);margin:8px 0;background:rgba(127,150,175,.06);border-radius:0 8px 8px 0}
+.finding.ok{border-color:var(--ok)}.finding.review{border-color:var(--gold)}.finding.hold{border-color:var(--hold)}
+.finding b{text-transform:uppercase;font-size:12px;letter-spacing:.04em}
+table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid var(--line);padding:7px 6px;text-align:left;font-size:14px;vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700}
+.pill.match{background:var(--okbg);color:var(--ok)}
+.pill.mismatch{background:var(--holdbg);color:var(--hold)}
+.pill.missing{background:var(--revbg);color:var(--rev)}
+.scrollx{overflow:auto}
+footer{color:var(--mut);font-size:13px;text-align:center;padding:8px 0 0}
+
+
+/* marketing layout */
+.topbar{position:sticky;top:0;z-index:20}
+.nav{display:flex;gap:16px;align-items:center;margin-left:auto;font-size:14px}
+.nav a{color:#dce8f5;text-decoration:none;font-weight:600}
+.nav a:hover{color:var(--gold)}
+.nav .cta{background:var(--gold);color:#241a00;padding:8px 14px;border-radius:8px}
+.nav .cta:hover{background:#d9b23a;color:#241a00}
+.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:28px;align-items:center;padding:40px 0 10px}
+.eyebrow{font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--teal);margin:0 0 10px}
+h1{font-size:42px}
+h1 .hl{color:var(--gold-d);white-space:nowrap}
+@media(prefers-color-scheme:dark){h1 .hl{color:var(--gold)}}
+.hero .sub{font-size:17px}
+.cta-row{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0 14px}
+.cta-row a{text-decoration:none;font-weight:700;padding:13px 20px;border-radius:9px}
+.cta-main{background:var(--gold);color:#241a00;border:1px solid var(--gold-d)}
+.cta-main:hover{background:#d9b23a}
+.cta-ghost{border:1px solid var(--line);color:var(--navy2);background:var(--card)}
+@media(prefers-color-scheme:dark){.cta-ghost{color:#8fc7ff}}
+.trust-line{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--mut)}
+.trust-line span{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:4px 11px}
+.trust-line b{color:var(--teal)}
+.preview{background:var(--navy);border-radius:16px;padding:18px;color:#fff;box-shadow:0 18px 40px rgba(11,36,64,.25)}
+.preview .pv-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#9fb8d2;margin-bottom:12px}
+.pv-verdict{background:#fff;color:var(--ink);border-radius:12px;padding:16px;border-left:6px solid var(--hold)}
+.pv-verdict b{font-size:22px;color:var(--hold);letter-spacing:.02em}
+.pv-verdict small{display:block;color:var(--mut);font-weight:600;margin-top:2px}
+.pv-counts{display:flex;gap:8px;margin:12px 0}
+.pv-counts span{flex:1;text-align:center;background:#123a63;border:1px solid #33567c;border-radius:8px;padding:8px 4px;font-size:13px;font-weight:700}
+.pv-counts .h{color:#ff8a80}.pv-counts .r{color:#f2c14e}.pv-counts .o{color:#5fd08a}
+.pv-reason{background:#0f2c4d;border:1px solid #33567c;border-radius:10px;padding:11px 13px;margin:8px 0;font-size:14px}
+.pv-reason b{color:var(--gold)}
+.pv-hash{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#9fb8d2;margin-top:12px;word-break:break-all}
+.proof{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:26px 0 4px}
+.proof div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.proof b{display:block;font-size:20px;color:var(--navy)}
+@media(prefers-color-scheme:dark){.proof b{color:#fff}}
+.proof span{font-size:13px;color:var(--mut)}
+.section{margin:34px 0 0}
+.section h2{font-size:26px}
+.section .lede{color:var(--mut);max-width:700px;margin:0 0 14px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.feat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+.feat .num{width:34px;height:34px;border-radius:50%;background:var(--navy);color:var(--gold);font-weight:800;display:flex;align-items:center;justify-content:center;margin-bottom:10px}
+.feat h3{margin:0 0 6px;font-size:16px}
+.feat p{margin:0;color:var(--mut);font-size:14px}
+.feat .tag{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--teal)}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.packet-pv{background:#fff;color:#17202b;border:1px solid var(--line);border-radius:12px;padding:18px}
+.packet-pv .pp-head{display:flex;justify-content:space-between;border-bottom:2px solid var(--gold);padding-bottom:10px;margin-bottom:10px}
+.packet-pv table td{border-color:#e3e9f0}
+.final-cta{background:var(--navy);color:#fff;border-radius:16px;padding:30px;text-align:center;margin:36px 0 10px}
+.final-cta h2{color:#fff;font-size:28px}
+.final-cta p{color:#c4d3e4;max-width:560px;margin:0 auto 18px}
+.final-cta a{display:inline-block;background:var(--gold);color:#241a00;font-weight:800;text-decoration:none;padding:13px 24px;border-radius:9px}
+.faq details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 16px;margin:8px 0}
+.faq p{color:var(--mut);margin:0 0 12px;font-size:15px}
+.fit{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}.fit div{border-radius:12px;padding:16px}.fit .yes{background:var(--okbg)}.fit .no{background:var(--revbg)}.fit h3{margin-top:0}.share-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.share-row button{background:transparent;color:#fff;border-color:#33567c}
+@media(max-width:820px){.fit{grid-template-columns:1fr}} @media(max-width:820px){.hero{grid-template-columns:1fr;padding-top:28px}h1{font-size:32px}.split{grid-template-columns:1fr}.nav a:not(.cta){display:none}}
+
+@media(max-width:640px){
+  h1{font-size:31px}
+  .wrap{padding:0 10px 44px}
+  .card{padding:15px}
+  .dropzone{padding:28px 12px}
+  .dropzone b{font-size:19px}
+  .top-pills{margin-left:0}
+  .actions button{flex:1 1 44%;white-space:normal}
+  .steps li{min-width:100px}
+  button{min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+@media print{
+  button,.noprint,.dropzone,.topbar,.hero,.proof,.section,.final-cta,#step1,#step3,#advanced,#optionsCard{display:none!important}
+  body{background:#fff;color:#000;font-size:13px}
+  .topbar{background:#fff;color:#000;border-bottom:2px solid #000}
+  .tagline{color:#333}
+  .wrap{max-width:none;padding:0}
+  .card{border:1px solid #bbb;break-inside:avoid}
+  a{color:#000;text-decoration:none}
+}
+
+
+/* licence / premium gate (price shown in-app only) */
+.licence{border:2px solid var(--gold)}
+.price-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.price{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--card)}
+.price b{font-size:26px;color:var(--navy)}
+@media(prefers-color-scheme:dark){.price b{color:#fff}}
+.price span{display:block;color:var(--mut);font-size:14px}
+@media(max-width:640px){.price-row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<a class="skip" href="#drop">Skip to document drop</a>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <img src="logo.svg?v=3.1.0" alt="" width="52" height="52">
+    <div>
+      <div class="brand">Veri<span>dict</span></div>
+      <div class="tagline">Document verification · US staffing</div>
+    </div>
+    <nav class="nav" aria-label="Page">
+      <a href="#how">How it works</a><a href="#checks">What it catches</a><a href="#faq">FAQ</a><a href="#trust">Trust</a>
+      <a class="cta" href="#step1">Drop documents</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap" id="main">
+
+<section class="hero">
+  <div>
+    <p class="eyebrow">Candidate document check · US staffing</p>
+    <h1>The I-94 said <span class="hl">2028</span>.<br>CBP said <span class="hl">2026</span>.</h1>
+    <p class="sub">One edited date can cost the mandate — and the agency's name. Drop the candidate pack and get one verdict: <b>ready, review, or hold</b>, with every reason, before the client sees it.</p>
+    <div class="cta-row">
+      <a class="cta-main" href="#step1">Drop documents — free to check</a>
+      <a class="cta-ghost" href="#how">See how it works</a>
+    </div>
+    <div class="trust-line">
+      <span><b>Nothing uploads</b> — read on this device</span>
+      <span><b>No account</b></span>
+      <span><b>Free single check</b> · no card</span><span>Work visa · Green Card · US citizen</span>
+    </div>
+  </div>
+  <div class="preview" aria-label="Illustrative verdict">
+    <div class="pv-head"><span>Illustrative verdict</span><span>H-1B pack</span></div>
+    <div class="pv-verdict"><b>HOLD — do not submit</b><small>A material problem was found. Resolve every hold item, then re-run.</small></div>
+    <div class="pv-counts"><span class="h">2 hold</span><span class="r">4 review</span><span class="o">11 passed</span></div>
+    <div class="pv-reason"><b>!</b> Submitted I-94 admit-until <b>2028</b> — fresh CBP record <b>2026</b>. Dates do not match.</div>
+    <div class="pv-reason"><b>!</b> PDF editor trace found. Ask for the original file.</div>
+    <div class="pv-hash">Client packet · SHA-256 hash matches audit log · checker + vendor + date</div>
+  </div>
+</section>
+
+<ol class="steps"><li><b>1 · Drop</b>Whatever the candidate sent</li><li><b>2 · Verdict</b>Ready, review, or hold</li><li><b>3 · Packet</b>Masked, hashed, client-ready</li></ol>
+
+<div class="proof" aria-label="What Veridict checks">
+  <div><b>28</b><span>document types classified — passport to LCA</span></div>
+  <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
+  <div><b>0 uploads</b><span>documents never leave this device</span></div>
+  <div><b>126 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+</div>
+
+
+
+<section class="card" id="step1">
+  <p class="step">Step 1 · Documents</p>
+  <h2>Documents</h2>
+  <div class="attest">
+    <label class="consent">
+      <input type="checkbox" id="consent">
+      <span><b>Received for verification.</b> Nothing is read until ticked.</span>
+    </label>
+  </div>
+  <div class="dropzone" id="drop" tabindex="0" role="button"
+       aria-label="Drop all candidate documents here, or press Enter to choose files">
+    <b>Drop documents here</b>
+    <span class="small">or click · PDF, JPG, PNG, TXT · read on this device</span>
+    <input type="file" id="files" multiple accept=".pdf,.jpg,.jpeg,.png,.txt,.md" hidden>
+  </div>
+  <p class="small" id="status" role="status" aria-live="polite">No files yet.</p>
+  <div class="row noprint"><button type="button" class="ghost" id="clearBtn">Clear candidate</button><span class="small">Use between candidates. Keeps checker, vendor and options.</span></div>
+  <div id="received"></div>
+
+  <details id="optionalWrap">
+    <summary>Optional details</summary>
+    <div class="grid" id="optionalFields" style="margin-top:8px">
+      <label>Assignment end date
+        <input type="date" id="c_end">
+      </label>
+      <label>Work authorization basis
+        <select id="basisPick">
+          <option value="">Detect from documents</option>
+          <option value="work-visa">Work visa / EAD</option>
+          <option value="green-card">Green Card (permanent resident)</option>
+          <option value="us-citizen">US citizen</option>
+        </select>
+      </label>
+      <label>Status class (if known)
+        <select id="classPick">
+          <option value="">Detect from documents</option>
+          <option>H-1B</option><option>L-1A</option><option>L-1B</option><option>TN</option>
+          <option>O-1</option><option>EAD</option><option>OPT</option><option>STEM OPT</option>
+          <option>Green Card</option><option>US Citizen</option>
+        </select>
+      </label>
+      <label>Submitting employer
+        <input id="c_employer" placeholder="Employer name">
+      </label>
+    </div>
+  </details>
+
+</section>
+
+<section class="card" id="resultCard" hidden>
+  <p class="step">Step 2 · Verdict</p>
+  <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
+  <div class="counts" id="summaryOut" aria-live="polite"></div>
+
+
+  <div id="missingOut"></div>
+  <div id="alternativesOut"></div>
+  <h3>Reasons</h3>
+  <div id="findings"></div>
+  <details>
+    <summary>Checks that passed</summary>
+    <div id="passed"></div>
+  </details>
+  <details>
+    <summary>Evidence</summary>
+    <div class="scrollx"><table id="mismatch"></table></div>
+  </details>
+  <details>
+    <summary>Next checks</summary>
+        <div id="chainOut"></div>
+    <div id="chainGraphOut"></div>
+  </details>
+  <details>
+    <summary>Expiry timeline</summary>
+    <div class="scrollx"><table id="timeline"></table></div>
+  </details>
+</section>
+
+
+<section class="card" id="packetCard">
+  <p class="step">Step 3 · Packet</p>
+  <h2>Client packet</h2>
+  <div class="grid">
+    <label>Checked by
+      <input id="meta_checker" placeholder="Your name">
+    </label>
+    <label>Vendor / agency
+      <input id="meta_vendor" placeholder="Agency name">
+    </label>
+  </div>
+  <div class="actions noprint">
+    <button class="primary" id="packetBtn" disabled>Download client packet</button>
+    <button class="ghost" id="missingBtn" disabled>Copy missing list</button>
+    <button class="ghost" id="auditBtn" disabled>Audit log</button>
+    <button class="ghost" id="watchBtn" disabled>Expiry watchlist</button>
+    <button class="ghost" id="printBtn" disabled>Print</button>
+  </div>
+  <p class="small" id="packetHint" aria-live="polite">Run a check first. Packet carries the verdict, evidence, and a SHA-256 hash.</p>
+</section>
+
+
+
+<section class="card licence" id="licenceCard">
+  <p class="step">Premium · one-time</p>
+  <h2>Team features</h2>
+  <p class="small">Single checks, the verdict and the Markdown packet stay free. Premium unlocks the PDF client packet, audit log, expiry watchlist and print packet. One-time payment, no monthly fee. Licence is signed, works offline, and is issued to a named buyer and company.</p>
+  <div class="price-row">
+    <div class="price"><b>₹4,999</b><span>Single recruiter · one-time · 1 seat</span></div>
+    <div class="price"><b>₹9,999</b><span>Team · one-time · up to 5 seats</span></div>
+  </div>
+  <p class="small">Pay by UPI after emailing <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence">elugam.labs@gmail.com</a> with buyer name, company and plan. You get a signed licence key by email. Never send candidate documents.</p>
+  <div class="grid">
+    <label>Licensed buyer name<input id="lic_buyer" autocomplete="name"></label>
+    <label>Licensed company<input id="lic_company" autocomplete="organization"></label>
+  </div>
+  <label style="margin-top:10px">Licence key<textarea id="lic_key" rows="3" spellcheck="false" placeholder="VRD1.…"></textarea></label>
+  <div class="row noprint" style="margin-top:12px">
+    <button type="button" class="primary" id="licActivate">Activate licence</button>
+    <button type="button" class="ghost" id="licRemove">Remove licence</button>
+  </div>
+  <p class="small" id="licStatus" aria-live="polite">Free plan active.</p>
+</section>
+
+<details class="card" id="step3">
+  <summary>Fresh official records — CBP / USCIS / CEAC</summary>
+    <div class="grid">
+    <label>Fresh CBP I-94 — class<input id="f_class" placeholder="H-1B"></label>
+    <label>Admit until<input id="f_until" type="date"></label>
+    <label>Passport number<input id="f_passport"></label>
+    <label>Admission number<input id="f_admission"></label>
+    <label>Retrieved on<input id="f_on" type="date"></label>
+    <label>USCIS status recorded<input id="g_uscis" placeholder="Case Was Approved"></label>
+    <label>CEAC status recorded<input id="g_ceac" placeholder="Issued"></label>
+  </div>
+  <div class="row noprint" style="margin-top:14px">
+    <button id="run">Re-run check</button>
+  </div>
+  <p class="small">Official checks:
+    <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a> ·
+    <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS status</a> ·
+    <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a> ·
+    <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify (after hire)</a></p>
+</details>
+
+<details class="card" id="advanced">
+  <summary>Verify fields</summary>
+    <label>Paste OCR / PDF text
+    <textarea id="pasteBox" rows="4" placeholder="Name: Ravi Kumar&#10;Passport No: X1234567&#10;Visa class: H-1B&#10;Admit until: 09/30/2028"></textarea>
+  </label>
+  <div class="row" style="margin:10px 0">
+    <button class="ghost" id="pasteBtn">Extract into form</button>
+    <span class="small" id="pasteOut" aria-live="polite"></span>
+  </div>
+  <div id="checklistOut"></div>
+  <h3>Candidate</h3>
+  <div class="grid">
+    <label>Full name<input id="c_name"></label>
+    <label>Date of birth<input id="c_dob" type="date"></label>
+  </div>
+  <h3>Passport</h3>
+  <div class="grid">
+    <label>Name on passport<input id="p_name"></label>
+    <label>Date of birth<input id="p_dob" type="date"></label>
+    <label>Passport number<input id="p_number"></label>
+    <label>Expiry<input id="p_expiry" type="date"></label>
+    <label>Issuing country<input id="p_issuing" placeholder="USA / IND / CAN"></label>
+  </div>
+  <label style="margin-top:10px">MRZ (photo page)
+    <textarea id="p_mrz" rows="2" spellcheck="false"></textarea></label>
+  <label style="margin-top:10px">Barcode payload (PDF417 / AAMVA)
+    <textarea id="barcode_text" rows="3" spellcheck="false" placeholder="ANSI ... DCS... DAC... DBB..."></textarea></label>
+    <h3>Visa</h3>
+  <div class="grid">
+    <label>Name<input id="v_name"></label>
+    <label>Class<input id="v_class" placeholder="H-1B"></label>
+    <label>Visa expiry<input id="v_expiry" type="date"></label>
+    <label>Passport number on visa<input id="v_passport"></label>
+  </div>
+  <h3>I-94 (submitted copy)</h3>
+  <div class="grid">
+    <label>Name<input id="i_name"></label>
+    <label>Class of admission<input id="i_class"></label>
+    <label>Admit until<input id="i_until" type="date"></label>
+    <label>Passport number<input id="i_passport"></label>
+    <label>Admission number<input id="i_admission"></label>
+  </div>
+  <h3>I-797 approval notice</h3>
+  <div class="grid">
+    <label>Name<input id="n_name"></label>
+    <label>Class<input id="n_class"></label>
+    <label>Valid from<input id="n_from" type="date"></label>
+    <label>Valid to<input id="n_to" type="date"></label>
+    <label>Receipt number<input id="n_receipt"></label>
+    <label>Petitioner / employer<input id="n_employer"></label>
+  </div>
+  <h3>Green Card (Form I-551)</h3>
+  <div class="grid">
+    <label>Name<input id="gc_name"></label>
+    <label>Date of birth<input id="gc_dob" type="date"></label>
+    <label>USCIS / A-number<input id="gc_anumber"></label>
+    <label>Category<input id="gc_category" placeholder="E21 / IR1 / CR1"></label>
+    <label>Resident since<input id="gc_since" type="date"></label>
+    <label>Card expires<input id="gc_expires" type="date"></label>
+    <label>Extension receipt<input id="gc_ext" placeholder="recorded, if seen"></label>
+  </div>
+  <label style="margin-top:10px">Card back MRZ
+    <textarea id="gc_mrz" rows="3" spellcheck="false"></textarea></label>
+  <h3>US citizen document</h3>
+  <div class="grid">
+    <label>Name<input id="uc_name"></label>
+    <label>Date of birth<input id="uc_dob" type="date"></label>
+    <label>Document type
+      <select id="uc_type">
+        <option value="">—</option><option value="passport">US passport</option>
+        <option value="passportCard">US passport card</option>
+        <option value="birthCertificate">Birth certificate</option>
+        <option value="crba">CRBA (FS-240)</option>
+        <option value="naturalization">Naturalization certificate</option>
+      </select></label>
+    <label>Number<input id="uc_number"></label>
+    <label>Expiry (passport/card)<input id="uc_expiry" type="date"></label>
+    <label>Place of birth<input id="uc_place"></label>
+    <label>Certificate number<input id="uc_cert"></label>
+    <label>Naturalization date<input id="uc_natdate" type="date"></label>
+  </div>
+  <h3>State ID / driver's license</h3>
+  <div class="grid">
+    <label>Name<input id="s_name"></label>
+    <label>Date of birth<input id="s_dob" type="date"></label>
+    <label>Expiry<input id="s_expiry" type="date"></label>
+    <label>License / ID number<input id="s_number"></label>
+  </div>
+  <h3>EAD (if any)</h3>
+  <div class="grid">
+    <label>Name<input id="e_name"></label>
+    <label>Category<input id="e_cat" placeholder="C03"></label>
+    <label>Valid from<input id="e_from" type="date"></label>
+    <label>Valid to<input id="e_to" type="date"></label>
+    <label>Card number<input id="e_card"></label>
+    <label>USCIS / A-number<input id="e_anumber"></label>
+    <label>Receipt number<input id="e_receipt"></label>
+  </div>
+</details>
+
+
+<section class="section" id="how">
+  <p class="eyebrow">How it works</p>
+  <h2>Drop. Verdict. Packet.</h2>
+  <p class="lede">No forms first. Drop the files, read the verdict, send the packet. Typing is only a fallback when a scan cannot be read — fields are never guessed.</p>
+  <div class="grid3">
+    <div class="feat"><div class="num">1</div><h3>Drop the pack</h3><p>Passport, visa, I-94, I-797, EAD, Green Card, state ID, resume — classified and read on this device.</p></div>
+    <div class="feat"><div class="num">2</div><h3>One verdict</h3><p>Ready, review, or hold — every reason in order, with the evidence. Incomplete packs never go ready.</p></div>
+    <div class="feat"><div class="num">3</div><h3>Send the packet</h3><p>Masked client packet with checker, vendor, date, and SHA-256 hash. Audit log stays with your company.</p></div>
+  </div>
+</section>
+
+<section class="section" aria-label="Who Veridict is for">
+  <div class="fit">
+    <div class="yes"><h3>Built for</h3><p>One recruiter checking one candidate pack before sending it to a client — especially H-1B, L-1, TN, O-1, EAD, Green Card and US citizen profiles.</p></div>
+    <div class="no"><h3>Not a substitute for</h3><p>Form I-9, E-Verify, a background check, immigration counsel, or a government authenticity lookup. It is a submission-readiness check.</p></div>
+  </div>
+</section>
+
+<section class="section" id="checks">
+  <p class="eyebrow">What it catches</p>
+  <h2>What it catches</h2>
+  <p class="lede">Documents are assumed possibly fake until independent traces agree. A clean-looking copy is not proof.</p>
+  <div class="grid3">
+    <div class="feat"><span class="tag">File forensics</span><h3>Edited PDFs and images</h3><p>Re-saves, replaced objects, editor traces, invisible text, clone-stamp and noise patches — flagged <b>!</b> for review.</p></div>
+    <div class="feat"><span class="tag">Cross-document</span><h3>Fields that disagree</h3><p>Name, birth date, class, dates, and numbers compared across every document. Fields are never copied between documents to invent a match.</p></div>
+    <div class="feat"><span class="tag">Barcode vs print</span><h3>MRZ and PDF417</h3><p>Passport and Green Card check digits, state ID barcode payload vs printed fields. Disagreement is a hold.</p></div>
+    <div class="feat"><span class="tag">Government record</span><h3>Submitted vs fresh</h3><p>Fresh CBP I-94, USCIS case status, and CEAC evidence compared with the submitted copies. An edited admit-until cannot hide.</p></div>
+    <div class="feat"><span class="tag">Work authorization</span><h3>Petitioner and class logic</h3><p>H-1B covers only the petitioner. H-4 needs a C26 EAD. Expired Green Card and citizen rules handled fairly, not as automatic holds.</p></div>
+    <div class="feat"><span class="tag">Missing documents</span><h3>Next best evidence</h3><p>Passport number without a copy stays review. The chain shows exactly which document or official check closes each gap.</p></div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="split">
+    <div>
+      <p class="eyebrow">Client packet</p>
+      <h2>The packet you send</h2>
+      <p class="lede">Short, masked, basis-filtered. Verdict, key dates, checks done, limits — stamped with checker, vendor, tool version, and a SHA-256 hash that matches your audit log.</p>
+      <p class="lede"><b>Privacy:</b> no upload, no account, no analytics, no third-party scripts. Candidate documents are never stored. Only your options and checker/vendor names stay in this browser.</p>
+    </div>
+    <div class="packet-pv" aria-label="Made-up examples (Illustrative) client packet">
+      <div class="pp-head"><b>Veridict packet</b><span class="pill mismatch">HOLD</span></div>
+      <table>
+        <tr><td>Basis</td><td><b>Work visa · H-1B</b></td></tr>
+        <tr><td>Submitted admit-until</td><td>2028-09-30</td></tr>
+        <tr><td>Fresh CBP record</td><td><b>2026-09-30</b></td></tr>
+        <tr><td>Identifiers</td><td>Masked</td></tr>
+        <tr><td>Hash</td><td>SHA-256 · matches audit log</td></tr>
+      </table>
+      <p class="small">Illustrative packet. Your packet carries your checker and vendor names.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="trust">
+  <p class="eyebrow">Trust center</p>
+  <h2>Do not trust Veridict. Verify it.</h2>
+  <p class="lede">No customer logos, no testimonials, no invented users — Veridict is new, and it will not borrow credibility it has not earned. What it offers instead is evidence you can check yourself, in this page, before you drop a single document.</p>
+  <div class="grid3">
+    <div class="feat"><span class="tag">Verify · privacy</span><h3>Nothing uploads — check the network tab</h3><p>Open your browser dev tools, watch the network while you run a check: no document leaves this device. The page runs under a strict content-security policy, loads no third-party script, no analytics, no tracker, and has no account or server to send anything to.</p></div>
+    <div class="feat"><span class="tag">Verify · storage</span><h3>What is stored, what is not</h3><p>Stored in this browser only: your options and, if you type them, checker and vendor names. Never stored: candidate documents, extracted fields, or verdicts. On a shared device, clear checker/vendor after use. SSN numbers and wage amounts are never extracted at all.</p></div>
+    <div class="feat"><span class="tag">Verify · packet</span><h3>Packet hash = audit hash</h3><p>Every client packet carries a SHA-256 integrity hash, and the audit log your company keeps carries the same hash plus file hashes, checker, vendor, date, tool version and verdict. Compare the two hashes: if they match, the packet was not changed after the check. It is an integrity hash, not a cryptographic signature, and the packet says so.</p></div>
+    <div class="feat"><span class="tag">Verify · verdict</span><h3>Ready is a contract</h3><p>Ready requires attestation, the standard set for the basis present, consistent name and birth date, and — for work visa — a fresh CBP record matching the submitted copy within 45 days and covering the assignment. Incomplete packs never go ready. A passport number without the copy stays review.</p></div>
+    <div class="feat"><span class="tag">Verify · flags</span><h3>! means review, not fake</h3><p>Editor traces and re-saved PDFs are flagged <b>!</b> for review, because merging a PDF leaves the same traces. Hold is reserved for material disagreement: barcode vs print, submitted vs fresh government record, expired or denied status. A flag is a reason to ask for the original — never proof about the person.</p></div>
+    <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
+  </div>
+  <div class="fit">
+    <div class="yes"><h3>Release record</h3><p>Version <b>v3.1.0</b> · rules reviewed <b>2026-12-31</b> · 126 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
+  </div>
+</section>
+
+<section class="section" id="proofs">
+  <p class="eyebrow">Proofs</p>
+  <h2>See the proof yourself</h2>
+  <p class="lede">Four sample packets made by the real tool from made-up cases. No real person or company. Each packet has a hash (a fingerprint). The full fingerprints are in PROOFS.md — check one yourself and compare.</p>
+  <div class="packet-pv" aria-label="Made-up examples (Illustrative) evidence packets">
+    <div class="pp-head"><b>Sample packets</b><span>Made-up examples (Illustrative)</span></div>
+    <table>
+      <tr><td><b>Case</b></td><td><b>Verdict</b></td><td><b>Fingerprint (first 16)</b></td></tr>
+        <tr><td>Clean H-1B pack</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">fe547a3091114e19…</td></tr>
+        <tr><td>Edited I-94 (submitted 2028 vs fresh CBP 2026)</td><td><b>HOLD</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">33554768b75508e5…</td></tr>
+        <tr><td>Green Card basis</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">d21f4067cc1d48f7…</td></tr>
+        <tr><td>US citizen basis</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">cd1b1d001136b39f…</td></tr>
+    </table>
+    <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
+  </div>
+  <div class="grid3">
+    <div class="feat"><span class="tag">Tests</span><h3>126 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: browser OCR limits, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
+    <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
+  </div>
+</section>
+
+<section class="section">
+  <p class="eyebrow">Honest limits</p>
+  <h2>What Veridict cannot do</h2>
+  <div class="grid3">
+    <div class="feat"><h3>Cannot prove genuine</h3><p>No public government lookup proves a passport, visa, or Green Card real. Flags are signals, not proof of a fake.</p></div>
+    <div class="feat"><h3>Not a legal determination</h3><p>Submission-readiness only. Not Form I-9, not E-Verify, not legal advice. E-Verify stays after hire.</p></div>
+    <div class="feat"><h3>OCR has limits</h3><p>Scans are read on-device only where the browser provides OCR (support is limited). Elsewhere the tool says so and offers paste — it never guesses fields.</p></div>
+  </div>
+</section>
+
+<section class="section faq" id="faq">
+  <p class="eyebrow">FAQ</p>
+  <h2>Straight answers</h2>
+  <details><summary>Do documents upload anywhere?</summary><p>No. Files are read in this browser tab. Nothing is sent, stored, or tracked.</p></details>
+  <details><summary>Candidate gave a passport number, no copy. Ready?</summary><p>No — review. A number alone cannot verify name, birth date, or expiry. The chain lists what closes the gap.</p></details>
+  <details><summary>Does a flag mean the document is fake?</summary><p>No. Strong traces are flagged <b>!</b> for review. Hold is reserved for material disagreement — barcode vs print, submitted vs fresh government record, expired or denied status.</p></details>
+  <details><summary>Green Card and US citizen candidates?</summary><p>Different rules, no visa/I-94 demands. An expired 10-year Green Card or citizen passport is review for evidence strength, not a work-authorization hold.</p></details>
+  <details><summary>What should I check before submitting an H-1B candidate?</summary><p>Passport copy, visa, submitted I-94, fresh CBP I-94, I-797 petitioner and validity, and whether the stay covers the assignment. A passport number without the copy stays review.</p></details>
+  <details><summary>Can it detect an edited I-94?</summary><p>It flags editor and re-save traces, then compares the submitted admit-until, class and numbers with a fresh CBP record in the pack. A mismatch is hold; a file flag alone is review, not proof.</p></details>
+  <details><summary>Is this AI judging the candidate?</summary><p>No. Veridict uses fixed, inspectable rules on this device. It checks document evidence for submission-readiness; it does not score, rank, or judge the person.</p></details>
+  <details><summary>Why are there no customer logos or testimonials?</summary><p>Because Veridict is new and will not invent them. Judge it by what you can verify: the network tab, the packet/audit hash match, the ready contract, and the stated limits.</p></details>
+  <details><summary>How do I verify a client packet later?</summary><p>Compare the SHA-256 hash printed on the packet with the packet hash in the audit log kept by the checking company. Matching hashes mean the packet is unchanged since the check. The hash is integrity evidence, not a signature and not proof a document is genuine.</p></details>
+  <details><summary>What does it cost?</summary><p>Single checks and the Markdown packet are free, no account or card. Premium team features (PDF packet, audit log, expiry watchlist, print) are one-time: ₹4,999 single recruiter or ₹9,999 team. No monthly fee.</p></details>
+</section>
+
+<div class="final-cta">
+  <h2>Check the pack before the client does.</h2>
+  <p>Free, local, nothing uploads. Ready, review, or hold — with every reason.</p>
+  <div class="share-row"><a href="#step1">Drop documents</a><button type="button" id="shareBtn">Share Veridict</button></div>
+  <p class="small" id="shareStatus" aria-live="polite"></p>
+</div>
+
+<details class="card noprint" id="optionsCard">
+  <summary>Options</summary>
+  <div class="grid">
+    <label>OCR mode
+      <select id="opt_ocrMode">
+        <option value="enhanced">Enhanced</option>
+        <option value="standard">Standard</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
+    <label class="consent"><input type="checkbox" id="opt_pdfPacket"><span>PDF client packet</span></label>
+    <label class="consent"><input type="checkbox" id="opt_autoAudit"><span>Automatic audit log with packet</span></label>
+    <label class="consent"><input type="checkbox" id="opt_dropFirst"><span>Drop zone first</span></label>
+    <label class="consent"><input type="checkbox" id="opt_requireCheckerVendor"><span>Require checker + vendor</span></label>
+    <label class="consent"><input type="checkbox" id="opt_showTerms"><span>Show terms</span></label>
+  </div>
+  <p class="small" id="optionsStatus" aria-live="polite"></p>
+  <p class="small">Options and checker/vendor names stay in this browser. On a shared device, clear them after use.</p>
+</details>
+
+<details class="card" id="termsCard">
+  <summary>Terms &amp; limits</summary>
+  <ul>
+    <li>Submission-readiness only. Not I-9, E-Verify, or legal advice.</li>
+    <li>Read on this device. Nothing uploads or is stored.</li>
+    <li>Cannot prove a document genuine. Flags are signals, not proof.</li>
+    <li>Passport number without copy stays <b>review</b>.</li>
+    <li>Apply the same check consistently; do not demand specific or extra documents because of citizenship, immigration status or national origin.</li>
+    <li>Review/hold means resolve the evidence — it is not a finding about the person.</li>
+    <li>Only options and checker/vendor names persist in this browser; candidate documents and verdicts are not stored. Clear them on a shared device.</li>
+    <li>Keep packet, audit log and fresh official copies together only as long as company policy and counsel require; send the masked packet, not full identity documents, when it answers the client.</li>
+    <li>Proprietary: © 2026 Aman Elugam, all rights reserved. Free official-site use only; no copy, host, mirror or resale.</li>
+    <li>Support: elugam.labs@gmail.com — never send candidate documents or identifiers. No SLA.</li>
+  </ul>
+  <button class="ghost noprint" id="termsBtn">Download terms sheet</button>
+</details>
+
+<footer>Free to use · Local · © 2026 Aman Elugam. All rights reserved · v3.1.0 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
+
+</main>
+<script src="core.js?v=3.1.0"></script>
+<script src="app.js?v=3.1.0"></script>
+</body>
+</html>

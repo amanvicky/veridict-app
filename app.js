@@ -1,0 +1,658 @@
+// Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
+// Veridict page wiring. All checks live in core.js; this file only moves
+// values between the form and the verdict. Only options and checker/vendor
+// names persist in localStorage; candidate documents/verdicts never do.
+(function () {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const val = id => $(id).value.trim();
+  // Local calendar date, not UTC: at 5 AM IST the UTC date is still
+  // yesterday, which would judge expiry against the wrong day.
+  const today = () => { const n = new Date();
+    return n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") +
+      "-" + String(n.getDate()).padStart(2, "0"); };
+  const esc = s => String(s ?? "").replace(/[&<>"]/g,
+    c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+
+  const SETTINGS_KEY = "veridict.settings.v1";
+  let settings = DocTrust.normalizeSettings();
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    settings = DocTrust.normalizeSettings(saved.settings || saved);
+    if (saved.checker) $("meta_checker").value = saved.checker;
+    if (saved.vendor) $("meta_vendor").value = saved.vendor;
+  } catch { /* private mode / corrupt value: defaults still work */ }
+  function saveSettings() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+        settings, checker: val("meta_checker"), vendor: val("meta_vendor")
+      }));
+      $("optionsStatus").textContent = "Saved.";
+    } catch { $("optionsStatus").textContent = "Applied. Not saved."; }
+  }
+  function applySettings() {
+    $("opt_ocrMode").value = settings.ocrMode;
+    for (const k of ["pdfPacket", "autoAudit", "dropFirst", "requireCheckerVendor", "showTerms"])
+      $("opt_" + k).checked = !!settings[k];
+    $("termsCard").hidden = !settings.showTerms;
+    const step = $("step1"), dropZone = $("drop"), fields = $("optionalWrap");
+    if (settings.dropFirst) step.insertBefore(dropZone, fields);
+    else step.insertBefore(fields, dropZone);
+    for (const id of ["meta_checker", "meta_vendor"]) {
+      $(id).required = settings.requireCheckerVendor;
+      $(id).setAttribute("aria-required", String(settings.requireCheckerVendor));
+    }
+    $("packetBtn").textContent = settings.pdfPacket
+      ? "Download client packet (.pdf)" : "Download client packet (.md)";
+  }
+  for (const id of ["opt_ocrMode", "opt_pdfPacket", "opt_autoAudit", "opt_dropFirst",
+                    "opt_requireCheckerVendor", "opt_showTerms"]) {
+    $(id).addEventListener("change", () => {
+      settings = DocTrust.normalizeSettings({
+        ocrMode: $("opt_ocrMode").value,
+        pdfPacket: $("opt_pdfPacket").checked,
+        autoAudit: $("opt_autoAudit").checked,
+        dropFirst: $("opt_dropFirst").checked,
+        requireCheckerVendor: $("opt_requireCheckerVendor").checked,
+        showTerms: $("opt_showTerms").checked
+      });
+      applySettings(); saveSettings();
+    });
+  }
+  for (const id of ["meta_checker", "meta_vendor"])
+    $(id).addEventListener("change", saveSettings);
+  applySettings();
+  function packetIdentityReady() {
+    if (!settings.requireCheckerVendor) return true;
+    const missing = !val("meta_checker") ? "meta_checker" : !val("meta_vendor") ? "meta_vendor" : "";
+    if (!missing) return true;
+    $("packetHint").textContent = "Fill checker and vendor above, then download.";
+    $("packetCard").scrollIntoView({ block: "center" });
+    $(missing).focus();
+    return false;
+  }
+
+
+  // ---- Signed licence / premium gate ----
+  // The stored value is only the key + licensed name. Premium is never a
+  // stored boolean: every gated action re-verifies the ECDSA signature and
+  // buyer/company binding from storage, so editing localStorage to
+  // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
+  const LICENCE_KEY = "veridict.licence.v1";
+  function storedLicence() {
+    try { return JSON.parse(localStorage.getItem(LICENCE_KEY) || "null"); }
+    catch { return null; }
+  }
+  async function verifiedLicence() {
+    const stored = storedLicence();
+    if (!stored || !stored.key) return { ok: false, reason: "Free plan active." };
+    return DocTrust.verifyLicence(stored.key,
+      { buyer: stored.buyer || "", company: stored.company || "" });
+  }
+  async function renderLicenceStatus() {
+    const v = await verifiedLicence();
+    $("licStatus").textContent = v.ok
+      ? `Premium active — ${v.plan} plan, ${v.seats} seat(s), licensed to ${v.payload.buyer} (${v.payload.company}). Verified offline.`
+      : v.reason + " Premium features are locked.";
+    return v;
+  }
+  async function requirePremium(feature) {
+    const v = await verifiedLicence(); // fresh signature check on every use
+    if (DocTrust.licenceAllows(v, feature)) return true;
+    await renderLicenceStatus();
+    $("licenceCard").scrollIntoView({ block: "center" });
+    $("lic_key").focus();
+    return false;
+  }
+  (async () => {
+    const stored = storedLicence();
+    if (stored) {
+      $("lic_buyer").value = stored.buyer || "";
+      $("lic_company").value = stored.company || "";
+      $("lic_key").value = stored.key || "";
+    }
+    await renderLicenceStatus();
+  })();
+  $("licActivate").addEventListener("click", async () => {
+    const key = val("lic_key"), buyer = val("lic_buyer"), company = val("lic_company");
+    const v = await DocTrust.verifyLicence(key, { buyer, company });
+    if (!v.ok) { $("licStatus").textContent = v.reason; return; }
+    try { localStorage.setItem(LICENCE_KEY, JSON.stringify({ key, buyer, company })); }
+    catch { $("licStatus").textContent = "Licence verified, but this browser would not save it."; return; }
+    await renderLicenceStatus();
+  });
+  $("licRemove").addEventListener("click", async () => {
+    try { localStorage.removeItem(LICENCE_KEY); } catch {}
+    $("lic_key").value = "";
+    await renderLicenceStatus();
+  });
+
+  let fileFindings = [];
+  let intake = null;      // last drop: classified files + missing list
+  let connectingDocs = {}; // connecting docs from the drop (I-129/LCA/I-140/...), kept across re-runs
+  let lastDocs = null, lastResult = null;
+
+  function collect() {
+    return {
+      ...connectingDocs,
+      recruiterAttested: $("consent").checked, consent: $("consent").checked,
+      meta: { checker: val("meta_checker"), vendor: val("meta_vendor"),
+        checkedAt: new Date().toISOString() },
+      basis: val("basisPick"),
+      candidate: { name: val("c_name"), dob: val("c_dob"), assignmentEnd: val("c_end"),
+        submittingEmployer: val("c_employer") },
+      passport: { name: val("p_name"), dob: val("p_dob"), number: val("p_number"),
+        expiry: val("p_expiry"), mrz: val("p_mrz"), issuing: val("p_issuing") },
+      visa: { name: val("v_name"), class: val("v_class"), expiry: val("v_expiry"), passportNo: val("v_passport") },
+      i94: { name: val("i_name"), class: val("i_class"), admitUntil: val("i_until"),
+        passportNo: val("i_passport"), admissionNo: val("i_admission") },
+      freshI94: { class: val("f_class"), admitUntil: val("f_until"), passportNo: val("f_passport"),
+        admissionNo: val("f_admission"), retrievedOn: val("f_on") },
+      i797: { name: val("n_name"), class: val("n_class"), validFrom: val("n_from"),
+        validTo: val("n_to"), receipt: val("n_receipt"), employer: val("n_employer") },
+      ead: { name: val("e_name"), category: val("e_cat"), validFrom: val("e_from"),
+        validTo: val("e_to"), cardNo: val("e_card"), aNumber: val("e_anumber"),
+        receipt: val("e_receipt") },
+      greenCard: { name: val("gc_name"), dob: val("gc_dob"), aNumber: val("gc_anumber"),
+        category: val("gc_category"), residentSince: val("gc_since"),
+        cardExpires: val("gc_expires"), mrz: val("gc_mrz"), extensionReceipt: val("gc_ext") },
+      usCitizen: { name: val("uc_name"), dob: val("uc_dob"), docType: val("uc_type"),
+        number: val("uc_number"), expiry: val("uc_expiry"), placeOfBirth: val("uc_place"),
+        certificateNo: val("uc_cert"), naturalizationDate: val("uc_natdate") },
+      stateId: { name: val("s_name"), dob: val("s_dob"), expiry: val("s_expiry"), number: val("s_number") },
+      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac") },
+      barcodeText: val("barcode_text"),
+      fileFindings
+    };
+  }
+  function set(id, v) { $(id).value = v || ""; }
+  function fillForm(s) {
+    s = { passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {}, gov: {}, ...s };
+    $("consent").checked = !!(s.recruiterAttested ?? s.consent);
+    set("basisPick", s.basis || "");
+    set("c_name", s.candidate.name); set("c_dob", s.candidate.dob); set("c_end", s.candidate.assignmentEnd);
+    set("c_employer", s.candidate.submittingEmployer);
+    set("p_name", s.passport.name); set("p_dob", s.passport.dob);
+    set("p_number", s.passport.number); set("p_expiry", s.passport.expiry); set("p_mrz", s.passport.mrz);
+    set("p_issuing", s.passport.issuing);
+    set("v_name", s.visa.name); set("v_class", s.visa.class);
+    set("v_expiry", s.visa.expiry); set("v_passport", s.visa.passportNo);
+    set("i_name", s.i94.name); set("i_class", s.i94.class); set("i_until", s.i94.admitUntil);
+    set("i_passport", s.i94.passportNo); set("i_admission", s.i94.admissionNo);
+    set("f_class", s.freshI94.class); set("f_until", s.freshI94.admitUntil);
+    set("f_passport", s.freshI94.passportNo); set("f_admission", s.freshI94.admissionNo);
+    set("f_on", s.freshI94.retrievedOn);
+    set("n_name", s.i797.name); set("n_class", s.i797.class);
+    set("n_from", s.i797.validFrom); set("n_to", s.i797.validTo); set("n_receipt", s.i797.receipt);
+    set("n_employer", s.i797.employer);
+    set("e_name", s.ead.name); set("e_cat", s.ead.category);
+    set("e_from", s.ead.validFrom); set("e_to", s.ead.validTo); set("e_card", s.ead.cardNo);
+    set("e_anumber", s.ead.aNumber); set("e_receipt", s.ead.receipt);
+    const gc = s.greenCard || {};
+    set("gc_name", gc.name); set("gc_dob", gc.dob); set("gc_anumber", gc.aNumber);
+    set("gc_category", gc.category); set("gc_since", gc.residentSince);
+    set("gc_expires", gc.cardExpires); set("gc_mrz", gc.mrz); set("gc_ext", gc.extensionReceipt);
+    const uc = s.usCitizen || {};
+    set("uc_name", uc.name); set("uc_dob", uc.dob); set("uc_type", uc.docType);
+    set("uc_number", uc.number); set("uc_expiry", uc.expiry); set("uc_place", uc.placeOfBirth);
+    set("uc_cert", uc.certificateNo); set("uc_natdate", uc.naturalizationDate);
+    const sid = s.stateId || {};
+    set("s_name", sid.name); set("s_dob", sid.dob); set("s_expiry", sid.expiry); set("s_number", sid.number);
+    set("g_uscis", s.gov.uscisStatus); set("g_ceac", s.gov.ceacStatus);
+    set("barcode_text", s.barcodeText || "");
+  }
+
+  const VERDICT_TEXT = {
+    ready: ["READY — submit", "Attestation recorded, standard set for this basis present, fields consistent, required evidence matches."],
+    review: ["REVIEW — resolve the items below first", "Something is missing or unproven. Do not submit on review."],
+    hold: ["HOLD — do not submit", "A material problem was found. Resolve every hold item, then re-run."]
+  };
+  function render(docs, result) {
+    lastDocs = docs; lastResult = result;
+    const card = $("resultCard");
+    card.hidden = false;
+    const v = $("verdict");
+    v.className = "verdict " + result.verdict;
+    const who = [docs.candidate.name,
+      intake ? intake.detectedClass : (docs.visa.class || docs.i94.class || "")]
+      .filter(x => x && x !== "Not detected").join(" · ");
+    v.innerHTML = esc(VERDICT_TEXT[result.verdict][0]) +
+      (who ? " · " + esc(who) : "") +
+      "<small>" + esc(VERDICT_TEXT[result.verdict][1]) + "</small>";
+
+    const n = sev => result.findings.filter(f => f.sev === sev).length;
+    const nMiss = intake ? intake.missing.length : 0;
+    $("summaryOut").innerHTML =
+      `<span class="c-hold">${n("hold")} hold</span>` +
+      `<span class="c-review">${n("review")} review</span>` +
+      `<span class="c-ok">${n("ok")} passed</span>` +
+      (nMiss ? `<span class="c-review">${nMiss} missing</span>` : "");
+    const miss = intake ? intake.missing.map(m =>
+      `<div class="finding review"><b>missing</b> ${esc(m.label)} — ask for it before submission.</div>`) : [];
+    const opt = intake && result.verdict !== "ready" ? intake.recommended : [];
+    $("missingOut").innerHTML =
+      (miss.length ? "<h3>Missing documents</h3>" + miss.join("") : "") +
+      (opt.length ? "<details><summary>Optional supporting documents</summary>" +
+        opt.map(m => `<div class="finding"><b>optional</b> ${esc(m.label)}.</div>`).join("") +
+        "</details>" : "");
+    const missTypes = new Set(intake ? intake.missing.map(m => m.type) : []);
+    const alts = result.verdict === "ready" ? []
+      : (result.alternatives || []).filter(a => !intake || missTypes.has(a.type));
+    $("alternativesOut").innerHTML = alts.length
+      ? "<details><summary>Alternatives for missing documents</summary>" + alts.map(a =>
+          `<div class="finding review"><b>missing · ${esc(a.missing)}</b>` +
+          (a.note ? `<br>${esc(a.note)}` : "") +
+          (a.alternatives.length
+            ? "<ul>" + a.alternatives.map(x =>
+                `<li><b>${esc(x.doc)}</b> — proves: ${esc(x.proves)}. Limits: ${esc(x.limits)}. ` +
+                `Effect: ${esc(x.effect)}.` +
+                (x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">Official</a>` : "") +
+                "</li>").join("") + "</ul>"
+            : "<br><b>No substitute.</b> This evidence is required.") +
+          "</div>").join("") + "</details>"
+      : "";
+
+    const order = { hold: 0, review: 1, ok: 2 };
+    const sorted = [...result.findings].sort((a, b) => order[a.sev] - order[b.sev]);
+    const line = f => `<div class="finding ${f.sev}"><b>${esc(f.sev)} · ${esc(f.area)}</b><br>${esc(f.msg)}</div>`;
+    const flagged = sorted.filter(f => f.sev !== "ok");
+    $("findings").innerHTML = flagged.length ? flagged.map(line).join("")
+      : "<p class='small'>No hold or review items.</p>";
+    $("passed").innerHTML = sorted.filter(f => f.sev === "ok").map(line).join("") ||
+      "<p class='small'>Nothing passed yet.</p>";
+
+    $("mismatch").innerHTML =
+      "<tr><th>Field</th><th>Left</th><th>Right</th><th>Status</th></tr>" +
+      DocTrust.mismatchTable(docs).map(r =>
+        `<tr><td>${esc(r.field)}</td><td>${esc(r.left)}</td><td>${esc(r.right)}</td>` +
+        `<td><span class="pill ${r.status}">${esc(r.status)}</span></td></tr>`).join("");
+    $("chainOut").innerHTML = (result.chain || []).map(st =>
+      `<div class="finding ${st.status === "done" ? "ok" : st.status === "needed" ? "review" : ""}">` +
+      `<b>${esc(st.status)} · from ${esc(st.from)}${st.identifier ? " (" + esc(st.identifier) + ")" : ""}</b><br>` +
+      `${esc(st.action)}` +
+      (st.url ? ` <a href="${esc(st.url)}" target="_blank" rel="noopener">Official site</a>.` : "") +
+      `<br><span class="small">Compare on return: ${esc(st.compare.join(", "))}. ${esc(st.note || "")}</span></div>`).join("") ||
+      "<p class='small'>No chain steps yet.</p>";
+    const graph = result.chainGraph || DocTrust.documentChainGraph(docs);
+    $("chainGraphOut").innerHTML = graph.edges.length
+      ? "<h3>Chain graph</h3><p class='small'>Candidate → supplied documents → next official checks. Identifiers masked.</p><ul>" +
+        graph.edges.map(ed => `<li>${esc(ed.from)} → ${esc(ed.to)} <span class="small">(${esc(ed.label)}, ${esc(ed.status)})</span></li>`).join("") + "</ul>"
+      : "";
+    $("timeline").innerHTML =
+      "<tr><th>Date</th><th>What</th><th>Days from today</th></tr>" +
+      result.timeline.map(t =>
+        `<tr><td>${esc(t.date)}</td><td>${esc(t.label)}</td><td>${t.daysFromToday < 0 ? "expired " + Math.abs(t.daysFromToday) + " days ago" : "in " + t.daysFromToday + " days"}</td></tr>`).join("");
+    for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = false;
+    $("packetHint").textContent = "Verdict ready to pack: " + result.verdict.toUpperCase() +
+      ". Packet + audit log carry checker, vendor, version, and hash.";
+    renderChecklist();
+  }
+  function renderChecklist() {
+    const cls = val("classPick") ||
+      (val("basisPick") === "green-card" ? "Green Card" : val("basisPick") === "us-citizen" ? "US Citizen" : "") ||
+      (lastDocs && (lastDocs.visa.class || lastDocs.i94.class)) || "";
+    const list = DocTrust.checklistFor(cls);
+    $("checklistOut").innerHTML =
+      `<h3>Standard set — ${esc(list.class)}</h3><ul>` +
+      list.items.map(x => `<li>${esc(x)}</li>`).join("") + "</ul>";
+  }
+  $("classPick").addEventListener("change", renderChecklist);
+  $("basisPick").addEventListener("change", renderChecklist);
+  renderChecklist();
+
+  const scrollToResult = () => $("resultCard").scrollIntoView({
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    block: "start" });
+  function refresh() {
+    // Re-collect and re-check from the current form. Packet/audit/watchlist
+    // must never ship a stale verdict or blank checker/vendor filled in
+    // after the verdict rendered.
+    const docs = collect();
+    if (intake) {
+      const miss = DocTrust.missingDocuments(docs, intake.present);
+      intake = { ...intake, docs, missing: miss.missing,
+        recommended: miss.recommended, detectedClass: miss.class,
+        meta: docs.meta };
+    }
+    render(docs, DocTrust.check(docs, today()));
+    return docs;
+  }
+  function run() { refresh(); scrollToResult(); }
+  $("run").addEventListener("click", run);
+
+  // Paste extraction fills only fields the pasted text actually states.
+  $("pasteBtn").addEventListener("click", () => {
+    const x = DocTrust.extractPaste($("pasteBox").value);
+    const put = (id, v) => { if (v) set(id, v); };
+    put("c_name", x.candidate.name); put("c_dob", x.candidate.dob);
+    put("p_number", x.passport.number); put("p_mrz", x.passport.mrz);
+    put("v_class", x.visa.class); put("i_until", x.i94.admitUntil);
+    put("i_admission", x.i94.admissionNo); put("n_receipt", x.i797.receipt);
+    put("e_cat", x.ead.category); put("c_employer", x.candidate.submittingEmployer);
+    put("gc_anumber", x.greenCard.aNumber); put("gc_category", x.greenCard.category);
+    put("gc_since", x.greenCard.residentSince); put("gc_expires", x.greenCard.cardExpires);
+    put("gc_mrz", x.greenCard.mrz); put("uc_type", x.usCitizen.docType);
+    put("uc_cert", x.usCitizen.certificateNo);
+    if (x.barcodeText) set("barcode_text", x.barcodeText);
+    $("pasteOut").textContent = x.found.length
+      ? "Extracted: " + x.found.join(", ") + ". Verify every field against the document, then re-run." +
+        (x.passport.numberOnly ? " Passport number only: verdict stays review until the copy is seen." : "")
+      : "Nothing recognized. Check the paste, or type the fields.";
+  });
+
+  // On-device OCR only, multi-pass. No third-party script is loaded into a
+  // page that handles identity documents, and no image leaves the device.
+  // Passes: original, upscaled grayscale contrast, threshold. Lines from all
+  // passes are merged and de-duplicated; core cleanup fixes number/date
+  // confusions. BarcodeDetector reads PDF417/QR payloads the same way.
+  async function ocrOnce(source) {
+    if (!("TextDetector" in window) || !source) return "";
+    try {
+      const blocks = await new TextDetector().detect(source);
+      return blocks.map(b => b.rawValue).join("\n");
+    } catch { return ""; }
+  }
+  function preprocess(bmp, mode, region) {
+    const sx = region ? region[0] * bmp.width : 0, sy = region ? region[1] * bmp.height : 0;
+    const sw = region ? region[2] * bmp.width : bmp.width;
+    const sh = region ? region[3] * bmp.height : bmp.height;
+    const scale = Math.min(3, Math.max(1, 2400 / Math.max(sw, sh)));
+    const w = Math.round(sw * scale), h = Math.round(sh * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
+    const img = ctx.getImageData(0, 0, w, h), px = img.data;
+    for (let k = 0; k < px.length; k += 4) {
+      let g = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
+      g = mode === "threshold" ? (g > 165 ? 255 : 0)
+        : mode === "invert" ? 255 - g
+        : Math.max(0, Math.min(255, (g - 128) * 1.45 + 128));
+      px[k] = px[k + 1] = px[k + 2] = g;
+    }
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+  async function ocrText(bmp) {
+    if (!bmp || settings.ocrMode === "off") return "";
+    const seen = new Set(), lines = [];
+    const sources = settings.ocrMode === "standard" ? [bmp]
+      : [bmp, preprocess(bmp, "contrast"), preprocess(bmp, "threshold"),
+         preprocess(bmp, "contrast", [0, 0, 1, 0.55]),
+         preprocess(bmp, "contrast", [0, 0.45, 1, 0.55]),
+         preprocess(bmp, "invert")];
+    for (const source of sources) {
+      for (const line of (await ocrOnce(source)).split(/\r?\n/)) {
+        const key = line.trim().toUpperCase().replace(/\s+/g, " ");
+        if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); }
+      }
+      if (lines.join(" ").length > 900) break; // enough text; skip extra passes
+    }
+    return DocTrust.normalizeOcrText(lines.join("\n"));
+  }
+  async function barcodeText(bmp) {
+    if (settings.ocrMode === "off" || !("BarcodeDetector" in window) || !bmp) return "";
+    try {
+      const codes = await new BarcodeDetector(
+        { formats: ["pdf417", "qr_code", "code_128", "data_matrix"] }).detect(bmp);
+      return codes.map(c => c.rawValue).join("\n");
+    } catch { return ""; }
+  }
+  // Scanned PDFs are image-only: pull the embedded JPEG page images out and
+  // OCR those, instead of returning no fields for the commonest real pack.
+  async function pdfImageText(bytes) {
+    const segments = [];
+    for (let k = 0; k + 3 < bytes.length; k++) {
+      if (bytes[k] === 0xFF && bytes[k + 1] === 0xD8 && bytes[k + 2] === 0xFF) {
+        let end = -1;
+        for (let j = k + 3; j + 1 < bytes.length; j++)
+          if (bytes[j] === 0xFF && bytes[j + 1] === 0xD9) { end = j + 2; break; }
+        if (end > k + 2000) { segments.push(bytes.subarray(k, end)); k = end; }
+      }
+    }
+    const seenSeg = new Set(), pages = [];
+    for (const seg of segments) { // page order, duplicates dropped
+      const key = seg.length + ":" + seg[100] + ":" + seg[seg.length - 100];
+      if (!seenSeg.has(key)) { seenSeg.add(key); pages.push(seg); }
+    }
+    const texts = [];
+    for (const seg of pages.slice(0, 6)) {
+      try {
+        const bmp = await createImageBitmap(new Blob([seg], { type: "image/jpeg" }));
+        const t = await ocrText(bmp);
+        if (t) texts.push(t);
+        const bc = await barcodeText(bmp);
+        if (bc) texts.push(bc);
+        if (bmp.close) bmp.close();
+      } catch { /* not a decodable page image */ }
+    }
+    return texts.join("\n");
+  }
+  // Pixel forensics on the decoded image, on this device: clone blocks,
+  // noise/sharpness patches, JPEG grid offset, resampling periodicity.
+  function pixelFindings(bmp, filename) {
+    try {
+      const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const img = ctx.getImageData(0, 0, w, h);
+      return DocTrust.analyzeImagePixels(img.data, w, h, filename).findings;
+    } catch { return []; }
+  }
+
+  let pendingFiles = null, processing = false;
+  function clearCandidate() {
+    intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null;
+    const keep = new Set(["meta_checker","meta_vendor","consent","lic_buyer","lic_company","lic_key"]);
+    document.querySelectorAll("input,textarea,select").forEach(el => {
+      if (keep.has(el.id) || el.id.startsWith("opt_")) return;
+      if (el.type === "checkbox") el.checked = false; else el.value = "";
+    });
+    $("consent").checked = false;
+    $("received").innerHTML = ""; $("resultCard").hidden = true;
+    for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
+    $("packetHint").textContent = "Run a check first. Packet carries the verdict, evidence, and a SHA-256 hash.";
+    $("status").textContent = "Candidate cleared from this page. Checker, vendor and options were kept.";
+    $("step1").scrollIntoView({ block: "start" });
+  }
+  const clearBtn = $("clearBtn"); if (clearBtn) clearBtn.addEventListener("click", clearCandidate);
+  $("consent").addEventListener("change", () => {
+    if ($("consent").checked && pendingFiles) {
+      const files = pendingFiles; pendingFiles = null; processFiles(files);
+    }
+  });
+  async function processFiles(fileList) {
+    if (processing) { $("status").textContent = "A pack is already being read. Wait for its verdict, then drop the next pack."; return; }
+    let files = [...fileList];
+    if (!files.length) return;
+    if (!$("consent").checked) {
+      pendingFiles = files; // held unread; ticking attestation continues
+      $("status").textContent =
+        files.length + " file(s) waiting. Tick the attestation above to continue — nothing has been read yet.";
+      $("consent").focus();
+      return;
+    }
+    const MAX_FILES = 25, MAX_EACH = 25 * 1024 * 1024, MAX_TOTAL = 75 * 1024 * 1024;
+    const rejected = [];
+    files = files.filter(f => {
+      if (!/\.(pdf|jpe?g|png|txt|md)$/i.test(f.name)) { rejected.push(f.name + " (unsupported type)"); return false; }
+      if (f.size > MAX_EACH) { rejected.push(f.name + " (over 25 MB)"); return false; }
+      return true;
+    });
+    if (files.length > MAX_FILES) { rejected.push((files.length - MAX_FILES) + " extra file(s) over the 25-file limit"); files = files.slice(0, MAX_FILES); }
+    if (files.reduce((a, f) => a + f.size, 0) > MAX_TOTAL) {
+      $("status").textContent = "Pack is over 75 MB total. Drop the documents in a smaller set — nothing was read.";
+      return;
+    }
+    if (!files.length) {
+      $("status").textContent = "Nothing readable: " + rejected.join(", ") + ". Use PDF, JPG, PNG, TXT or MD.";
+      return;
+    }
+    processing = true;
+    for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
+    const items = [], failed = [];
+    try {
+    for (const f of files) {
+     try {
+      $("status").textContent = `Reading ${f.name} on this device…`;
+      const buf = new Uint8Array(await f.arrayBuffer());
+      const sig = DocTrust.validateFileSignature(buf, f.name);
+      if (!sig.ok) { failed.push(f.name + " (" + sig.reason + ")"); continue; }
+      const isImage = /^image\//.test(f.type) || /\.(jpe?g|png)$/i.test(f.name);
+      let bmp = null;
+      if (isImage && window.createImageBitmap) {
+        try { bmp = await createImageBitmap(f, { imageOrientation: "from-image" }); }
+        catch { try { bmp = await createImageBitmap(f); } catch { bmp = null; } }
+      }
+      let text = isImage ? await ocrText(bmp) : DocTrust.extractBytesText(buf, f.name);
+      if (settings.ocrMode === "enhanced" && !isImage && /\.pdf$/i.test(f.name) && text.replace(/\s/g, "").length < 40)
+        text = await pdfImageText(buf); // image-only scan: OCR the page images
+      const barcode = isImage ? await barcodeText(bmp) : "";
+      if (barcode) text += "\n" + barcode;
+      const sha256 = DocTrust.sha256Hex(buf);
+      const cls = DocTrust.classifyDocument(f.name, text);
+      const inspected = DocTrust.inspectBytes(buf, f.name, cls.type, { today: today() });
+      const pixels = bmp ? pixelFindings(bmp, f.name) : [];
+      if (bmp && bmp.close) bmp.close();
+      items.push({ name: f.name, text, sha256, fileFindings: [...inspected.findings, ...pixels] });
+     } catch { failed.push(f.name + " (could not be read)"); }
+    }
+    if (!items.length) {
+      $("status").textContent = "Nothing could be read: " + [...failed, ...rejected].join(", ") + ". Re-export the files as PDF, JPG, PNG or TXT and drop them again.";
+      return;
+    }
+    intake = DocTrust.intakePack(items, {
+      recruiterAttested: true,
+      basis: val("basisPick"),
+      submittingEmployer: val("c_employer"),
+      assignmentEnd: val("c_end"),
+      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac") },
+      meta: { checker: val("meta_checker"), vendor: val("meta_vendor"),
+        checkedAt: new Date().toISOString() },
+      today: today()
+    });
+    fileFindings = intake.docs.fileFindings;
+    connectingDocs = {};
+    for (const k of DocTrust.CONNECTING) connectingDocs[k] = intake.docs[k] || {};
+    connectingDocs.resume = intake.docs.resume || {};
+    fillForm(intake.docs);
+    $("received").innerHTML = "<h3>Received</h3>" + intake.classified.map(x =>
+      `<span class="chip ${x.type === "unknown" ? "unknown" : ""}" title="${esc(x.reasons.join("; "))}">` +
+      `${esc(x.label)} · ${esc(x.filename)}</span>`).join("");
+    const unread = intake.classified.filter(x => !x.found.length).map(x => x.filename);
+    const ocrMissing = settings.ocrMode !== "off" && !("TextDetector" in window) && unread.length;
+    $("status").textContent =
+      `${files.length} file(s) classified. Fields are under “Verify fields”. ` +
+      ([...rejected, ...failed].length ? "Skipped: " + [...rejected, ...failed].join(", ") + ". " : "") +
+      (ocrMissing ? "This browser has no on-device OCR, so photos/scans were not read — paste text under “Verify fields” or type the fields. "
+        : unread.length ? `No fields read from: ${unread.join(", ")} — check by eye under “Verify fields”. ` : "") +
+      "Verify names, dates and numbers before submitting.";
+    render(intake.docs, intake.result);
+    scrollToResult();
+    } catch {
+      $("status").textContent = "The pack could not be checked. Nothing was uploaded. Drop the files again, or split the pack into a smaller set.";
+      if (lastDocs) for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = false;
+    } finally { processing = false; $("files").value = ""; }
+  }
+
+  const drop = $("drop");
+  drop.addEventListener("click", () => $("files").click());
+  drop.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("files").click(); }
+  });
+  $("files").addEventListener("change", e => { const files=[...e.target.files]; e.target.value=""; processFiles(files); });
+  ["dragenter", "dragover"].forEach(ev =>
+    drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach(ev =>
+    drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("drag"); }));
+  drop.addEventListener("drop", e => processFiles(e.dataTransfer.files));
+
+
+  function download(name, content, type) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([content], { type }));
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  function downloadAudit() {
+    download("veridict-audit-log.json",
+      DocTrust.auditLog(lastDocs, lastResult, intake || {}, today()), "application/json");
+  }
+  $("packetBtn").addEventListener("click", async () => {
+    if (!lastDocs || !packetIdentityReady()) return;
+    if (settings.pdfPacket && !(await requirePremium("pdfPacket"))) {
+      $("packetHint").textContent =
+        "PDF packet is premium. Activate a licence below, or turn off “PDF client packet” in Options for the free Markdown packet.";
+      return;
+    }
+    refresh();
+    if (settings.pdfPacket)
+      download("veridict-client-packet.pdf",
+        DocTrust.packetPdf(lastDocs, lastResult, intake || {}, today()), "application/pdf");
+    else
+      download("veridict-client-packet.md",
+        DocTrust.clientPacket(lastDocs, lastResult, intake || {}, today()), "text/markdown");
+    if (settings.autoAudit && DocTrust.licenceAllows(await verifiedLicence(), "auditLog"))
+      setTimeout(downloadAudit, 300);
+  });
+  $("auditBtn").addEventListener("click", async () => {
+    if (!lastDocs || !packetIdentityReady()) return;
+    if (!(await requirePremium("auditLog"))) return;
+    refresh(); downloadAudit();
+  });
+  $("termsBtn").addEventListener("click", () =>
+    download("veridict-terms-security-retention.md", DocTrust.termsSecuritySheet(), "text/markdown"));
+  $("watchBtn").addEventListener("click", async () => {
+    if (!lastDocs) return;
+    if (!(await requirePremium("expiryWatchlist"))) return;
+    refresh();
+    const rows = DocTrust.expiryWatchlist(lastDocs, lastResult, today());
+    download("veridict-expiry-watchlist.csv", DocTrust.watchlistCsv(rows), "text/csv");
+    download("veridict-expiry-watchlist.ics", DocTrust.watchlistIcs(rows, today()), "text/calendar");
+  });
+  $("missingBtn").addEventListener("click", async () => {
+    if (!lastDocs) return;
+    refresh();
+    const text = DocTrust.missingRequest(lastDocs, intake || {});
+    try { await navigator.clipboard.writeText(text); $("status").textContent = "Missing list copied."; }
+    catch { download("veridict-missing-request.txt", text, "text/plain"); }
+  });
+  $("printBtn").addEventListener("click", async () => {
+    if (!lastDocs || !packetIdentityReady()) return;
+    if (!(await requirePremium("printPacket"))) return;
+    refresh(); window.print();
+  });
+
+  // Stale-cache guard: if the page shell and the logic disagree on version,
+  // reload once with a versioned URL instead of running old verdict logic.
+  const shellVersion = (document.querySelector('meta[name="veridict-version"]') || {}).content;
+  if (shellVersion && DocTrust.VERSION !== shellVersion &&
+      !sessionStorage.getItem("veridict.versionReload")) {
+    sessionStorage.setItem("veridict.versionReload", DocTrust.VERSION);
+    location.replace(location.pathname + "?v=" + DocTrust.VERSION);
+  }
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
+      .then(reg => reg.update()).catch(() => {});
+    let reloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (reloading || sessionStorage.getItem("veridict.swReload")) return;
+      reloading = true;
+      sessionStorage.setItem("veridict.swReload", "1");
+      location.reload();
+    });
+  }
+
+  const shareBtn = $("shareBtn");
+  if (shareBtn) shareBtn.addEventListener("click", async () => {
+    const data = { title: "Veridict", text: "Check the candidate pack before the client does — free, local, nothing uploads.", url: location.href.split("#")[0] };
+    try {
+      if (navigator.share) await navigator.share(data);
+      else { await navigator.clipboard.writeText(data.text + " " + data.url); $("shareStatus").textContent = "Share text copied."; }
+    } catch { $("shareStatus").textContent = "Copy this link: " + data.url; }
+  });
+})();
