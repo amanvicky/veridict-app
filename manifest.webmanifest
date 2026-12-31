@@ -1,30 +1,23 @@
 {
-  "background_color": "#0b2440",
-  "description": "Free local candidate document check for US staffing. Ready, review or hold before client submission. Nothing uploads.",
-  "display": "standalone",
-  "icons": [
-    {
-      "purpose": "any",
-      "sizes": "any",
-      "src": "logo.svg",
-      "type": "image/svg+xml"
-    },
-    {
-      "purpose": "any",
-      "sizes": "1024x1024",
-      "src": "logo.png",
-      "type": "image/png"
-    },
-    {
-      "purpose": "any",
-      "sizes": "192x192",
-      "src": "favicon.png",
-      "type": "image/png"
-    }
-  ],
-  "name": "Veridict \u2014 candidate document check",
-  "scope": ".",
+  "id": "./",
+  "lang": "en",
+  "dir": "ltr",
+  "name": "Veridict — candidate document check",
   "short_name": "Veridict",
+  "description": "Free local candidate document check for US staffing. Ready, review or hold before client submission. Nothing uploads.",
   "start_url": ".",
-  "theme_color": "#0b2440"
+  "scope": ".",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "background_color": "#0b2440",
+  "theme_color": "#0b2440",
+  "categories": ["business", "productivity", "utilities"],
+  "icons": [
+    { "purpose": "any", "sizes": "any", "src": "logo.svg", "type": "image/svg+xml" },
+    { "purpose": "maskable", "sizes": "any", "src": "logo.svg", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Check a candidate pack", "url": "./#step1",
+      "icons": [{ "purpose": "any", "sizes": "any", "src": "logo.svg", "type": "image/svg+xml" }] }
+  ]
 }

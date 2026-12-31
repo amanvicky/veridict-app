@@ -16,20 +16,22 @@
 
 
   const SETTINGS_KEY = "veridict.settings.v1";
+  const Heal = window.VeridictHeal || null;
   let settings = DocTrust.normalizeSettings();
   try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    const saved = (Heal && Heal.safeGetJSON(SETTINGS_KEY)) || {};
     settings = DocTrust.normalizeSettings(saved.settings || saved);
     if (saved.checker) $("meta_checker").value = saved.checker;
     if (saved.vendor) $("meta_vendor").value = saved.vendor;
-  } catch { /* private mode / corrupt value: defaults still work */ }
+    // Low-end PC: lighter OCR passes by default unless the user chose.
+    if (!saved.settings && Heal && Heal.lowEnd()) settings.ocrMode = "standard";
+  } catch { /* corrupt value quarantined by heal.js; defaults still work */ }
   function saveSettings() {
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify({
-        settings, checker: val("meta_checker"), vendor: val("meta_vendor")
-      }));
-      $("optionsStatus").textContent = "Saved.";
-    } catch { $("optionsStatus").textContent = "Applied. Not saved."; }
+    const how = Heal ? Heal.safeSet(SETTINGS_KEY, JSON.stringify({
+      settings, checker: val("meta_checker"), vendor: val("meta_vendor")
+    })) : "session";
+    $("optionsStatus").textContent = how === "saved" ? "Saved."
+      : "Applied for this session (browser storage is full or blocked).";
   }
   function applySettings() {
     $("opt_ocrMode").value = settings.ocrMode;
@@ -80,15 +82,19 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
+  let sessionLicence = null; // kept in memory if storage is full/blocked
   function storedLicence() {
-    try { return JSON.parse(localStorage.getItem(LICENCE_KEY) || "null"); }
-    catch { return null; }
+    if (sessionLicence) return sessionLicence;
+    const v = Heal ? Heal.safeGetJSON(LICENCE_KEY) : null; // corrupt = quarantined
+    return v && v.key ? v : null;
   }
   async function verifiedLicence() {
     const stored = storedLicence();
     if (!stored || !stored.key) return { ok: false, reason: "Free plan active." };
-    return DocTrust.verifyLicence(stored.key,
-      { buyer: stored.buyer || "", company: stored.company || "" });
+    try {
+      return await DocTrust.verifyLicence(stored.key,
+        { buyer: stored.buyer || "", company: stored.company || "" });
+    } catch { return { ok: false, reason: "Licence could not be verified in this browser." }; }
   }
   async function renderLicenceStatus() {
     const v = await verifiedLicence();
@@ -118,12 +124,15 @@
     const key = val("lic_key"), buyer = val("lic_buyer"), company = val("lic_company");
     const v = await DocTrust.verifyLicence(key, { buyer, company });
     if (!v.ok) { $("licStatus").textContent = v.reason; return; }
-    try { localStorage.setItem(LICENCE_KEY, JSON.stringify({ key, buyer, company })); }
-    catch { $("licStatus").textContent = "Licence verified, but this browser would not save it."; return; }
+    sessionLicence = { key, buyer, company };
+    const how = Heal ? Heal.safeSet(LICENCE_KEY, JSON.stringify(sessionLicence)) : "session";
+    if (how !== "saved")
+      $("licStatus").textContent = "Licence verified for this session. Browser storage is full or blocked, so paste the key again next visit.";
     await renderLicenceStatus();
   });
   $("licRemove").addEventListener("click", async () => {
-    try { localStorage.removeItem(LICENCE_KEY); } catch {}
+    sessionLicence = null;
+    if (Heal) Heal.safeRemove(LICENCE_KEY);
     $("lic_key").value = "";
     await renderLicenceStatus();
   });
@@ -315,7 +324,21 @@
         recommended: miss.recommended, detectedClass: miss.class,
         meta: docs.meta };
     }
-    render(docs, DocTrust.check(docs, today()));
+    let result;
+    try { result = DocTrust.check(docs, today()); }
+    catch {
+      result = { verdict: "review", timeline: [], chain: [], alternatives: [],
+        findings: [{ sev: "review", area: "Check",
+          msg: "The check hit a fault and recovered safely. Verdict is REVIEW, never ready, until a clean re-run. Drop the pack again or use Repair under Install & health." }] };
+    }
+    try { render(docs, result); }
+    catch {
+      lastDocs = docs; lastResult = result;
+      $("resultCard").hidden = false;
+      $("verdict").className = "verdict review";
+      $("verdict").textContent = "REVIEW — re-run the check";
+      $("status").textContent = "Display recovered. Re-run, or Repair under Install & health.";
+    }
     return docs;
   }
   function run() { refresh(); scrollToResult(); }
@@ -374,7 +397,7 @@
     ctx.putImageData(img, 0, 0);
     return canvas;
   }
-  async function ocrText(bmp) {
+  async function ocrTextRaw(bmp) {
     if (!bmp || settings.ocrMode === "off") return "";
     const seen = new Set(), lines = [];
     const sources = settings.ocrMode === "standard" ? [bmp]
@@ -391,7 +414,7 @@
     }
     return DocTrust.normalizeOcrText(lines.join("\n"));
   }
-  async function barcodeText(bmp) {
+  async function barcodeTextRaw(bmp) {
     if (settings.ocrMode === "off" || !("BarcodeDetector" in window) || !bmp) return "";
     try {
       const codes = await new BarcodeDetector(
@@ -399,6 +422,8 @@
       return codes.map(c => c.rawValue).join("\n");
     } catch { return ""; }
   }
+  const ocrText = bmp => Heal ? Heal.withTimeout(ocrTextRaw(bmp), 20000, "") : ocrTextRaw(bmp);
+  const barcodeText = bmp => Heal ? Heal.withTimeout(barcodeTextRaw(bmp), 6000, "") : barcodeTextRaw(bmp);
   // Scanned PDFs are image-only: pull the embedded JPEG page images out and
   // OCR those, instead of returning no fields for the commonest real pack.
   async function pdfImageText(bytes) {
@@ -446,6 +471,12 @@
   }
 
   let pendingFiles = null, processing = false;
+  const setBusy = v => { window.__veridictBusy = !!v; };
+  window.addEventListener("veridict:fault", () => {
+    processing = false; // a fault must never leave the drop zone stuck
+    if (lastDocs) for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"])
+      $(id).disabled = false;
+  });
   function clearCandidate() {
     intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null;
     const keep = new Set(["meta_checker","meta_vendor","consent","lic_buyer","lic_company","lic_key"]);
@@ -493,14 +524,16 @@
       $("status").textContent = "Nothing readable: " + rejected.join(", ") + ". Use PDF, JPG, PNG, TXT or MD.";
       return;
     }
-    processing = true;
+    processing = true; setBusy(true);
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
     const items = [], failed = [];
     try {
     for (const f of files) {
      try {
       $("status").textContent = `Reading ${f.name} on this device…`;
-      const buf = new Uint8Array(await f.arrayBuffer());
+      let buf;
+      try { buf = new Uint8Array(await f.arrayBuffer()); }
+      catch { buf = new Uint8Array(await f.arrayBuffer()); } // one retry
       const sig = DocTrust.validateFileSignature(buf, f.name);
       if (!sig.ok) { failed.push(f.name + " (" + sig.reason + ")"); continue; }
       const isImage = /^image\//.test(f.type) || /\.(jpe?g|png)$/i.test(f.name);
@@ -526,7 +559,7 @@
       $("status").textContent = "Nothing could be read: " + [...failed, ...rejected].join(", ") + ". Re-export the files as PDF, JPG, PNG or TXT and drop them again.";
       return;
     }
-    intake = DocTrust.intakePack(items, {
+    const intakeOpts = {
       recruiterAttested: true,
       basis: val("basisPick"),
       submittingEmployer: val("c_employer"),
@@ -535,7 +568,20 @@
       meta: { checker: val("meta_checker"), vendor: val("meta_vendor"),
         checkedAt: new Date().toISOString() },
       today: today()
-    });
+    };
+    try { intake = DocTrust.intakePack(items, intakeOpts); }
+    catch {
+      // Heal: retry without pixel-forensics findings; if even that fails,
+      // the pack is REVIEW with a plain reason — never ready, never dead.
+      try {
+        intake = DocTrust.intakePack(
+          items.map(x => ({ ...x, fileFindings: [] })), intakeOpts);
+      } catch {
+        $("status").textContent = "This pack could not be checked safely, so no verdict was given. Split it into a smaller set and drop it again.";
+        return;
+      }
+    }
+    setBusy(true);
     fileFindings = intake.docs.fileFindings;
     connectingDocs = {};
     for (const k of DocTrust.CONNECTING) connectingDocs[k] = intake.docs[k] || {};
@@ -557,7 +603,7 @@
     } catch {
       $("status").textContent = "The pack could not be checked. Nothing was uploaded. Drop the files again, or split the pack into a smaller set.";
       if (lastDocs) for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = false;
-    } finally { processing = false; $("files").value = ""; }
+    } finally { processing = false; setBusy(!!lastDocs); $("files").value = ""; }
   }
 
   const drop = $("drop");
@@ -574,9 +620,16 @@
 
 
   function download(name, content, type) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([content], { type }));
-    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    try {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([content], { type }));
+      a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      return true;
+    } catch {
+      $("status").textContent = "Download was blocked by the browser. Allow downloads for this site, or use Print.";
+      return false;
+    }
   }
   function downloadAudit() {
     download("veridict-audit-log.json",
@@ -590,10 +643,18 @@
       return;
     }
     refresh();
-    if (settings.pdfPacket)
-      download("veridict-client-packet.pdf",
-        DocTrust.packetPdf(lastDocs, lastResult, intake || {}, today()), "application/pdf");
-    else
+    if (settings.pdfPacket) {
+      let okPdf = false;
+      try {
+        okPdf = download("veridict-client-packet.pdf",
+          DocTrust.packetPdf(lastDocs, lastResult, intake || {}, today()), "application/pdf");
+      } catch { okPdf = false; }
+      if (!okPdf) { // heal: Markdown packet instead of nothing
+        download("veridict-client-packet.md",
+          DocTrust.clientPacket(lastDocs, lastResult, intake || {}, today()), "text/markdown");
+        $("packetHint").textContent = "PDF failed, so the Markdown packet was downloaded instead. Same verdict, same hash.";
+      }
+    } else
       download("veridict-client-packet.md",
         DocTrust.clientPacket(lastDocs, lastResult, intake || {}, today()), "text/markdown");
     if (settings.autoAudit && DocTrust.licenceAllows(await verifiedLicence(), "auditLog"))
@@ -631,21 +692,11 @@
   // reload once with a versioned URL instead of running old verdict logic.
   const shellVersion = (document.querySelector('meta[name="veridict-version"]') || {}).content;
   if (shellVersion && DocTrust.VERSION !== shellVersion &&
-      !sessionStorage.getItem("veridict.versionReload")) {
-    sessionStorage.setItem("veridict.versionReload", DocTrust.VERSION);
+      !(() => { try { return sessionStorage.getItem("veridict.versionReload"); } catch { return "1"; } })()) {
+    try { sessionStorage.setItem("veridict.versionReload", DocTrust.VERSION); } catch { /* ok */ }
     location.replace(location.pathname + "?v=" + DocTrust.VERSION);
   }
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
-      .then(reg => reg.update()).catch(() => {});
-    let reloading = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (reloading || sessionStorage.getItem("veridict.swReload")) return;
-      reloading = true;
-      sessionStorage.setItem("veridict.swReload", "1");
-      location.reload();
-    });
-  }
+  // Service worker registration, update checks and repair live in heal.js.
 
   const shareBtn = $("shareBtn");
   if (shareBtn) shareBtn.addEventListener("click", async () => {

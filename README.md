@@ -20,3 +20,12 @@ identifiers.
 Proprietary software. Copyright (c) 2026 Aman Elugam. All rights
 reserved. Free to use on the official site; no copy, host, mirror,
 resale or derivative rights. See LICENSE.
+
+## Install (Windows, Mac, Linux)
+
+Install from the browser (**Install & health → Install Veridict**) or run the
+installer in `install/` for your system — no admin rights, safe to re-run to
+repair. Works offline after the first load, updates itself without reloading
+away a loaded pack, and self-heals: corrupt saved values are quarantined,
+full storage is pruned/retried, faults show a repair path, and a check fault
+falls back to REVIEW, never ready. See `INSTALL.md`.

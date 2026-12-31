@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
-// Veridict core v3.1.0 — document verification for one recruiter, before client submission.
+// Veridict core v3.2.0 — document verification for one recruiter, before client submission.
 // Trust nobody: assume a document may be fake or unauthorized until independent
 // traces agree. Documents supplied for verification are the consent to verify;
 // the only attestation is the recruiter's, recorded on the packet/audit log.
@@ -17,7 +17,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "3.1.0";
+  const VERSION = "3.2.0";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
