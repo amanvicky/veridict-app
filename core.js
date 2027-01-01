@@ -1939,7 +1939,7 @@
     const items = [], seen = new Set();
     // status: in-pack | fetchable-now | ask-now | needs-read | ignore
     const add = (from, target, targetLabel, via, viaValue, source, priority, action, url) => {
-      const key = target + "|" + source;
+      const key = target + "|" + source + "|" + (source === "government" ? String(viaValue || "") : "");
       if (seen.has(key)) return; seen.add(key);
       let status;
       if (present.has(target) || (target === "freshI94" && fr.admitUntil) ||
@@ -2122,6 +2122,184 @@
           "petitioner on the approval must agree with this employer, or the timeline must explain it.");
     if (present.has("travelHistory")) cbp("travelHistory");
 
+
+    // ---- Detail map: every detail on every given document ----
+    // Each readable detail is a fetch key: employer, A-number, receipt,
+    // category, class, SEVIS/DS-160/LCA ids, annotation, expiry. Routes
+    // already added above de-duplicate; government fetches stay separate
+    // per identifier so several receipts each get their own USCIS check.
+    const employer = v.employer || n.employer || res.employer || c.submittingEmployer ||
+      (docs.i129 || {}).employer || (docs.lca || {}).employer ||
+      (docs.offerLetter || {}).employer || (docs.paystub || {}).employer || (docs.w2 || {}).employer || "";
+    const aNumber = e.aNumber || gc.aNumber || (docs.i485 || {}).aNumber || "";
+    const firstPresent = [...present][0] || "passport";
+    if (passportNo) cbp(firstPresent);
+    for (const k of ["i129","i140","i485","i765","i131","i539","i90","i751","i829","ead","i797","greenCard"])
+      if (present.has(k) && (docs[k] || {}).receipt)
+        uscis(k, (docs[k] || {}).receipt, CONNECTING_LABELS[k] || label(k));
+    if ((docs.ds160 || {}).applicationId) ceac("ds160", (docs.ds160 || {}).applicationId);
+    if (v.applicationId) ceac("visa", v.applicationId);
+    if ((docs.i20 || {}).sevisId) ask("i20", "passport", "SEVIS ID / name", (docs.i20 || {}).sevisId, 2,
+      "bio page anchors the student identity behind the SEVIS record.");
+    if (aNumber) ask(firstPresent, "i485", "A-number", aNumber, 3,
+      "adjustment receipt behind this A-number, if any; its receipt unlocks the USCIS fetch.");
+    if (employer && ["H1B","H1B1","E3"].includes(cls))
+      ask(firstPresent, "lca", "employer / petitioner", employer, 2,
+        "certified LCA for this employer; case number is compared with DOL disclosure data.");
+    if (employer) ask(firstPresent, "offerLetter", "employer / petitioner", employer, 4,
+      "offer employer must agree with the petitioner/submitting employer.");
+    // Class routes from any stay record (submitted or fresh).
+    for (const src of ["i94","freshI94"]) {
+      if (!present.has(src)) continue;
+      const sc = norm((docs[src] || {}).class || cls);
+      if (["H1B","H1B1","E3"].includes(sc)) ask(src, "lca", "class of admission", sc, 2,
+        "certified LCA behind this work class.");
+      if (["H4","L2","L2S"].includes(sc)) ask(src, "i797", "dependent class", sc, 1,
+        "principal spouse approval behind this dependent stay.");
+      if (sc === "F2") ask(src, "i20", "dependent class", sc, 1,
+        "principal F-1 I-20 behind this dependent stay.");
+      if (sc === "TN") ask(src, "offerLetter", "TN class", sc, 1,
+        "TN support/offer letter — TN has no visa foil, the letter carries the job basis.");
+      if (sc === "J1") add(src, "ds2019", "DS-2019 (exchange visitor)", "J-1 class", sc, "ask", 1,
+        "Ask for this copy now — DS-2019 carries program dates behind the J-1 stay.", "");
+      if ((docs[src] || {}).admissionNo) add(src, "admissionLookup", "Admission-number lookup",
+        "admission number", (docs[src] || {}).admissionNo, "ignore", 9,
+        "No public lookup by admission number alone — ignored. Fresh CBP fetch by name+DOB+passport carries this.", "");
+      if (src === "freshI94") {
+        if (sc !== "TN") ask(src, "visa", "class on fresh record", sc, 2,
+          "visa foil cross-checks the class the government record shows.");
+        if (["H1B","L1","L1A","L1B","O1","O1A","O1B"].includes(sc)) ask(src, "i797", "class on fresh record", sc, 1,
+          "approval behind the class on the fresh government record.");
+        if (sc === "F1" || sc === "H4") ask(src, "ead", "class on fresh record", sc, 1,
+          "work on this class rests on the EAD card.");
+        if (sc === "F1") ask(src, "i20", "F-1 class", sc, 2, "OPT/STEM recommendation behind the stay.");
+      }
+    }
+    if (present.has("passport")) {
+      ask("passport", "stateId", "name + date of birth", name && dob ? name : "", 3,
+        "US ID name/DOB must agree with the passport.");
+      ask("passport", "resume", "candidate name", p.name || name, 4,
+        "resume identity/employer chain starts from this name.");
+      ask("passport", "ds160", "passport number", p.number, 3,
+        "DS-160 confirmation ID then unlocks the CEAC fetch.");
+    }
+    if (present.has("visa")) {
+      if (v.employer) ask("visa", "i797", "petitioner printed on visa", v.employer, 1,
+        "approval notice for the petitioner named on the foil; receipt unlocks USCIS fetch.");
+      if (v.annotation) uscis("visa", (String(v.annotation).match(/[A-Z]{3}\d{10}/) || [])[0] || "",
+        "receipt in visa annotation");
+      ask("visa", "ds160", "visa application", v.applicationId || v.class, 3,
+        "DS-160 ID unlocks the CEAC fetch if not printed on the foil.");
+    }
+    if (present.has("ead")) {
+      const cat = norm(e.category);
+      const EAD_UNDER = { C08: ["i589", "I-589 asylum application"], A05: ["asylumGrant", "Asylum grant letter"],
+        C33: ["i821d", "I-821D DACA approval"], A12: ["i821", "I-821 TPS approval"],
+        C19: ["i821", "I-821 TPS approval"], C31: ["i360", "I-360 VAWA approval"],
+        C10: ["i485", "I-485 (suspension/cancellation)"], C16: ["i485", "I-485 (registry)"],
+        C18: ["removalOrder", "Final removal order / supervision papers"],
+        C11: ["paroleDoc", "Parole document (I-94 parole stamp)"], C24: ["i485", "I-485 (LIFE Act)"] };
+      if (EAD_UNDER[cat]) add("ead", EAD_UNDER[cat][0], EAD_UNDER[cat][1],
+        "EAD category " + e.category, e.category, "ask", 1,
+        "Ask for this copy now — the document this EAD category rests on.", "");
+      if (e.aNumber) ask("ead", "greenCard", "A-number on card", e.aNumber, 3,
+        "if residence was granted, the I-551 replaces this card as work evidence.");
+      ask("ead", "stateId", "name on card", e.name || name, 3,
+        "US ID identity must agree with the card.");
+      ask("ead", "socialSecurity", "name on card", e.name || name, 4,
+        "SS card legend only (number never recorded) — restricted legend must match EAD basis.");
+    }
+    if (present.has("i797")) {
+      ask("i797", "visa", "beneficiary / class", n.name || name, 2,
+        "visa foil issued from this approval cross-checks class/validity.");
+      if (["H1B1","E3"].includes(cls)) ask("i797", "lca", "petitioner", n.employer, 2,
+        "certified LCA behind this class too, not only H-1B.");
+    }
+    if (present.has("greenCard")) {
+      const gcat = norm(gc.category);
+      if (/^(CR|IR)/.test(gcat)) add("greenCard", "i130", "I-130 family petition receipt",
+        "resident category", gc.category, "ask", 2,
+        "Ask for this copy now — family petition behind this category; receipt unlocks USCIS fetch.", "");
+      if (/^E[BC]/.test(gcat) || /^EW/.test(gcat)) ask("greenCard", "i140", "resident category", gc.category, 2,
+        "immigrant petition behind this employment category.");
+      if (/^(DV|AS|RE)/.test(gcat)) ask("greenCard", "passport", "resident category", gc.category, 2,
+        "bio page anchors identity for diversity/asylee/refugee categories.");
+      ask("greenCard", "stateId", "name + date of birth", name && dob ? name : "", 3,
+        "US ID must agree with the card.");
+      ask("greenCard", "socialSecurity", "name on card", gc.name || name, 4,
+        "SS card legend only — unrestricted legend expected for residents.");
+    }
+    if (present.has("stateId")) {
+      ask("stateId", "ead", "name + date of birth", name && dob ? name : "", 2,
+        "work-authorization card behind this identity, if the basis needs one.");
+      ask("stateId", "greenCard", "name + date of birth", name && dob ? name : "", 3,
+        "resident card behind this identity, if that is the claimed basis.");
+      ask("stateId", "resume", "name on ID", sid.name || name, 4,
+        "resume identity chain from this name.");
+    }
+    if (present.has("resume")) {
+      ask("resume", "w2", "employer on resume", res.employer || employer, 4,
+        "redacted W-2 employer/year support the employment chain.");
+      ask("resume", "i797", "employer on resume", res.employer || employer, 3,
+        "approval petitioner must agree with the resume employer.");
+      ask("resume", "stateId", "candidate name", res.name || name, 3,
+        "US ID identity agreement with the resume name.");
+      ask("resume", "i94", "candidate name", res.name || name, 2,
+        "stay record behind the claimed work history; fresh CBP comparison follows.");
+    }
+    if (present.has("citizenDoc") || present.has("passportCard")) {
+      const src = present.has("passportCard") ? "passportCard" : "citizenDoc";
+      ask(src, "stateId", "name + date of birth", name && dob ? name : "", 3,
+        "US ID agreement with the citizenship document.");
+      ask(src, "socialSecurity", "citizen name", name, 4,
+        "SS card legend only — unrestricted expected for citizens.");
+      if (src === "passportCard") ask(src, "passport", "passport card number", uc.number || name, 3,
+        "passport book, if held, is the stronger identity anchor.");
+    }
+    if (present.has("email")) {
+      ask("email", "resume", "candidate name in email", name, 3, "resume behind the emailed claim.");
+      ask("email", "passport", "candidate name in email", name, 2,
+        "identity anchor that unlocks the CBP fetch.");
+    }
+    // Connecting documents point at each other, not only at USCIS.
+    const CONNECT_ASK = {
+      i140: [["i485", "approved/pending I-140", 2, "adjustment application this petition feeds."],
+             ["offerLetter", "petitioner", 4, "offer employer vs petitioner agreement."]],
+      i131: [["i485", "pending I-485", 2, "advance parole rests on the pending adjustment."],
+             ["ead", "combo-card basis", 3, "EAD issued with this travel document, if combo."],
+             ["passport", "applicant name", 2, "identity anchor + CBP fetch unlock."]],
+      i539: [["i94", "extension/change request", 1, "stay record this filing extends/changes."],
+             ["i797", "principal approval", 2, "principal approval behind a dependent I-539."],
+             ["passport", "applicant name", 2, "identity anchor + CBP fetch unlock."]],
+      i90: [["greenCard", "renewal receipt", 1, "card this receipt extends."]],
+      i751: [["greenCard", "removal-of-conditions receipt", 1, "conditional card this receipt extends."]],
+      i829: [["greenCard", "removal-of-conditions receipt", 1, "conditional card this receipt extends."]],
+      ds160: [["visa", "DS-160 confirmation", 2, "visa issued from this application."],
+              ["passport", "applicant name", 2, "identity anchor + CBP fetch unlock."]],
+      i20: [["visa", "F-1 class", 2, "visa foil for this student record."],
+            ["stateId", "student name", 3, "US ID agreement with the I-20 name."]],
+      socialSecurity: [["ead", "SS legend", 2, "restricted legend rests on a valid EAD."],
+                       ["greenCard", "SS legend", 3, "unrestricted legend rests on residence/citizenship."]],
+      offerLetter: [["paystub", "employer", 4, "pay evidence for the offered job."],
+                    ["w2", "employer", 4, "year-end wage evidence for this employer."],
+                    ["resume", "employer", 4, "resume claim behind this offer."]],
+      paystub: [["w2", "employer", 4, "W-2 must agree with paystub employer/year."],
+                ["offerLetter", "employer", 4, "offer behind this pay."]],
+      w2: [["paystub", "employer", 4, "recent paystub must agree with W-2 employer."],
+           ["offerLetter", "employer", 4, "offer behind this wage record."]],
+      lca: [["i129", "LCA case number", 2, "petition filed on this certified LCA."],
+            ["i797", "LCA case number", 2, "approval behind this LCA."],
+            ["offerLetter", "employer/worksite", 4, "offer job vs LCA job/worksite agreement."]],
+      travelHistory: [["i94", "latest entry", 1, "submitted copy vs government travel record."],
+                      ["passport", "passport number", 2, "identity anchor for the travel record."]]
+    };
+    for (const [k, rows] of Object.entries(CONNECT_ASK)) {
+      if (!present.has(k)) continue;
+      for (const [target, via, pri, why] of rows)
+        ask(k, target, via, (docs[k] || {}).receipt || (docs[k] || {}).employer ||
+          (docs[k] || {}).caseNumber || (docs[k] || {}).sevisId || name, pri, why);
+    }
+
     const rank = { "fetchable-now": 0, "ask-now": 1, "needs-read": 2, "in-pack": 3, "ignore": 4 };
     items.sort((a, b) => rank[a.status] - rank[b.status] || a.priority - b.priority);
     const count = s => items.filter(x => x.status === s).length;
@@ -2131,6 +2309,8 @@
       counts: { fetchableNow: count("fetchable-now"), askNow: count("ask-now"),
         needsRead: count("needs-read"), inPack: count("in-pack"), ignored: count("ignore") },
       nextFetch: fetchOrder[0] || null,
+      routeMap: items.reduce((m, x) => { (m[x.fromLabel] = m[x.fromLabel] || []).push(
+        x.targetLabel + " [" + x.status + "] via " + x.via); return m; }, {}),
       note: "One given document fetches the rest: every identifier read from it opens its related government record or companion document, fetched in this order as early as possible. Routes that cannot be fetched lawfully are ignored, not chased, and never block the others. Fetching is a guided official-site check or asking for the copy — no scraping, no login as the candidate." };
   }
 
