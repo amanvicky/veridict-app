@@ -1423,7 +1423,7 @@
     const verdictNow = verdict(F);
     const CORE_ALT = new Set(["passport","visa","i94","i797","ead","freshI94",
       "greenCardBack","greenCard","citizenDoc","i485","i20"]);
-    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), basis, workAuth, i9,
+    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), govFlow: govFlow(docs), basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
       alternatives: verdictNow === "ready" ? []
         : missingAlternatives(docs, docs.presentTypes || []).filter(a => CORE_ALT.has(a.type)) };
@@ -2523,6 +2523,71 @@
       { field: "CEAC visa status", submitted: "—", fresh: gov.ceacStatus || "—",
         status: gov.ceacStatus ? "recorded" : "not recorded" }];
   }
+
+  // ---- One-flow government verification ----
+  // The buyable flow: drop pack -> Veridict tells you exactly which official
+  // checks this candidate needs, hands you copy-ready values read from the
+  // pack, you check on the government site (human/CAPTCHA, no scraping),
+  // paste/drop the result back, and the conclusion updates by itself.
+  function govFlow(docs) {
+    docs = docs || {};
+    const basis = authBasis(docs);
+    const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {},
+      fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {}, gov = docs.gov || {};
+    const receipt = n.receipt || e.receipt || "";
+    const ds160 = (docs.ds160 || {}).applicationId || "";
+    const rows = govCompare(docs);
+    const cbpRows = rows.slice(0, 4);
+    const cbpState = cbpRows.some(r => r.status === "MISMATCH") ? "mismatch"
+      : (rows[0].status === "match" && rows[1].status === "match") ? "match"
+      : (fr.class || fr.admitUntil || fr.passportNo || fr.admissionNo) ? "recorded" : "not-recorded";
+    const cf = pairs => pairs.filter(([, val]) => val).map(([label, value]) => ({ label, value: String(value) }));
+    const steps = [
+      { id: "cbp", label: "CBP I-94 — fresh stay record", url: "https://i94.cbp.dhs.gov/",
+        needed: basis === "work-visa", state: basis === "work-visa" ? cbpState : "not-needed",
+        instruction: "Open CBP, choose Get Most Recent I-94, paste the copied values, then drop the fresh printout in Step 1 or paste its text below.",
+        copyFields: cf([["Name", c.name || p.name], ["Date of birth", c.dob || p.dob],
+          ["Passport number", p.number || v.passportNo], ["Issuing country", p.issuing]]) },
+      { id: "uscis", label: "USCIS — case status", url: "https://egov.uscis.gov/",
+        needed: !!receipt, state: !receipt ? "not-needed" : gov.uscisStatus ? "recorded" : "not-recorded",
+        instruction: receipt ? "Open USCIS, paste the receipt number, then paste the exact status wording below (or use the automatic API option)."
+          : "No receipt number in this pack, so no USCIS case check is generated.",
+        copyFields: cf([["Receipt number", receipt]]) },
+      { id: "ceac", label: "CEAC — visa application status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
+        needed: basis === "work-visa" && !!(v.class || ds160),
+        state: !(basis === "work-visa" && (v.class || ds160)) ? "not-needed" : gov.ceacStatus ? "recorded" : "not-recorded",
+        instruction: "Open CEAC, choose the visa location, enter the application ID, then paste the result below. CEAC proves the visa application, not current stay.",
+        copyFields: cf([["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo]]) }
+    ];
+    const needed = steps.filter(s => s.needed);
+    const done = needed.filter(s => ["match", "recorded"].includes(s.state));
+    const next = needed.find(s => !["match", "recorded"].includes(s.state)) || null;
+    return { basis, steps, neededCount: needed.length, doneCount: done.length,
+      complete: needed.length > 0 && done.length === needed.length,
+      nextStep: next ? next.id : "",
+      gate: needed.length === 0 ? "No government check is generated for this basis from the documents given."
+        : done.length === needed.length ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
+        : "Conclusion stays INSUFFICIENT EVIDENCE until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded. A mismatch turns it WRONG." };
+  }
+  // Paste the government result page text back: Veridict reads only the
+  // status/fields it states and fills the government record. Nothing typed.
+  function parseGovPaste(text) {
+    const t = String(text || "");
+    const out = { freshI94: {}, gov: {}, found: [] };
+    const uscis = t.match(/Case Was (?:Approved|Denied|Received)|Request for (?:Additional )?Evidence (?:Was Sent|Received)|Case Is Being Actively Reviewed|Card Was (?:Produced|Mailed|Delivered)|Notice Was Returned|Case Was Transferred|Interview Was Scheduled|Biometrics Appointment Was Scheduled|Case Was Reopened|Motion Was (?:Granted|Dismissed)/i);
+    if (uscis) { out.gov.uscisStatus = uscis[0].replace(/\s+/g, " ").trim(); out.found.push("USCIS status"); }
+    const ceac = t.match(/\b(Administrative Processing|Issued|Refused|Ready|No Status)\b/i);
+    if (ceac && /ceac|visa|application id|ds-?160|consular|embassy/i.test(t)) {
+      out.gov.ceacStatus = ceac[1].replace(/\s+/g, " ").trim(); out.found.push("CEAC status");
+    }
+    if (/i-?94|admit until|class of admission|admission number/i.test(t)) {
+      const f = extractDocumentFields("freshI94", t).freshI94 || {};
+      for (const k of ["class", "admitUntil", "passportNo", "admissionNo", "retrievedOn"])
+        if (f[k]) out.freshI94[k] = f[k];
+      if (Object.keys(out.freshI94).length) out.found.push("fresh CBP I-94 fields");
+    }
+    return out;
+  }
   // Premium batch queue: one row per candidate checked this session.
   // In-memory only in the app; CSV is the recruiter's own record.
   function batchCsv(rows) {
@@ -3022,7 +3087,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, batchCsv, batchCounts };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, parseGovPaste, batchCsv, batchCounts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

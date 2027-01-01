@@ -108,6 +108,12 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #status{margin:12px 0 0}
 .chip{display:inline-block;padding:5px 11px;border-radius:99px;border:1px solid var(--line);font-size:13px;margin:3px 3px 3px 0;background:var(--card)}
 .chip.unknown{background:var(--revbg)}
+.gov-step{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}
+.gov-step.next{border-color:var(--gold);box-shadow:0 0 0 2px rgba(217,179,58,.25)}
+.gov-pill{font-size:12px;font-weight:800;letter-spacing:.04em;padding:3px 10px;border-radius:99px;border:1px solid var(--line)}
+.gov-pill.match,.gov-pill.recorded{background:var(--okbg);color:var(--ok)}
+.gov-pill.mismatch{background:var(--holdbg);color:var(--hold)}
+.gov-pill.not-recorded{background:var(--revbg);color:var(--rev)}
 
 /* verdict */
 @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
@@ -280,7 +286,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   </div>
 </section>
 
-<ol class="steps"><li><b>1 · Drop</b>Whatever the candidate sent</li><li><b>2 · Conclusion</b>Right, wrong, or insufficient evidence</li><li><b>3 · Packet</b>Masked, hashed, client-ready</li></ol>
+<ol class="steps"><li><b>1 · Drop</b>Whatever the candidate sent</li><li><b>2 · Verify</b>Guided government check, one flow</li><li><b>3 · Conclusion</b>Right, wrong, or insufficient evidence</li></ol>
 
 <div class="proof" aria-label="What Veridict checks">
   <div><b>28</b><span>document types classified — passport to LCA</span></div>
@@ -373,9 +379,12 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 
 
 <section class="card" id="step3">
-  <p class="step">Government website check · do this before READY</p>
-  <h2>Check on the official government websites</h2>
-  <p class="small"><b>Veridict cannot log in or scrape government sites for you</b> — they require a human and sometimes a CAPTCHA. Do these 3 checks, then drop the fresh printout back above or type only the result fields below and press <b>Re-run check</b>. Veridict then compares government record vs submitted documents. A mismatch = HOLD.</p>
+  <p class="step">Step 3 · Government verification — one flow</p>
+  <h2>Verify on the official government websites — guided, in this flow</h2>
+  <div id="govFlow"></div>
+  <label>Paste the government result here (CBP I-94 page, USCIS status, or CEAC result) — Veridict reads it and updates the conclusion automatically<textarea id="govPaste" rows="4" placeholder="Paste the result page text here…"></textarea></label>
+  <div class="row noprint" style="margin-top:10px"><button id="govPasteBtn" type="button" class="primary">Record result &amp; update conclusion</button><span id="govPasteMsg" class="small" role="status"></span></div>
+  <p class="small"><b>Veridict cannot log in or scrape government sites for you</b> — they require a human and sometimes a CAPTCHA. Follow the highlighted check: open the official site, paste the copied values, then paste the result back here or drop the fresh printout in Step 1. <b>The conclusion updates automatically</b> — no re-run hunting. A mismatch = WRONG.</p>
   <ol class="small" style="line-height:1.7;padding-left:20px">
     <li><b>CBP I-94 (most important):</b> open <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener"><b>i94.cbp.dhs.gov</b></a> → <b>Get Most Recent I-94</b> → enter name, date of birth, passport number and issuing country from the pack → download/print the fresh I-94 → drop it in Step 1, or fill class / admit-until / passport / admission number below.</li>
     <li><b>USCIS case status:</b> open <a href="https://egov.uscis.gov/" target="_blank" rel="noopener"><b>egov.uscis.gov</b></a> → enter the receipt number from the I-797 → copy the exact status wording below (example: “Case Was Approved”).</li>
@@ -400,7 +409,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <div class="row noprint" style="margin-top:10px"><button id="uscisApiBtn" type="button">Check USCIS automatically</button><span id="uscisApiMsg" class="small" role="status"></span></div>
   </details>
   <div class="row noprint" style="margin-top:14px">
-    <button id="run">Re-run check</button>
+    <button id="run">Update conclusion</button>
   </div>
   <h3>Government record vs submitted copy</h3>
   <div class="scrollx"><table id="govCompare"></table></div>

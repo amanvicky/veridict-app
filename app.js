@@ -238,6 +238,7 @@
       `<span class="c-ok">${n("ok")} passed</span>` +
       (nMiss ? `<span class="c-review">${nMiss} missing</span>` : "");
 
+    try { renderGovFlow(docs); } catch {}
     const bg = result.bgOfficer || { confirmed: [], unconfirmed: [], genuineness: "" };
     const bgList = (title, items, cls) => `<h3>${title}</h3>` + (items.length
       ? items.map(x => `<div class="finding ${cls}">${esc(x)}</div>`).join("")
@@ -846,6 +847,59 @@
   new MutationObserver(() => { $("batchBtn").disabled = $("packetBtn").disabled; })
     .observe($("packetBtn"), { attributes: true, attributeFilter: ["disabled"] });
 
+
+  // One-flow government verification: guided cards, copy-ready values from
+  // the pack, paste-the-result-back, conclusion updates automatically.
+  let govCopyValues = [];
+  function renderGovFlow(docs) {
+    const el = $("govFlow"); if (!el || !DocTrust.govFlow) return;
+    const flow = DocTrust.govFlow(docs || collect());
+    govCopyValues = [];
+    const pill = s => s === "match" ? "✓ MATCH" : s === "mismatch" ? "✗ MISMATCH"
+      : s === "recorded" ? "✓ RECORDED" : s === "not-needed" ? "NOT NEEDED" : "○ NOT RECORDED";
+    el.innerHTML = `<p class="small"><b>Government verification: ${flow.doneCount}/${flow.neededCount} recorded.</b> ${esc(flow.gate)}</p>` +
+      flow.steps.map((s, i) => {
+        const chips = s.copyFields.map(f => {
+          const idx = govCopyValues.push(f.value) - 1;
+          return `<button type="button" class="ghost gov-copy" data-copy-idx="${idx}">Copy ${esc(f.label)}</button>`;
+        }).join(" ");
+        return `<div class="gov-step ${s.state}${flow.nextStep === s.id ? " next" : ""}">
+          <div class="row" style="justify-content:space-between"><b>${i + 1}. ${esc(s.label)}</b><span class="gov-pill ${s.state}">${pill(s.state)}</span></div>
+          <p class="small">${esc(s.instruction)}</p>
+          ${s.needed ? `<div class="row noprint"><a href="${s.url}" target="_blank" rel="noopener"><button type="button" class="${flow.nextStep === s.id ? "primary" : "ghost"}">Open official site</button></a> ${chips}</div>` : ""}
+        </div>`;
+      }).join("");
+  }
+  document.addEventListener("click", async e => {
+    const b = e.target.closest && e.target.closest(".gov-copy"); if (!b) return;
+    const v = govCopyValues[Number(b.dataset.copyIdx)] || "";
+    try { await navigator.clipboard.writeText(v); b.textContent = "Copied ✓"; }
+    catch { b.textContent = v; }
+    setTimeout(() => renderGovFlow(lastDocs || collect()), 1500);
+  });
+  // Typing/pasting a government result updates the conclusion by itself.
+  let govTimer = null;
+  for (const id of ["f_class","f_until","f_passport","f_admission","f_on","g_uscis","g_ceac"]) {
+    const el = $(id); if (!el) continue;
+    el.addEventListener("input", () => {
+      clearTimeout(govTimer);
+      govTimer = setTimeout(() => { if (lastDocs) refresh(); else renderGovFlow(collect()); }, 450);
+    });
+  }
+  const govPasteBtn = $("govPasteBtn");
+  if (govPasteBtn) govPasteBtn.addEventListener("click", () => {
+    const x = DocTrust.parseGovPaste($("govPaste").value);
+    const put = (id, v) => { if (v) set(id, v); };
+    put("f_class", x.freshI94.class); put("f_until", x.freshI94.admitUntil);
+    put("f_passport", x.freshI94.passportNo); put("f_admission", x.freshI94.admissionNo);
+    put("f_on", x.freshI94.retrievedOn);
+    put("g_uscis", x.gov.uscisStatus); put("g_ceac", x.gov.ceacStatus);
+    $("govPasteMsg").textContent = x.found.length
+      ? "Recorded: " + x.found.join(", ") + ". Conclusion updated below."
+      : "Nothing recognized. Paste the result page text, or fill the fields.";
+    if (x.found.length) { refresh(); scrollToResult(); }
+  });
+  try { renderGovFlow(collect()); } catch {}
   const shareBtn = $("shareBtn");
   if (shareBtn) shareBtn.addEventListener("click", async () => {
     const data = { title: "Veridict", text: "Check the candidate pack before the client does — free, local, nothing uploads.", url: location.href.split("#")[0] };
