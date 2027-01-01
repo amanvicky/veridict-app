@@ -1673,15 +1673,14 @@
   function documentGenuineness(docs, result, intake) {
     docs = docs || {}; result = result || {};
     const F = result.findings || [];
-    let classified = (intake && intake.classified) || docs.classified || [];
-    if (!classified.length) {
-      const inferred = ["passport","visa","i94","freshI94","i797","ead","stateId",
-        "greenCard","usCitizen","resume", ...CONNECTING]
-        .filter(k => docs[k] && Object.values(docs[k]).some(v => v !== "" && v != null && v !== false));
-      classified = inferred.map(type => ({ filename: DOC_LABELS[type] || type, type,
-        label: DOC_LABELS[type] || type, confidence: 60, found: [], textChars: 0,
-        fileFindings: [], reasons: ["fields entered/recorded, no file dropped"] }));
-    }
+    // Only files actually dropped are scored. Typed/pasted fields and a
+    // recorded government result are evidence inputs, not given documents:
+    // inventing documents from them gave phantom scores (and phantom
+    // file-forensics passes) for packs where no file existed. Fresh CBP
+    // is government evidence, scored through the gov stage, not as a
+    // submitted document.
+    const classified = ((intake && intake.classified) || docs.classified || [])
+      .filter(x => x && x.type && x.type !== "freshI94");
     const flow = result.govFlow || govFlow(docs);
     const rows = mismatchTable(docs);
     const EXPECTED = {
@@ -1713,10 +1712,11 @@
       const type = x.type || "unknown";
       const label = x.label || DOC_LABELS[type] || type;
       const fileFindings = (x.fileFindings && x.fileFindings.length) ? x.fileFindings
-        : F.filter(f => x.filename && f.msg.includes(x.filename));
-      // 1) File structure / forensics (25)
+        : F.filter(f => x.filename && f.msg.startsWith(x.filename + ":"));
+      // 1) File structure / forensics (25). No forensics result is
+      // unproven, never a pass: 0, not a clean-file score.
       let fileScore = 25; const fileNotes = [];
-      if (!fileFindings.length) { fileScore = 10; fileNotes.push("no file-forensics result recorded"); }
+      if (!fileFindings.length) { fileScore = 0; fileNotes.push("no file-forensics result recorded — not evidence of a clean file"); }
       for (const f of fileFindings) {
         const m = f.msg;
         if (f.sev === "ok") { fileNotes.push("no editor trace, single save, metadata/fonts consistent"); continue; }
@@ -1782,6 +1782,7 @@
       if (!found.length && !presentFields.length) { score = Math.min(score, 69); caps.push("fields not read yet caps the score until read/typed — a reading limit, not a fake sign"); }
       if (step && step.state === "not-recorded") { score = Math.min(score, 74); caps.push("no government evidence recorded caps the score"); }
       if (strongFileFlag) { score = Math.min(score, 64); caps.push("strong file-editor trace caps the score"); }
+      if (!fileFindings.length) { score = Math.min(score, 69); caps.push("no file-forensics result caps the score"); }
       if (type === "unknown") { score = Math.min(score, 39); caps.push("unclassified document caps the score"); }
       score = clamp(score, 0, 100);
       const band = score >= 80 ? "Strong consistency — still not proof of genuineness"
@@ -1796,7 +1797,7 @@
         : "Do not trust yet";
       const methods = [
         { id:"file", label:"File structure & editor traces", score:fileScore, max:25,
-          state: fileScore >= 20 ? "pass" : fileScore >= 12 ? "mixed" : "fail",
+          state: !fileFindings.length ? "unproven" : fileScore >= 20 ? "pass" : fileScore >= 12 ? "mixed" : "fail",
           detail: fileNotes.slice(0, 3).join("; ") || "checked" },
         { id:"content", label:"Readable content & classification", score:contentScore, max:20,
           state: contentScore >= 15 ? "pass" : contentScore >= 8 ? "mixed" : "unproven",
@@ -1831,7 +1832,7 @@
           methods.map(m => `${m.label} ${m.score}/${m.max}`).join(" · ") + "." };
     });
     return { documents,
-      note: "Per-document genuineness evidence score: each given document judged by file structure, readable content, internal fields, cross-document agreement and government evidence. It is evidence strength, not a probability and not proof a copy is genuine — only matching government evidence can confirm the record, and a low score means contradicted or strong editor traces, not merely an unread scan: OCR/missing-companion limits cap the score but do not brand an original as fake." };
+      note: (documents.length ? "" : "No document file given yet — typed/pasted fields and recorded government results are not scored as documents. Drop the files to score them. ") + "Per-document genuineness evidence score: each given document judged by file structure, readable content, internal fields, cross-document agreement and government evidence. It is evidence strength, not a probability and not proof a copy is genuine — only matching government evidence can confirm the record, and a low score means contradicted or strong editor traces, not merely an unread scan: OCR/missing-companion limits cap the score but do not brand an original as fake." };
   }
 
   // ---- Veridict Complete Verification ----
@@ -2112,7 +2113,8 @@
       gc = docs.greenCard || {}, uc = docs.usCitizen || {}, gov = docs.gov || {},
       sid = docs.stateId || {}, res = docs.resume || {};
     const present = new Set(docs.presentTypes || []);
-    for (const x of docs.classified || []) if (x.type && x.type !== "unknown") present.add(x.type);
+    const presentFiles = new Set(docs.presentTypes || []);
+    for (const x of docs.classified || []) if (x.type && x.type !== "unknown") { present.add(x.type); presentFiles.add(x.type); }
     const TYPES = ["passport","visa","i94","freshI94","i797","ead","resume","stateId",
       "greenCard","passportCard","citizenDoc", ...CONNECTING];
     for (const t of TYPES) {
@@ -2131,7 +2133,7 @@
       const key = target + "|" + source + "|" + (source === "government" ? String(viaValue || "") : "");
       if (seen.has(key)) return; seen.add(key);
       let status;
-      if (present.has(target) || (target === "freshI94" && fr.admitUntil) ||
+      if (presentFiles.has(target) || (target === "freshI94" && fr.admitUntil) ||
           (target === "uscisStatus" && gov.uscisStatus) ||
           (target === "ceacStatus" && gov.ceacStatus) ||
           (target === "greenCardBack" && gc.mrz) ||
@@ -2781,14 +2783,11 @@
     docs = docs || {}; result = result || {}; intake = intake || {};
     const rf = result.relatedFetch || relatedFetchChain(docs);
     const classified = intake.classified || docs.classified || [];
+    // Tabs only for files actually given. Typed/pasted fields do not
+    // create a document tab, and fresh CBP is government evidence.
     const present = [];
-    for (const x of classified) if (x.type && !present.includes(x.type)) present.push(x.type);
-    for (const t of docs.presentTypes || []) if (!present.includes(t)) present.push(t);
-    if (!present.length)
-      for (const t of Object.keys(DETAIL_SPEC).concat(CONNECTING)) {
-        const doc = docs[t === "citizenDoc" ? "usCitizen" : t] || {};
-        if (Object.values(doc).some(v => v !== "" && v != null && v !== false)) present.push(t);
-      }
+    for (const x of classified) if (x.type && x.type !== "freshI94" && !present.includes(x.type)) present.push(x.type);
+    for (const t of docs.presentTypes || []) if (t !== "freshI94" && !present.includes(t)) present.push(t);
     const docFor = t => t === "citizenDoc" ? (docs.usCitizen || {})
       : t === "email" ? { name: (docs.candidate || {}).name || "",
           passportNo: (docs.passport || {}).number || "" }
@@ -2881,10 +2880,11 @@
 
   // ---- Text extraction. Fields are never copied from one document to another:
   // a value only lands on the document it was read from, so cross-checks stay real.
-  function extractPaste(text) {
+  function extractPaste(text, _inSection) {
     const t = text || "";
     const out = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {},
-      greenCard: {}, usCitizen: {}, gov: {}, barcodeText: "", found: [] };
+      stateId: {}, resume: {}, greenCard: {}, usCitizen: {}, gov: {}, barcodeText: "", found: [] };
+    for (const k of CONNECTING) out[k] = {};
     const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
     const set = (o, k, v, label) => { if (v) { o[k] = v; out.found.push(label || k); } };
     set(out.candidate, "name", grab(/(?:candidate|full name|beneficiary|applicant|name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "name");
@@ -2904,7 +2904,7 @@
     if (/i-?94|admission|admit until|class of admission/i.test(t)) {
       const dn = grab(/document\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i);
       if (dn && /\d/.test(dn)) set(out.i94, "passportNo", dn.toUpperCase(), "passport number (I-94 Document Number)");
-      set(out.i94, "dob", parseDate(grab(/(?:birth date|date of birth|dob)\s*[:\-]?\s*([0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "I-94 birth date");
+      set(out.i94, "dob", parseDate(grab(/(?:birth date)\s*[:\-]?\s*([0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "I-94 birth date");
     }
     // Receipts print dashed (EAC-26-123-45678) and OCR swaps digits for
     // letters in the numeric part — normalise both to AAA + 10 digits.
@@ -2927,14 +2927,75 @@
     const cardMrz = findCardMRZ(t);
     if (cardMrz) { out.greenCard.mrz = cardMrz; out.found.push("card MRZ (back of card)"); }
     if (/ANSI|AAMVA|\nDCS|\nDAC|\nDBB/.test(t)) { out.barcodeText = t; out.found.push("barcode payload"); }
-    out.i129 = {}; out.lca = {}; out.i140 = {}; out.i485 = {}; out.i765 = {}; out.i131 = {};
-    out.i539 = {}; out.ds160 = {}; out.i20 = {}; out.travelHistory = {};
+    // connecting docs initialised above
     set(out.ds160, "applicationId", (grab(/\b(AA[0-9A-Z]{8})\b/i) || "").toUpperCase(), "DS-160 application ID");
     set(out.i20, "sevisId", (grab(/sevis\s*(?:id)?\s*[:\-]?\s*(N\d{10})/i) || "").toUpperCase(), "SEVIS ID");
     set(out.lca, "caseNumber", (grab(/\b([A-Z]-\d{3}-\d{5}-\d{6})\b/i) || "").toUpperCase(), "LCA case number");
     set(out.i140, "priorityDate", firstDateAfter(t, ["priority date"]), "I-140 priority date");
     const mrz = t.toUpperCase().match(/P<[A-Z<]{42}\s*\n[A-Z0-9<]{44}/);
     if (mrz) set(out.passport, "mrz", mrz[0].replace(/\s*\n\s*/, "\n"), "MRZ");
+    // Surname + given names: "Last Name: TESTER / First Name: JOHN" must
+    // not collapse to the surname alone.
+    const sur = grab(/(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+    const giv = grab(/(?:first\s*\(given\)\s*name|given names?|first name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+    if (sur && giv) set(out.candidate, "name", (giv + " " + sur).replace(/\s+/g, " ").trim(), "name (given + surname)");
+    // Labelled fields land on their own document, not only the candidate:
+    // a pasted pack stating passport/visa/I-94/I-797 fields must fill
+    // those documents so cross-checks compare real per-document values.
+    const dateAfter = labels => firstDateAfter(t, labels);
+    set(out.passport, "name", grab(/passport name\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "passport name");
+    set(out.passport, "expiry", dateAfter(["passport expiry", "passport expiration", "date of expiry"]), "passport expiry");
+    set(out.passport, "issueDate", dateAfter(["passport issue date", "date of issue"]), "passport issue date");
+    set(out.passport, "issuing", grab(/(?:issuing country|country of issuance|issued by)\s*[:\-]\s*([A-Za-z][A-Za-z .'-]{1,50})/i), "issuing country");
+    if (out.passport.expiry || out.passport.name || out.passport.mrz) delete out.passport.numberOnly;
+    set(out.visa, "name", grab(/visa name\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "visa name");
+    set(out.visa, "expiry", dateAfter(["visa expiry", "visa expiration"]), "visa expiry");
+    set(out.visa, "passportNo", (() => { const v = grab(/visa passport\s*(?:no\.?|number)\s*[:\-]?\s*([A-Z0-9]{6,12})/i); return v ? v.toUpperCase() : ""; })(), "visa passport number");
+    set(out.i94, "name", grab(/i-?94 name\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i) ||
+      (sur && giv && /i-?94|admission|admit until/i.test(t) ? (giv + " " + sur).trim() : ""), "I-94 name");
+    set(out.i94, "class", (grab(/(?:i-?94 class|class of admission)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|O-?[13][AB]?|E-?3|F-?[12]|B-?[12])/i) || "").toUpperCase(), "I-94 class");
+    set(out.i797, "name", grab(/(?:beneficiary|i-?797 name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "I-797 beneficiary");
+    set(out.i797, "class", (grab(/(?:i-?797 class|petition class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|O-?[13][AB]?|E-?3|F-?[12]|B-?[12])/i) || "").toUpperCase(), "I-797 class");
+    set(out.i797, "employer", grab(/(?:petitioner|i-?797 employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i), "petitioner");
+    if (out.i797.receipt || out.i797.employer || /i-?797|petition/i.test(t)) {
+      set(out.i797, "validFrom", dateAfter(["valid from", "validity period from", "petition valid from"]), "I-797 valid from");
+      set(out.i797, "validTo", dateAfter(["valid to", "validity period to", "petition valid to"]), "I-797 valid to");
+    }
+    set(out.ead, "name", grab(/ead name\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "EAD name");
+    set(out.ead, "validFrom", dateAfter(["ead valid from", "card valid from"]), "EAD valid from");
+    set(out.ead, "validTo", dateAfter(["ead expiry", "card expires"]), "EAD expiry");
+    set(out.stateId, "name", grab(/(?:state id name|license name|licence name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "state ID name");
+    set(out.stateId, "expiry", dateAfter(["license expiry", "licence expiry", "state id expiry", "4b exp"]), "state ID expiry");
+    set(out.stateId, "number", grab(/(?:lic#?|license\s*(?:no\.?|number)|state id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i), "state ID number");
+    // Sectioned pack ("Passport\n...\nI-94\n...\nI-797\n..."): run the
+    // per-document extractor on each section so generic labels (Name,
+    // Expiry, Class, Valid From) map to the document they sit under.
+    if (!_inSection) {
+      const HEAD = { passport: "passport", visa: "visa", "i-94": "i94", i94: "i94",
+        "fresh cbp i-94": "freshI94", "i-797": "i797", i797: "i797", ead: "ead",
+        "green card": "greenCard", "state id": "stateId", resume: "resume" };
+      const lines = t.split(/\r?\n/); let cur = null; const secs = [];
+      for (const line of lines) {
+        const h = line.trim().toLowerCase().replace(/[:\-]+$/, "");
+        if (HEAD[h]) { cur = { type: HEAD[h], text: line + "\n" }; secs.push(cur); }
+        else if (cur) cur.text += line + "\n";
+      }
+      for (const sec of secs) {
+        const f = extractDocumentFields(sec.type, sec.text);
+        for (const [doc, fields] of Object.entries(f)) {
+          if (!fields || typeof fields !== "object" || doc === "found") continue;
+          out[doc] = out[doc] || {};
+          for (const [k, v] of Object.entries(fields))
+            if (v !== "" && v != null && v !== false && (out[doc][k] === "" || out[doc][k] == null)) out[doc][k] = v;
+        }
+        for (const x of f.found || []) if (!out.found.includes(x)) out.found.push(x);
+        if (f.barcodeText && !out.barcodeText) out.barcodeText = f.barcodeText;
+      }
+      if (out.passport.expiry || out.passport.name || out.passport.mrz) delete out.passport.numberOnly;
+      // No cross-document copying: a class/number stated under one
+      // heading never fills another document — cross-checks stay real.
+    }
+    out.found = [...new Set(out.found)];
     return out;
   }
   function firstDateAfter(text, labels) {
@@ -2946,7 +3007,7 @@
     return "";
   }
   function extractDocumentFields(type, text) {
-    const t = text || "", base = extractPaste(t);
+    const t = text || "", base = extractPaste(t, true);
     const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
     const name = grab(/(?:beneficiary|applicant|full name|name|surname,? given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i) || base.candidate.name || "";
     const cls = (grab(/(?:class of admission|visa class|status class|class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase();
@@ -4163,104 +4224,6 @@
 
 
 
-  // ---- Signed offline licence (premium gate) ----
-  // Asymmetric signature: the private signing key lives only with the owner
-  // (never in this repo or the page); the page carries only the public key.
-  // A forged or edited licence therefore cannot verify: changing buyer,
-  // company, plan, seats or features breaks the ECDSA P-256 signature.
-  // Honest limit: this stops keygens and licence editing. No purely
-  // client-side gate can stop someone patching the JavaScript itself; that
-  // is why premium value is also tied to the named buyer/company on the
-  // packet/audit record, and revocation ids ship with each release.
-  const LICENCE_PUBLIC_JWK = Object.freeze({
-    kty: "EC", crv: "P-256",
-    x: "Aq5NeParHYzEbXdp6fBjPB9D_hb80Hs5jIT8ECBeKlo",
-    y: "nbYZDqlPglSxffejSynB1vGj272wBDO8ELEwsV9yeMk"
-  });
-  const LICENCE_KEY_FINGERPRINT =
-    "a9d3f8c516410bafa454e30294c08a30e76e18b4d92366b878934b31ae5efbc1";
-  const LICENCE_REVOKED_IDS = Object.freeze([]);
-  const PREMIUM_FEATURES = Object.freeze(
-    ["pdfPacket", "auditLog", "expiryWatchlist", "printPacket"]);
-  const b64urlToBytes = s => {
-    s = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
-    while (s.length % 4) s += "=";
-    const bin = typeof atob === "function" ? atob(s)
-      : Buffer.from(s, "base64").toString("binary");
-    return Uint8Array.from(bin, c => c.charCodeAt(0));
-  };
-  const licenceCanonical = p => JSON.stringify(p, Object.keys(p).sort());
-  function parseLicence(key) {
-    const fail = reason => ({ ok: false, reason });
-    const parts = String(key || "").trim().split(".");
-    if (parts.length !== 3 || parts[0] !== "VRD1") return fail("Not a Veridict licence key.");
-    let payload;
-    try {
-      payload = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[1])));
-    } catch { return fail("Licence payload is unreadable."); }
-    if (!payload || typeof payload !== "object" || Array.isArray(payload))
-      return fail("Licence payload is invalid.");
-    // Re-encoding must round-trip: non-canonical payloads are rejected so a
-    // second, differently-encoded payload cannot ride a valid signature.
-    const re = btoa(String.fromCharCode(...new TextEncoder().encode(licenceCanonical(payload))))
-      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    if (re !== parts[1]) return fail("Licence payload is not in canonical form.");
-    if (payload.v !== 1 || payload.product !== "veridict") return fail("Licence is for another product.");
-    if (!["single", "team"].includes(payload.plan)) return fail("Licence plan is invalid.");
-    if (!/^[0-9a-f-]{36}$/i.test(payload.licenceId || "")) return fail("Licence id is invalid.");
-    if (LICENCE_REVOKED_IDS.includes(payload.licenceId)) return fail("This licence has been revoked.");
-    if (!oneLine(payload.buyer) || !oneLine(payload.company)) return fail("Licence buyer/company is missing.");
-    if (!/^[a-f0-9]{64}$/.test(payload.emailHash || "")) return fail("Licence email binding is invalid.");
-    if (!d(payload.issued) || payload.issued > new Date().toISOString().slice(0, 10))
-      return fail("Licence issue date is invalid.");
-    const seats = Number(payload.seats);
-    if (!Number.isInteger(seats) || seats < 1 || seats > 100 ||
-        (payload.plan === "single" && seats !== 1)) return fail("Licence seats are invalid.");
-    if (Number(payload.major) !== Number(VERSION.split(".")[0]))
-      return fail("Licence is for a different major version of Veridict.");
-    if (!Array.isArray(payload.features) ||
-        payload.features.some(f => !PREMIUM_FEATURES.includes(f)) ||
-        PREMIUM_FEATURES.some(f => !payload.features.includes(f)))
-      return fail("Licence features are invalid.");
-    let sig;
-    try { sig = b64urlToBytes(parts[2]); } catch { return fail("Licence signature is unreadable."); }
-    if (sig.length !== 64) return fail("Licence signature length is invalid.");
-    return { ok: true, payload, signedText: "VRD1." + parts[1], signature: sig };
-  }
-  async function verifyLicence(key, opts) {
-    opts = opts || {};
-    // Tamper check: embedded public key must match its fingerprint, checked
-    // on every verification, not once at load.
-    if (sha256Hex(LICENCE_PUBLIC_JWK.x + "." + LICENCE_PUBLIC_JWK.y) !== LICENCE_KEY_FINGERPRINT)
-      return { ok: false, reason: "Licence verifier failed its integrity check." };
-    const parsed = parseLicence(key);
-    if (!parsed.ok) return parsed;
-    const subtle = (globalThis.crypto || {}).subtle;
-    if (!subtle) return { ok: false, reason: "This browser cannot verify licences (no WebCrypto)." };
-    try {
-      const pub = await subtle.importKey("jwk", opts.publicJwk || LICENCE_PUBLIC_JWK,
-        { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
-      const valid = await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub,
-        parsed.signature, new TextEncoder().encode(parsed.signedText));
-      if (!valid) return { ok: false, reason: "Licence signature does not verify. The key was edited or forged." };
-    } catch { return { ok: false, reason: "Licence verification failed." }; }
-    // Binding: activation must name the licensed buyer and company. A copied
-    // key used under another agency name does not unlock premium, and the
-    // licensed name is what the packet/audit record can be checked against.
-    if (opts.buyer !== undefined || opts.company !== undefined) {
-      const normName = s => norm(oneLine(s));
-      if (normName(opts.buyer) !== normName(parsed.payload.buyer) ||
-          normName(opts.company) !== normName(parsed.payload.company))
-        return { ok: false, reason: "Licence is issued to a different buyer/company." };
-    }
-    return { ok: true, payload: parsed.payload,
-      plan: parsed.payload.plan, seats: parsed.payload.seats,
-      features: [...parsed.payload.features],
-      licenceHash: sha256Hex(String(key).trim()) };
-  }
-  const licenceAllows = (verified, feature) =>
-    !!(verified && verified.ok && PREMIUM_FEATURES.includes(feature) &&
-       verified.features.includes(feature));
 
   const DEFAULT_SETTINGS = Object.freeze({
     ocrMode: "enhanced", // enhanced | standard | off
@@ -4463,7 +4426,7 @@
     redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
-    EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
+    EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
     CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;

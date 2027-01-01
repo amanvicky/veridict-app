@@ -206,7 +206,9 @@
       stateId: { name: val("s_name"), dob: val("s_dob"), expiry: val("s_expiry"), number: val("s_number") },
       gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac") },
       barcodeText: val("barcode_text"),
-      fileFindings
+      fileFindings,
+      classified: intake ? intake.classified : [],
+      presentTypes: intake ? intake.present : []
     };
   }
   function set(id, v) { $(id).value = v || ""; }
@@ -483,10 +485,24 @@
     const x = DocTrust.extractPaste($("pasteBox").value);
     const put = (id, v) => { if (v) set(id, v); };
     put("c_name", x.candidate.name); put("c_dob", x.candidate.dob);
-    put("p_number", x.passport.number); put("p_mrz", x.passport.mrz);
-    put("v_class", x.visa.class); put("i_until", x.i94.admitUntil);
-    put("i_admission", x.i94.admissionNo); put("n_receipt", x.i797.receipt);
-    put("e_cat", x.ead.category); put("c_employer", x.candidate.submittingEmployer);
+    put("p_name", x.passport.name); put("p_dob", x.passport.dob);
+    put("p_number", x.passport.number); put("p_expiry", x.passport.expiry);
+    put("p_mrz", x.passport.mrz); put("p_issuing", x.passport.issuing);
+    put("v_name", x.visa.name); put("v_class", x.visa.class);
+    put("v_expiry", x.visa.expiry); put("v_passport", x.visa.passportNo);
+    put("i_name", x.i94.name); put("i_class", x.i94.class);
+    put("i_until", x.i94.admitUntil); put("i_passport", x.i94.passportNo);
+    put("i_admission", x.i94.admissionNo);
+    put("n_name", x.i797.name); put("n_class", x.i797.class);
+    put("n_from", x.i797.validFrom); put("n_to", x.i797.validTo);
+    put("n_receipt", x.i797.receipt); put("n_employer", x.i797.employer);
+    if (x.i797.receipt) put("uscis_receipt", x.i797.receipt);
+    put("e_name", x.ead.name); put("e_cat", x.ead.category);
+    put("e_from", x.ead.validFrom); put("e_to", x.ead.validTo);
+    put("s_name", x.stateId && x.stateId.name); put("s_dob", x.stateId && x.stateId.dob);
+    put("s_expiry", x.stateId && x.stateId.expiry); put("s_number", x.stateId && x.stateId.number);
+    put("c_employer", x.candidate.submittingEmployer || x.i797.employer);
+    put("gc_name", x.greenCard.name); put("gc_dob", x.greenCard.dob);
     put("gc_anumber", x.greenCard.aNumber); put("gc_category", x.greenCard.category);
     put("gc_since", x.greenCard.residentSince); put("gc_expires", x.greenCard.cardExpires);
     put("gc_mrz", x.greenCard.mrz); put("uc_type", x.usCitizen.docType);
