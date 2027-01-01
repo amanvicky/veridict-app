@@ -3650,13 +3650,16 @@
   function parseGovPaste(text) {
     const t = String(text || "");
     const out = { freshI94: {}, gov: {}, found: [] };
-    const uscis = t.match(/Case Was (?:Approved|Denied|Received)|Request for (?:Additional )?Evidence (?:Was Sent|Received)|Case Is Being Actively Reviewed|Card Was (?:Produced|Mailed|Delivered)|Notice Was Returned|Case Was Transferred|Interview Was Scheduled|Biometrics Appointment Was Scheduled|Case Was Reopened|Motion Was (?:Granted|Dismissed)/i);
+    const uscis = t.match(/Case Was (?:Approved|Denied|Received|Rejected|Withdrawn|Reopened|Transferred)|Request for (?:Additional )?Evidence (?:Was Sent|Received)|Notice of Intent to Deny|Case Is Being Actively Reviewed|Card Was (?:Produced|Mailed|Delivered|Returned)|Notice Was Returned|Interview Was Scheduled|Biometrics Appointment Was Scheduled|Motion Was (?:Granted|Dismissed)|Appeal Was (?:Sustained|Dismissed)|Decision Notice Mailed|Case Was Updated/i);
     if (uscis) { out.gov.uscisStatus = uscis[0].replace(/\s+/g, " ").trim(); out.found.push("USCIS status"); }
     const ceac = t.match(/\b(Administrative Processing|Issued|Refused|Ready|No Status)\b/i);
     if (ceac && /ceac|visa|application id|ds-?160|consular|embassy/i.test(t)) {
       out.gov.ceacStatus = ceac[1].replace(/\s+/g, " ").trim(); out.found.push("CEAC status");
     }
-    if (/i-?94|admit until|class of admission|admission number/i.test(t)) {
+    // CBP result pages also paste as bare field lines ("Class of
+    // Admission: H1B", "Admit Until Date: 09/30/2028") with no I-94
+    // heading — the labels themselves are enough.
+    if (/i-?94|admit until|class of admission|admission number|most recent date of entry/i.test(t)) {
       const f = extractDocumentFields("freshI94", t).freshI94 || {};
       for (const k of ["class", "admitUntil", "passportNo", "admissionNo", "retrievedOn", "dob", "countryIssuance", "name"])
         if (f[k]) out.freshI94[k] = f[k];

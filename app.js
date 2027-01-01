@@ -473,6 +473,66 @@
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
     const img = ctx.getImageData(0, 0, w, h), px = img.data;
+    if (mode === "glare" || mode === "adaptive") {
+      // Glare tackle: specular glare adds white to every channel, so the
+      // darkest channel keeps the most text; a highlight soft-knee then
+      // compresses blown-out whites, and CLAHE (tile local contrast)
+      // re-separates faded print near the glare patch. Fully saturated
+      // pixels hold no text — this recovers the partial-glare edges.
+      const gray = new Float32Array(w * h);
+      for (let i = 0, k = 0; i < gray.length; i++, k += 4) {
+        let g = Math.min(px[k], px[k + 1], px[k + 2]);
+        if (g > 190) g = 190 + (g - 190) * 0.35;
+        gray[i] = g;
+      }
+      if (mode === "adaptive") {
+        // Local-mean threshold: print under a glare gradient survives
+        // where a single global threshold wipes it.
+        const win = Math.max(15, Math.round(Math.min(w, h) / 24) | 1), half = win >> 1;
+        const integ = new Float64Array((w + 1) * (h + 1));
+        for (let y = 0; y < h; y++) { let row = 0;
+          for (let x = 0; x < w; x++) { row += gray[y * w + x];
+            integ[(y + 1) * (w + 1) + x + 1] = integ[y * (w + 1) + x + 1] + row; } }
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const x0 = Math.max(0, x - half), x1 = Math.min(w - 1, x + half);
+          const y0 = Math.max(0, y - half), y1 = Math.min(h - 1, y + half);
+          const sum = integ[(y1 + 1) * (w + 1) + x1 + 1] - integ[y0 * (w + 1) + x1 + 1]
+            - integ[(y1 + 1) * (w + 1) + x0] + integ[y0 * (w + 1) + x0];
+          const mean = sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
+          const v = gray[y * w + x] < mean - 14 ? 0 : 255, k = (y * w + x) * 4;
+          px[k] = px[k + 1] = px[k + 2] = v;
+        }
+      } else {
+        const tilesX = 8, tilesY = 8, clip = 3;
+        const maps = [];
+        for (let ty = 0; ty < tilesY; ty++) { maps.push([]);
+          for (let tx = 0; tx < tilesX; tx++) {
+            const hist = new Float64Array(256);
+            const x0 = Math.floor(tx * w / tilesX), x1 = Math.floor((tx + 1) * w / tilesX);
+            const y0 = Math.floor(ty * h / tilesY), y1 = Math.floor((ty + 1) * h / tilesY);
+            for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) hist[Math.round(gray[y * w + x])]++;
+            const limit = clip * (x1 - x0) * (y1 - y0) / 256; let excess = 0;
+            for (let i = 0; i < 256; i++) if (hist[i] > limit) { excess += hist[i] - limit; hist[i] = limit; }
+            for (let i = 0; i < 256; i++) hist[i] += excess / 256;
+            const map = new Uint8Array(256); let cdf = 0;
+            const total = Math.max(1, (x1 - x0) * (y1 - y0));
+            for (let i = 0; i < 256; i++) { cdf += hist[i]; map[i] = Math.round(255 * cdf / total); }
+            maps[ty].push(map);
+          } }
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const fx = Math.min(tilesX - 1.001, Math.max(0, x * tilesX / w - 0.5));
+          const fy = Math.min(tilesY - 1.001, Math.max(0, y * tilesY / h - 0.5));
+          const tx = Math.floor(fx), ty = Math.floor(fy), ax = fx - tx, ay = fy - ty;
+          const g = Math.round(gray[y * w + x]);
+          const v = Math.round(
+            maps[ty][tx][g] * (1 - ax) * (1 - ay) + maps[ty][tx + 1][g] * ax * (1 - ay) +
+            maps[ty + 1][tx][g] * (1 - ax) * ay + maps[ty + 1][tx + 1][g] * ax * ay);
+          const k = (y * w + x) * 4; px[k] = px[k + 1] = px[k + 2] = v;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      return canvas;
+    }
     for (let k = 0; k < px.length; k += 4) {
       let g = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
       g = mode === "threshold" ? (g > 165 ? 255 : 0)
@@ -540,7 +600,21 @@
       const add = t => { for (const line of String(t || "").split(/\r?\n/)) {
         const key = line.trim().toUpperCase().replace(/\s+/g, " ");
         if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); } } };
-      const first = await worker.recognize(preprocess(bmp, "contrast"));
+      // Glare check: sampled saturated-white share. A glare photo reads
+      // best glare-first; a clean scan keeps the fast contrast pass.
+      let glareShare = 0;
+      try {
+        const c = document.createElement("canvas"); c.width = 160;
+        c.height = Math.max(1, Math.round(160 * bmp.height / bmp.width));
+        const x = c.getContext("2d", { willReadFrequently: true });
+        x.drawImage(bmp, 0, 0, c.width, c.height);
+        const px = x.getImageData(0, 0, c.width, c.height).data;
+        let sat = 0;
+        for (let k = 0; k < px.length; k += 4)
+          if (px[k] > 242 && px[k + 1] > 242 && px[k + 2] > 242) sat++;
+        glareShare = sat / (px.length / 4);
+      } catch {}
+      const first = await worker.recognize(preprocess(bmp, glareShare > 0.35 ? "glare" : "contrast"));
       add(first && first.data && first.data.text);
       // Original cards/IDs often read only a few hundred chars on the first
       // pass (glare, small print, white-on-colour text). Keep trying other
@@ -550,6 +624,14 @@
       if (!enough()) {
         const crop = contentCrop(bmp);
         if (crop) { const r = await worker.recognize(crop); add(r && r.data && r.data.text); }
+      }
+      if (!enough()) {
+        const r = await worker.recognize(preprocess(bmp, "glare"));
+        add(r && r.data && r.data.text);
+      }
+      if (!enough()) {
+        const r = await worker.recognize(preprocess(bmp, "adaptive"));
+        add(r && r.data && r.data.text);
       }
       if (!enough()) {
         const r = await worker.recognize(preprocess(bmp, "threshold"));
@@ -573,7 +655,8 @@
     if (!bmp || settings.ocrMode === "off") return "";
     const seen = new Set(), lines = [];
     const sources = settings.ocrMode === "standard" ? [bmp]
-      : [bmp, preprocess(bmp, "contrast"), preprocess(bmp, "threshold"),
+      : [bmp, preprocess(bmp, "contrast"), preprocess(bmp, "glare"),
+         preprocess(bmp, "adaptive"), preprocess(bmp, "threshold"),
          preprocess(bmp, "contrast", [0, 0, 1, 0.55]),
          preprocess(bmp, "contrast", [0, 0.45, 1, 0.55]),
          preprocess(bmp, "invert")];
@@ -952,8 +1035,9 @@
       flow.steps.map((s, i) => {
         const chips = s.copyFields.map(f => {
           const idx = govCopyValues.push(f.value) - 1;
-          return `<button type="button" class="ghost gov-copy" data-copy-idx="${idx}">Copy ${esc(f.label)}</button>`;
-        }).join(" ");
+          return `<button type="button" class="ghost gov-copy" data-copy-idx="${idx}" title="Copy">Copy ${esc(f.label)}: <b>${esc(f.value)}</b></button>`;
+        }).join(" ") + (s.copyFields.length > 1
+          ? ` <button type="button" class="ghost gov-copy-all" data-step="${s.id}">Copy all values</button>` : "");
         return `<div class="gov-step ${s.state}${flow.nextStep === s.id ? " next" : ""}">
           <div class="row" style="justify-content:space-between"><b>${i + 1}. ${esc(s.label)}</b><span class="gov-pill ${s.state}">${pill(s.state)}</span></div>
           <p class="small">${esc(s.instruction)}</p>
@@ -967,6 +1051,15 @@
       const wrap = $("detailTabsOut"), idx = tabBtn.dataset.tab;
       wrap.querySelectorAll(".detail-tab").forEach(x => x.setAttribute("aria-selected", String(x.dataset.tab === idx)));
       wrap.querySelectorAll(".detail-panel").forEach(x => { x.hidden = x.dataset.panel !== idx; });
+      return;
+    }
+    const all = e.target.closest && e.target.closest(".gov-copy-all");
+    if (all) {
+      const flow = DocTrust.govFlow(lastDocs || collect());
+      const step = flow.steps.find(x => x.id === all.dataset.step);
+      const text = step ? step.copyFields.map(f => f.label + ": " + f.value).join("\n") : "";
+      try { await navigator.clipboard.writeText(text); all.textContent = "All copied ✓ — paste one value per field"; }
+      catch { all.textContent = text; }
       return;
     }
     const b = e.target.closest && e.target.closest(".gov-copy"); if (!b) return;
@@ -985,6 +1078,28 @@
     });
   }
   const govPasteBtn = $("govPasteBtn");
+  // Paste anywhere on the page: if the clipboard text looks like a
+  // government result, route it into the gov box and record it — the
+  // recruiter never hunts for the right box after copying from CBP/USCIS.
+  document.addEventListener("paste", e => {
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+    const text = (e.clipboardData || window.clipboardData || {}).getData
+      ? e.clipboardData.getData("text") : "";
+    if (!text || !DocTrust.parseGovPaste(text).found.length) return;
+    const box = $("govPaste"); if (!box) return;
+    box.value = text;
+    if (govPasteBtn) govPasteBtn.click();
+  });
+  let govPasteTimer = null;
+  const govPasteBox = $("govPaste");
+  if (govPasteBox) govPasteBox.addEventListener("input", () => {
+    clearTimeout(govPasteTimer);
+    govPasteTimer = setTimeout(() => {
+      if (govPasteBox.value.trim() && DocTrust.parseGovPaste(govPasteBox.value).found.length
+        && govPasteBtn) govPasteBtn.click();
+    }, 600);
+  });
   if (govPasteBtn) govPasteBtn.addEventListener("click", () => {
     const x = DocTrust.parseGovPaste($("govPaste").value);
     const put = (id, v) => { if (v) set(id, v); };
