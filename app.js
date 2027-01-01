@@ -245,6 +245,18 @@
         cv.stages.map(s => `<div class="finding ${s.state === "done" ? "ok" : s.state === "failed" ? "hold" : "review"}"><b>${esc(s.state)} · ${esc(s.label)}</b><br>${esc(s.detail)}</div>`).join("") +
         "<p class='small'><b>Next action:</b> " + esc(cv.nextAction) + "</p>";
     } catch {}
+    try { const gen = DocTrust.documentGenuineness(docs, result, intake || {});
+      $("genuinenessOut").innerHTML = gen.documents.length
+        ? "<h3>Per-document genuineness — each given document, judged by various ways</h3>" +
+          gen.documents.map(g =>
+            `<div class="finding ${g.score >= 65 ? "ok" : g.score >= 35 ? "review" : "hold"}">` +
+            `<b>${esc(g.label)} · ${g.score}/100 — ${esc(g.plain)}</b><br>${esc(g.band)}<br>` +
+            g.methods.map(m => `${esc(m.label)}: <b>${m.score}/${m.max}</b> (${esc(m.state)}) — ${esc(m.detail)}`).join("<br>") +
+            (g.caps.length ? `<br><span class="small">Caps: ${esc(g.caps.join("; "))}</span>` : "") +
+            `<br><span class="small">Next: ${esc(g.nextAction)}</span></div>`).join("") +
+          `<p class="small">${esc(gen.note)}</p>`
+        : "";
+    } catch {}
     const bg = result.bgOfficer || { confirmed: [], unconfirmed: [], genuineness: "" };
     const bgList = (title, items, cls) => `<h3>${title}</h3>` + (items.length
       ? items.map(x => `<div class="finding ${cls}">${esc(x)}</div>`).join("")
@@ -662,7 +674,7 @@
       const inspected = DocTrust.inspectBytes(buf, f.name, cls.type, { today: today() });
       const pixels = bmp ? pixelFindings(bmp, f.name) : [];
       if (bmp && bmp.close) bmp.close();
-      items.push({ name: f.name, text, sha256, fileFindings: [...inspected.findings, ...pixels] });
+      items.push({ name: f.name, text, sha256, meta: inspected.meta, fileFindings: [...inspected.findings, ...pixels] });
      } catch { failed.push(f.name + " (could not be read)"); }
     }
     if (!items.length) {

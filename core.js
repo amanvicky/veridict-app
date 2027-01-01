@@ -1423,7 +1423,8 @@
     const verdictNow = verdict(F);
     const CORE_ALT = new Set(["passport","visa","i94","i797","ead","freshI94",
       "greenCardBack","greenCard","citizenDoc","i485","i20"]);
-    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), govFlow: govFlow(docs), basis, workAuth, i9,
+    const govFlowNow = govFlow(docs);
+    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), genuineness: documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] }), govFlow: govFlowNow, basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
       alternatives: verdictNow === "ready" ? []
         : missingAlternatives(docs, docs.presentTypes || []).filter(a => CORE_ALT.has(a.type)) };
@@ -1468,6 +1469,172 @@
       unconfirmed: [...pick("hold"), ...pick("review")],
       genuineness: "Document genuineness is NOT confirmed from copies alone. Confirmed means only: fields agree across documents, no editor/forgery trace was found, and recorded government evidence matches. Unconfirmed items must be resolved before submission."
     };
+  }
+
+
+  // ---- Per-document genuineness evidence score ----
+  // The pack can be INSUFFICIENT (missing passport/gov evidence) while each
+  // GIVEN document still gets judged on its own traces, by several ways:
+  // file structure, readable content, internal fields, cross-document
+  // agreement, and government evidence. The score is evidence strength,
+  // never a probability and never proof a copy is genuine: no gov match
+  // caps it, unread fields cap it, a contradiction caps it hard.
+  function documentGenuineness(docs, result, intake) {
+    docs = docs || {}; result = result || {};
+    const F = result.findings || [];
+    let classified = (intake && intake.classified) || docs.classified || [];
+    if (!classified.length) {
+      const inferred = ["passport","visa","i94","freshI94","i797","ead","stateId",
+        "greenCard","usCitizen","resume", ...CONNECTING]
+        .filter(k => docs[k] && Object.values(docs[k]).some(v => v !== "" && v != null && v !== false));
+      classified = inferred.map(type => ({ filename: DOC_LABELS[type] || type, type,
+        label: DOC_LABELS[type] || type, confidence: 60, found: [], textChars: 0,
+        fileFindings: [], reasons: ["fields entered/recorded, no file dropped"] }));
+    }
+    const flow = result.govFlow || govFlow(docs);
+    const rows = mismatchTable(docs);
+    const EXPECTED = {
+      passport: ["name","number","dob","expiry","mrz"],
+      visa: ["name","class","expiry","passportNo"],
+      i94: ["name","class","admitUntil","passportNo","admissionNo"],
+      freshI94: ["class","admitUntil","passportNo","admissionNo"],
+      i797: ["name","class","employer","receipt","validTo"],
+      ead: ["name","category","validFrom","validTo"],
+      stateId: ["name","dob","expiry","issueDate","number"],
+      greenCard: ["name","dob","aNumber","category","residentSince","cardExpires","mrz"],
+      usCitizen: ["name","dob","docType"],
+      resume: ["name","employer"]
+    };
+    const AREA = { passport:/passport|mrz/i, visa:/visa|ceac/i, i94:/i-?94|admit|class/i,
+      freshI94:/i-?94|cbp|admit/i, i797:/i-?797|uscis|receipt|petitioner/i,
+      ead:/ead|category|work auth/i, stateId:/state id|barcode|license/i,
+      greenCard:/green card|card mrz|resident/i, usCitizen:/citizen|passport/i };
+    const ROWKEY = { passport:/passport|birth year|name/i, visa:/visa|class|passport/i,
+      i94:/admit|admission|class|passport|stay/i, freshI94:/admit|admission|stay/i,
+      i797:/petitioner|class|employer/i, ead:/ead|category/i,
+      stateId:/state id|birth year|name/i, greenCard:/green card|a-number|birth year|name/i,
+      usCitizen:/citizenship|birth year|name/i, resume:/resume|name/i };
+    const GOVSTEP = { i94:"cbp", freshI94:"cbp", passport:"cbp", visa:"ceac",
+      i797:"uscis", ead:"uscis", i765:"uscis", i129:"uscis", i140:"uscis",
+      i485:"uscis", i90:"uscis", i751:"uscis", i829:"uscis", ds160:"ceac" };
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
+    const documents = classified.map(x => {
+      const type = x.type || "unknown";
+      const label = x.label || DOC_LABELS[type] || type;
+      const fileFindings = (x.fileFindings && x.fileFindings.length) ? x.fileFindings
+        : F.filter(f => x.filename && f.msg.includes(x.filename));
+      // 1) File structure / forensics (25)
+      let fileScore = 25; const fileNotes = [];
+      if (!fileFindings.length) { fileScore = 10; fileNotes.push("no file-forensics result recorded"); }
+      for (const f of fileFindings) {
+        const m = f.msg;
+        if (f.sev === "ok") { fileNotes.push("no editor trace, single save, metadata/fonts consistent"); continue; }
+        if (/image-only scan/i.test(m)) { fileScore -= 3; fileNotes.push("image-only scan (readability limit, not a forgery sign)"); }
+        else if (/saved \d+ times|incremental/i.test(m)) { fileScore -= 8; fileNotes.push("re-saved / incremental update — ask what changed or for the first save"); }
+        else if (/: !| ! /.test(m) || m.includes(": !")) { fileScore -= 10; fileNotes.push(m.replace(/^[^:]+:\s*!?\s*/, "")); }
+        else { fileScore -= 5; fileNotes.push(m.replace(/^[^:]+:\s*/, "")); }
+      }
+      fileScore = clamp(fileScore, 0, 25);
+      const strongFileFlag = fileFindings.some(f => f.sev !== "ok" && /: !/.test(f.msg));
+      // 2) Readable content / classification (20)
+      const textChars = Number(x.textChars || 0);
+      const found = x.found || [];
+      let contentScore = Math.round((x.confidence || 0) / 100 * 10)
+        + (textChars >= 1000 ? 6 : textChars >= 500 ? 5 : textChars >= 200 ? 3 : textChars >= 50 ? 2 : textChars > 0 ? 1 : 0)
+        + (found.length >= 3 ? 4 : found.length === 2 ? 3 : found.length === 1 ? 2 : 0);
+      if (type === "unknown") contentScore = Math.min(contentScore, 4);
+      if (x.ocrConfidence != null && x.ocrConfidence < 50) contentScore = Math.min(contentScore, 10);
+      contentScore = clamp(contentScore, 0, 20);
+      // 3) Internal fields + type-specific findings (20)
+      const docObj = docs[type] || {};
+      const expected = EXPECTED[type] || [];
+      const presentFields = expected.filter(k => docObj[k] !== "" && docObj[k] != null && docObj[k] !== false);
+      let internalScore = expected.length ? Math.round(presentFields.length / expected.length * 14)
+        : Math.min(14, found.length * 4);
+      const areaRe = AREA[type];
+      const relevant = areaRe ? F.filter(f => areaRe.test(f.area + " " + f.msg) && f.area !== "Missing") : [];
+      const relevantHold = relevant.filter(f => f.sev === "hold");
+      const relevantReview = relevant.filter(f => f.sev === "review" && !/not recorded|no .* recorded|check .* record/i.test(f.msg));
+      const relevantOk = relevant.filter(f => f.sev === "ok");
+      internalScore += Math.min(6, relevantOk.length * 2) - Math.min(6, relevantReview.length * 2);
+      if (relevantHold.length) internalScore = Math.min(internalScore, 4);
+      internalScore = clamp(internalScore, 0, 20);
+      // 4) Cross-document agreement (20)
+      const rowRe = ROWKEY[type];
+      const myRows = rowRe ? rows.filter(r => rowRe.test(r.field)) : [];
+      const matches = myRows.filter(r => r.status === "match").length;
+      const mismatches = myRows.filter(r => r.status === "mismatch").length;
+      let crossScore = !myRows.length ? 6
+        : mismatches ? clamp(4 - mismatches * 2 + matches, 0, 8)
+        : clamp(12 + Math.round(matches / Math.max(1, myRows.length) * 8), 0, 20);
+      // 5) Government evidence (15)
+      const stepId = GOVSTEP[type];
+      const step = stepId ? (flow.steps || []).find(s => s.id === stepId) : null;
+      let govScore, govState, govDetail;
+      if (!step || step.state === "not-needed") {
+        govScore = type === "stateId" || type === "greenCard" || type === "usCitizen" || type === "resume" ? 8 : 5;
+        govState = "unproven";
+        govDetail = (type === "ead" || type === "i797") ? "USCIS receipt/status not recorded for this document" : "no direct government lookup recorded for this document type";
+      } else if (step.state === "match") { govScore = 15; govState = "pass"; govDetail = "government evidence matches this document"; }
+      else if (step.state === "mismatch") { govScore = 0; govState = "fail"; govDetail = "government evidence MISMATCHES this document"; }
+      else if (step.state === "recorded") { govScore = 11; govState = "mixed"; govDetail = "government result recorded"; }
+      else { govScore = 3; govState = "unproven"; govDetail = "government check needed but not recorded yet"; }
+      let score = fileScore + contentScore + internalScore + crossScore + govScore;
+      const caps = [];
+      if (govState === "fail" || relevantHold.length) { score = Math.min(score, 29); caps.push("material contradiction caps the score"); }
+      if (!found.length && !presentFields.length) { score = Math.min(score, 54); caps.push("no fields read from this document caps the score"); }
+      if (step && step.state === "not-recorded") { score = Math.min(score, 74); caps.push("no government evidence recorded caps the score"); }
+      if (strongFileFlag) { score = Math.min(score, 64); caps.push("strong file-editor trace caps the score"); }
+      if (type === "unknown") { score = Math.min(score, 39); caps.push("unclassified document caps the score"); }
+      score = clamp(score, 0, 100);
+      const band = score >= 80 ? "Strong consistency — still not proof of genuineness"
+        : score >= 65 ? "Mostly consistent, not proven"
+        : score >= 50 ? "Mixed evidence — unproven"
+        : score >= 35 ? "Weak evidence — mostly unproven"
+        : "Do not trust yet";
+      const plain = score >= 80 ? "Looks consistent"
+        : score >= 65 ? "Probably consistent, not proven"
+        : score >= 50 ? "Unproven — mixed signs"
+        : score >= 35 ? "Unproven — weak signs"
+        : "Do not trust yet";
+      const methods = [
+        { id:"file", label:"File structure & editor traces", score:fileScore, max:25,
+          state: fileScore >= 20 ? "pass" : fileScore >= 12 ? "mixed" : "fail",
+          detail: fileNotes.slice(0, 3).join("; ") || "checked" },
+        { id:"content", label:"Readable content & classification", score:contentScore, max:20,
+          state: contentScore >= 15 ? "pass" : contentScore >= 8 ? "mixed" : "unproven",
+          detail: `${label} classified at ${x.confidence || 0}%` +
+            (textChars ? `, ${textChars} characters read` : ", no text read") +
+            (x.ocrConfidence != null ? `, OCR confidence ${Math.round(x.ocrConfidence)}%` : "") +
+            (found.length ? `, fields read: ${found.join(", ")}` : ", no fields read") },
+        { id:"internal", label:"Internal fields & date/class logic", score:internalScore, max:20,
+          state: relevantHold.length ? "fail" : internalScore >= 15 ? "pass" : internalScore >= 8 ? "mixed" : "unproven",
+          detail: expected.length
+            ? `${presentFields.length}/${expected.length} expected fields present` +
+              (relevantHold.length ? "; material problem: " + relevantHold[0].msg : "") +
+              (relevantOk.length ? "; " + relevantOk.length + " internal check(s) passed" : "") +
+              (relevantReview.length ? "; " + relevantReview.length + " internal item(s) to resolve" : "")
+            : (found.length ? "fields read: " + found.join(", ") : "no internal fields read") },
+        { id:"cross", label:"Cross-document agreement", score:crossScore, max:20,
+          state: mismatches ? "fail" : matches ? "pass" : "unproven",
+          detail: myRows.length ? `${matches} match(es), ${mismatches} mismatch(es) against the rest of the pack`
+            : "no comparable field pair read yet — neither agreement nor contradiction" },
+        { id:"gov", label:"Government evidence", score:govScore, max:15,
+          state: govState, detail: govDetail }
+      ];
+      const weakest = [...methods].sort((a, b) => a.score / a.max - b.score / b.max)[0];
+      const nextAction = govState === "fail" ? "Do not submit this document; get a fresh/original copy and re-run."
+        : weakest.id === "gov" ? "Record the government check for this document (Step 3) — that is what can lift it."
+        : weakest.id === "content" || weakest.id === "internal" ? "Send a clearer scan (front and back for cards) so fields can be read and compared."
+        : weakest.id === "file" ? "Ask for the original/first-save file and compare."
+        : "Add the missing companion documents so fields can cross-check.";
+      return { filename: x.filename || label, type, label, score, band, plain,
+        methods, caps, nextAction,
+        summary: `${label}: ${score}/100 — ${plain}. ` +
+          methods.map(m => `${m.label} ${m.score}/${m.max}`).join(" · ") + "." };
+    });
+    return { documents,
+      note: "Per-document genuineness evidence score: each given document judged by file structure, readable content, internal fields, cross-document agreement and government evidence. It is evidence strength, not a probability and not proof a copy is genuine — only matching government evidence can confirm the record, and a low score means unproven or contradicted, not automatically fake." };
   }
 
   // ---- Veridict Complete Verification ----
@@ -2349,6 +2516,8 @@
       docs.fileFindings.push(...(f.fileFindings || []));
       classified.push({ filename: f.name || f.filename || "unnamed", type: c.type,
         label: c.label, confidence: c.confidence, reasons: c.reasons, found: fields.found,
+        textChars: (f.text || "").length, ocrConfidence: f.ocrConfidence,
+        fileFindings: f.fileFindings || [], meta: f.meta || {},
         sha256: f.sha256 || "" });
     }
     if (!docs.candidate.name)
@@ -2366,6 +2535,10 @@
     for (const c of conflicts.slice(0, 8))
       result.findings.push({ sev: "review", area: "Intake conflict", msg: `${c.field} differs between dropped files ("${redactText(c.kept).text}" vs "${redactText(c.other).text}"). Verify the field below.` });
     result.verdict = verdict(result.findings);
+    result.conclusion = conclusion(result);
+    result.bgOfficer = bgOfficer(result);
+    docs.classified = classified;
+    result.genuineness = documentGenuineness(docs, result, { classified });
     docs.presentTypes = present;
     return { docs, classified, present, missing: miss.missing, recommended: miss.recommended,
       alternatives: miss.alternatives,
@@ -2742,6 +2915,15 @@
       "Unconfirmed:",
       ...((result.bgOfficer || bgOfficer(result)).unconfirmed.length ? (result.bgOfficer || bgOfficer(result)).unconfirmed.map(x => "- " + scrubIdentifiers(x, docs)) : ["- Nothing unconfirmed"]), 
       "- " + (result.bgOfficer || bgOfficer(result)).genuineness,
+      "", "## Per-document genuineness evidence scores",
+      ...(((result.genuineness || documentGenuineness(docs, result, intake)).documents.length)
+        ? (result.genuineness || documentGenuineness(docs, result, intake)).documents.flatMap(g => [
+            `- ${scrubIdentifiers(g.filename, docs)} — ${g.score}/100 · ${g.plain} (${g.band})`,
+            ...g.methods.map(m => `  - ${m.label}: ${m.score}/${m.max} [${m.state}] — ${scrubIdentifiers(m.detail, docs)}`),
+            ...(g.caps.length ? ["  - Caps: " + g.caps.join("; ")] : []),
+            "  - Next: " + g.nextAction])
+        : ["- No documents dropped yet"]),
+      "- " + (result.genuineness || documentGenuineness(docs, result, intake)).note,
       "", "## Findings",
       ...result.findings.filter(f => f.sev !== "ok").map(f => `- [${f.sev.toUpperCase()}] ${f.area}: ${scrubIdentifiers(f.msg, docs)}`),
       ...(result.findings.some(f => f.sev === "ok")
@@ -2787,6 +2969,11 @@
       verdict: result.verdict, conclusion: (result.conclusion || conclusion(result)).code,
       conclusionLabel: (result.conclusion || conclusion(result)).label,
       bgOfficer: result.bgOfficer || bgOfficer(result),
+      genuineness: (result.genuineness || documentGenuineness(docs, result, intake)).documents.map(g => ({
+        filename: scrubIdentifiers(oneLine(g.filename), docs), type: g.type, label: g.label,
+        score: g.score, band: g.band, plain: g.plain, caps: g.caps, nextAction: g.nextAction,
+        methods: g.methods.map(m => ({ id: m.id, label: m.label, score: m.score, max: m.max,
+          state: m.state, detail: scrubIdentifiers(m.detail, docs) })) })),
       files: (intake.classified || []).map(x => ({ filename: scrubIdentifiers(oneLine(x.filename), docs), type: x.type,
         confidence: x.confidence, sha256: x.sha256 || "" })),
       findings: result.findings.map(f => ({ sev: f.sev, area: f.area,
@@ -3137,7 +3324,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, parseGovPaste, batchCsv, batchCounts };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, parseGovPaste, batchCsv, batchCounts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
