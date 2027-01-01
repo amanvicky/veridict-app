@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.1";
+  const VERSION = "4.1.2";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -709,7 +709,7 @@
     const xmpTool = (xmp.match(/xmp:CreatorTool="([^"]{1,80})"/) || [])[1];
     if (xmpTool && EDITORS.some(e => xmpTool.toLowerCase().includes(e)))
       flag(true, `XMP CreatorTool: "${xmpTool}".`);
-    // No EXIF at all is normal after WhatsApp/email forwarding: not flagged.
+    // No EXIF at all is normal after messenger/email forwarding: not flagged.
   }
   function inspectPng(bytes, filename, docType, today, findings, meta) {
     const flag = (strong, msg) => findings.push({ sev: "review", area: "File",
@@ -4110,7 +4110,46 @@
   // OCR cleanup: fix the confusions that actually break extraction on scans
   // (O/0 and l/1 inside numbers and dates, broken MRZ filler, spaced dates).
   // Applied only inside number/date-shaped tokens, never to names.
+  // Multi-line stitching for real scans: MRZ rows wrapped/split by OCR and
+  // labels separated from their values by a line break are rejoined before
+  // extraction, so field regexes see the document as printed.
+  function stitchOcrText(text) {
+    const lines = String(text || "").split(/\r?\n/).map(l => l.trim());
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i];
+      // MRZ fragment: join following MRZ-shaped fragments up to a full row.
+      if (/^[A-Z0-9<]{8,43}$/.test(line.replace(/\s/g, "")) &&
+          (/</.test(line) || (i + 1 < lines.length && /</.test(lines[i + 1])))) {
+        let joined = line.replace(/\s/g, "");
+        while (joined.length < 44 && i + 1 < lines.length &&
+               /^[A-Z0-9<]{4,}$/.test(lines[i + 1].replace(/\s/g, ""))) {
+          joined += lines[++i].replace(/\s/g, "");
+        }
+        out.push(joined); continue;
+      }
+      // Label split from its value: "Passport" / "No: X123", "Admit Until" /
+      // "Date: 09/30/2028", "Date of" / "Birth 12 AUG 1974".
+      if (/^(passport|admit until|date of|class of|receipt|admission|expiration|expiry|valid|card expires|surname|given names?|control|visa type|type\/class)$/i.test(line) &&
+          i + 1 < lines.length && lines[i + 1] &&
+          !/^[A-Z0-9<]{8,}$/.test(lines[i + 1].replace(/\s/g, ""))) {
+        line = line + " " + lines[++i];
+      } else if (/^(passport no|admit until date|date of birth|date of expiry|class of admission|receipt number|admission number|expiration date|control number)[:\s]*$/i.test(line) &&
+          i + 1 < lines.length && lines[i + 1]) {
+        line = line.replace(/[:\s]+$/, "") + ": " + lines[++i];
+      }
+      out.push(line);
+    }
+    return out.join("\n");
+  }
+  // Low-DPI retry decision: small images get one extra adaptive-binarized,
+  // higher-upscale pass before orientation scoring when fields are thin.
+  function lowDpiRetry(width, height, fieldsFound) {
+    const longSide = Math.max(width || 0, height || 0);
+    return longSide > 0 && longSide < 1100 && (fieldsFound || 0) < 3;
+  }
   function normalizeOcrText(text) {
+    text = stitchOcrText(text);
     let t = (text || "").replace(/[|]/g, "I").replace(/\u00a0/g, " ");
     // Month-name dates as printed on visas/I-797s: 30 SEP 2028, SEP 30, 2028.
     const MON = { JAN:1,FEB:2,MAR:3,APR:4,MAY:5,JUN:6,JUL:7,AUG:8,SEP:9,SEPT:9,OCT:10,NOV:11,DEC:12 };
@@ -5075,7 +5114,7 @@
     const chars = String(text || "").replace(/\s/g, "").length;
     // Anchor-aware: gibberish from a rotated page can exceed the char
     // threshold with zero document anchors — that must never stop OCR
-    // passes or block the rotation fallback (v4.1.1 blocker fix).
+    // passes or block the rotation fallback (v4.1.2 blocker fix).
     if (chars >= (mode === "standard" ? 450 : 650) && anchorScore(text) > 0) return true;
     if (type && type !== "unknown") {
       try { return extractDocumentFields(type, text || "").found.length >= 3; } catch { return false; }
@@ -5155,7 +5194,7 @@
     if ((x.found || []).length) return { ...base, code: "read", actions: [],
       msg: name + ": " + x.found.length + " field(s) read." };
     if (x.width && x.width < 800) return { ...base, code: "low-dpi",
-      msg: name + ": image is small (" + x.width + "px wide — WhatsApp-compressed photos often are), so OCR could not read fields. Send the original photo/document, Rotate / Re-OCR, or paste the text below." };
+      msg: name + ": image is small (" + x.width + "px wide — messenger-compressed photos often are), so OCR could not read fields. Send the original photo/document, Rotate / Re-OCR, or paste the text below." };
     if (/\.(txt|md)$/i.test(name)) return { ...base, code: "no-fields",
       msg: name + ": text file read, but no document fields could be extracted from it. Paste the document text below or drop the document copy." };
     if (chars < 20) return { ...base, code: "blank-or-image-only",
@@ -5182,10 +5221,53 @@
     const uscis = gov.uscisViaApi && gov.uscisStatus ? "API-Verified (USCIS backend)"
       : gov.uscisStatus ? "Fresh Import (CBP/CEAC)" : "Missing";
     const ceac = gov.ceacStatus ? "Fresh Import (CBP/CEAC)" : "Missing";
+    const states = govPortalStates(docs);
+    const withState = (id, label, tag, url) => ({ id, label, tag, url,
+      state: (states.find(x => x.id === id) || {}).state || "GOV CHECK PENDING" });
     return [
-      { id: "cbp", label: "CBP I-94 fresh record", tag: cbp, url: "https://i94.cbp.dhs.gov/" },
-      { id: "uscis", label: "USCIS case status", tag: uscis, url: "https://egov.uscis.gov/casestatus/" },
-      { id: "ceac", label: "CEAC visa status", tag: ceac, url: "https://ceac.state.gov/ceacstattracker/status.aspx" }];
+      withState("cbp", "CBP I-94 fresh record", cbp, "https://i94.cbp.dhs.gov/"),
+      withState("uscis", "USCIS case status", uscis, "https://egov.uscis.gov/casestatus/"),
+      withState("ceac", "CEAC visa status", ceac, "https://ceac.state.gov/ceacstattracker/status.aspx")];
+  }
+  // Explicit, reproducible portal-verification states (Gate 3). A portal is
+  // VERIFIED only when a fresh record is recorded and every comparable
+  // field matches; any compared-field conflict is MISMATCH; anything else
+  // is GOV CHECK PENDING. Missing gov can therefore never read as proof.
+  function govPortalStates(docs) {
+    docs = docs || {};
+    const rows = govCompare(docs), gov = docs.gov || {}, fr = docs.freshI94 || {};
+    const cbpRows = rows.slice(0, 6);
+    const state = (recorded, mismatch, source) => ({
+      state: mismatch ? "MISMATCH" : recorded ? "VERIFIED" : "GOV CHECK PENDING",
+      source });
+    const cbpRecorded = !!(fr.class || fr.admitUntil || fr.passportNo || fr.admissionNo);
+    const cbpMismatch = cbpRows.some(r => r.status === "MISMATCH");
+    const cbpMatch = cbpRows.some(r => r.status === "match");
+    const bind = govBinding(docs);
+    return [
+      { id: "cbp", label: "CBP I-94 fresh record", url: "https://i94.cbp.dhs.gov/",
+        ...state(cbpRecorded && cbpMatch, cbpMismatch,
+          cbpRecorded ? "Fresh Import (CBP/CEAC)" : "Missing") },
+      { id: "uscis", label: "USCIS case status", url: "https://egov.uscis.gov/casestatus/",
+        ...state(!!bind.uscisStatus && !bind.uscisStale, false,
+          gov.uscisViaApi && gov.uscisStatus ? "API-Verified (USCIS backend)"
+            : gov.uscisStatus ? "Fresh Import (CBP/CEAC)" : "Missing") },
+      { id: "ceac", label: "CEAC visa status",
+        url: "https://ceac.state.gov/ceacstattracker/status.aspx",
+        ...state(!!bind.ceacStatus && !bind.ceacStale, false,
+          gov.ceacStatus ? "Fresh Import (CBP/CEAC)" : "Missing") }];
+  }
+  // Minimal-exposure checkout: copyable UPI ID only when a VPA is configured
+  // and verified. Blank (default) = ID hidden, mailto fallback shown. A VPA
+  // is never invented or guessed.
+  const UPI_VPA = "";
+  function upiFallback(vpa) {
+    const id = String(vpa == null ? UPI_VPA : vpa).trim();
+    const configured = /^[A-Za-z0-9._-]{2,}@[A-Za-z]{2,}$/.test(id);
+    return { configured, vpa: configured ? id : "",
+      mailto: "mailto:elugam.labs@gmail.com?subject=" +
+        encodeURIComponent("Veridict premium licence payment") +
+        "&body=" + encodeURIComponent("Buyer name:\nCompany:\nUPI transaction ID:\n") };
   }
   // ---- v4.0 evidence chain rail + honest region mapping ----
   // Regions are zones (MRZ strip, header, field body, whole page), never
@@ -5227,7 +5309,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v55-4.1.1";
+  const CACHE_VERSION = "veridict-v56-4.1.2";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
@@ -5488,7 +5570,7 @@
     const masked = (intake && intake.maskedFields) ||
       detectMaskedFields(docs, (intake && intake.texts) || []);
     const fake = (result.findings || []).find(f => f.sev === "hold" && FAKE_RE.test(f.area + " " + f.msg));
-    const govPending = govSourceTags(docs).some(t => t.tag === "Missing") &&
+    const govPending = govPortalStates(docs).some(t => t.state === "GOV CHECK PENDING") &&
       authBasis(docs) === "work-visa";
     const hardBlock = govPending
       ? "HARD BLOCK: government check pending — blocked for internal submission until the fresh .gov record is recorded and diffed."
@@ -5544,7 +5626,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

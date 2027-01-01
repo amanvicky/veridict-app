@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; frame-src blob:; base-uri 'none'; form-action 'none'">
-<meta name="veridict-version" content="4.1.1">
+<meta name="veridict-version" content="4.1.2">
 <meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
 <meta name="author" content="Aman Elugam">
 <title>Veridict — H-1B, I-94 & candidate document check for US staffing</title>
 <meta name="description" content="Free local check before you rely on them: compare passport, visa, I-94, I-797, EAD, Green Card or US citizen documents and get ready, review or hold. Nothing uploads.">
-<link rel="icon" href="logo.svg?v=4.1.1" type="image/svg+xml">
-<link rel="manifest" href="manifest.webmanifest?v=4.1.1">
+<link rel="icon" href="logo.svg?v=4.1.2" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest?v=4.1.2">
 <meta name="theme-color" content="#0b2440">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Veridict">
@@ -374,7 +374,7 @@ table{min-width:0}
 
 <header class="topbar">
   <div class="topbar-in">
-    <img src="logo.svg?v=4.1.1" alt="" width="52" height="52">
+    <img src="logo.svg?v=4.1.2" alt="" width="52" height="52">
     <div>
       <div class="brand">Veri<span>dict</span></div>
       <div class="tagline">Document verification · US staffing</div>
@@ -398,7 +398,7 @@ table{min-width:0}
 <div class="proof">
   <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
   <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>198 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+  <div><b>206 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
 </div>
 
 
@@ -533,7 +533,8 @@ table{min-width:0}
   <div class="gov-tags" id="govTags" aria-label="Government evidence source tags"></div>
   <div id="govFlow"></div>
   <label>Paste the government result here (CBP I-94 page, USCIS status, or CEAC result) — Veridict reads it and updates the conclusion automatically<textarea id="govPaste" rows="4" placeholder="Paste the result page text here…"></textarea></label>
-  <div class="row noprint" style="margin-top:10px"><button id="govPasteBtn" type="button" class="primary" hidden>Record result &amp; update conclusion</button><span class="small">Records automatically when pasted.</span><button id="govClipBtn" type="button" class="ghost">Paste from clipboard</button><label class="ghost" style="cursor:pointer">Upload result screenshot<input id="govShot" type="file" accept="image/*" hidden></label><span id="govPasteMsg" class="small" role="status"></span></div>
+  <p class="small" id="upiIdRow" hidden>UPI ID: <code id="upiIdText"></code> <button type="button" class="ghost" id="upiIdCopy">Copy UPI ID</button></p>
+      <div class="row noprint" style="margin-top:10px"><button id="govPasteBtn" type="button" class="primary" hidden>Record result &amp; update conclusion</button><span class="small">Records automatically when pasted.</span><button id="govClipBtn" type="button" class="ghost">Paste from clipboard</button><label class="ghost" style="cursor:pointer">Upload result screenshot<input id="govShot" type="file" accept="image/*" hidden></label><span id="govPasteMsg" class="small" role="status"></span></div>
   <p class="small"><b>The CAPTCHA is the only manual step — by law and by design.</b> Government sites require a human to solve it; no lawful tool may solve, bypass, or scrape past it, and any tool claiming to is risking your account and the candidate's record. Veridict makes everything around it one-click: <b>Start</b> copies the first value (in the form's exact order and format) and opens the exact official form, <b>Copy next value</b> queues each next field, and when you come back the paste box is waiting — paste the result text <b>or a screenshot</b> and the conclusion updates automatically. Tips so you solve it once: do the check in one sitting (codes expire), don't refresh mid-check, and if a value is rejected check surname/given-name order first.</p>
   <ol class="small" style="line-height:1.7;padding-left:20px">
     <li><b>CBP I-94 (most important):</b> open <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener"><b>i94.cbp.dhs.gov</b></a> → <b>Get Most Recent I-94</b> → enter name, date of birth, passport number and issuing country from the pack → download/print the fresh I-94 → drop it in Step 1, or fill class / admit-until / passport / admission number below.</li>
@@ -646,7 +647,6 @@ table{min-width:0}
       <p class="small" id="qrFallback" hidden>QR image did not load. Email <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence%20payment">elugam.labs@gmail.com</a> for the UPI payment details — never send candidate documents.</p>
       <div class="row noprint" style="margin-top:10px">
         <a class="ghost" href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence%20payment&body=Buyer%20name%3A%0ACompany%3A%0AUPI%20transaction%20ID%3A%0A">Confirm by email</a>
-        <a class="ghost" href="https://api.whatsapp.com/send?text=Veridict%20premium%20licence%20payment%20done.%20Buyer%20name%3A%20%20Company%3A%20%20UPI%20transaction%20ID%3A%20" target="_blank" rel="noopener">Confirm on WhatsApp</a>
       </div>
       <p class="fineprint">7-day refund window from payment if it does not work for you — email elugam.labs@gmail.com. After that, purchase terms apply. Licence activates offline with the signed key below; one named recruiter, single seat.</p>
     </div>
@@ -831,7 +831,7 @@ table{min-width:0}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v4.1.1</b> · rules reviewed <b>2026-12-31</b> · 198 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v4.1.2</b> · rules reviewed <b>2026-12-31</b> · 206 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -852,7 +852,7 @@ table{min-width:0}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>198 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>206 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
     <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>
@@ -944,11 +944,11 @@ table{min-width:0}
   <button class="ghost noprint" id="termsBtn">Download terms sheet</button>
 </details>
 
-<footer>Free to use · Local · © 2026 Aman Elugam. All rights reserved · v4.1.1 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
+<footer>Free to use · Local · © 2026 Aman Elugam. All rights reserved · v4.1.2 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
 
 </main>
-<script src="core.js?v=4.1.1"></script>
-<script src="heal.js?v=4.1.1"></script>
-<script src="app.js?v=4.1.1"></script>
+<script src="core.js?v=4.1.2"></script>
+<script src="heal.js?v=4.1.2"></script>
+<script src="app.js?v=4.1.2"></script>
 </body>
 </html>

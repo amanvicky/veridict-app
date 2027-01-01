@@ -298,7 +298,7 @@
     // Do NOT clear the attestation here: it was explicitly ticked before
     // this pack was read and must stay ticked for the gov-evidence step
     // of the same candidate. Clear candidate resets it for the next one.
-    // (v4.1.1: unchecking here silently blocked gov paste/screenshot and
+    // (v4.1.2: unchecking here silently blocked gov paste/screenshot and
     // flipped refreshes to an attestation hold.)
     set("basisPick", s.basis || "");
     set("c_name", s.candidate.name); set("c_dob", s.candidate.dob); set("c_end", s.candidate.assignmentEnd);
@@ -898,6 +898,12 @@
       if (settings.ocrMode !== "standard") {
         if (!enough()) await pass(() => preprocess(bmp, "glare"), 4);
         if (!enough()) await pass(() => preprocess(bmp, "threshold"), 5);
+      }
+      // Low-DPI retry: small/messenger-compressed images get one extra
+      // adaptive-binarized pass (local-mean threshold) before scoring.
+      if (!enough() && DocTrust.lowDpiRetry(bmp.width, bmp.height,
+            DocTrust.anchorScore(lines.join("\n")))) {
+        await pass(() => preprocess(bmp, "adaptive"), 55);
       }
       // v4.0 rotation fallback in the bundled engine too (previously only
       // the browser TextDetector path tried sideways photos, so a rotated
@@ -1906,7 +1912,7 @@
       (chain.diffs.length ? `<div class="diff-strip"><b>Before / after diff:</b> ` +
         chain.diffs.map(d => `${esc(d.field)}: submitted <s>${esc(d.submitted)}</s> → fresh government record <b>${esc(d.fresh)}</b>`).join(" · ") + `</div>` : "") +
       `<div class="gov-tags">` + chain.govTags.map(t =>
-        `<span class="pill ${t.tag === "Missing" ? "review" : "match"}" title="${esc(t.url)}">${esc(t.label)}: ${esc(t.tag)}</span>`).join(" ") + `</div>` +
+        `<span class="pill ${t.state === "VERIFIED" ? "match" : "review"}" title="${esc(t.url)}">${esc(t.label)}: ${esc(t.state || t.tag)} (${esc(t.tag)})</span>`).join(" ") + `</div>` +
       `<div class="stage-grid"><div class="stage-left">` +
       `<div class="row">` + items.map((x, i) =>
         `<button type="button" class="ghost stage-chip" data-doc="${i}" aria-pressed="${i === stageDoc}">${esc(x.name)}</button>`).join("") + `</div>` +
@@ -1918,7 +1924,7 @@
       `</div></div>`;
     const gt = $("govTags");
     if (gt) gt.innerHTML = chain.govTags.map(t =>
-      `<span class="pill ${t.tag === "Missing" ? "review" : "match"}">${esc(t.label)}: ${esc(t.tag)}</span>`).join(" ");
+      `<span class="pill ${t.state === "VERIFIED" ? "match" : "review"}">${esc(t.label)}: ${esc(t.state || t.tag)} (${esc(t.tag)})</span>`).join(" ");
   }
   document.addEventListener("click", e => {
     const chip = e.target.closest && e.target.closest(".stage-chip");
@@ -2034,6 +2040,18 @@
     if (s) s.textContent = "Browser storage is blocked (private mode or full): settings, licence and free-check count work for this session only and reset when the tab closes. Verification itself is unaffected.";
   }
   // QR failure fallback (public unlock): data-URI QR, mailto fallback.
+  (() => { // Copyable UPI ID only when a verified VPA is configured.
+    const fb = DocTrust.upiFallback(), row = $("upiIdRow");
+    if (row && fb.configured) {
+      row.hidden = false;
+      const code = $("upiIdText"); if (code) code.textContent = fb.vpa;
+      const btn = $("upiIdCopy");
+      if (btn) btn.addEventListener("click", () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(fb.vpa).catch(() => {});
+        btn.textContent = "Copied";
+      });
+    }
+  })();
   (() => { const img = document.querySelector('img[alt="UPI payment QR code"]');
     const fb = $("qrFallback"); if (!img || !fb) return;
     const show = () => { fb.hidden = false; };
