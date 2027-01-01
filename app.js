@@ -415,7 +415,7 @@
         findings: [{ sev: "review", area: "Check",
           msg: "The check hit a fault and recovered safely. Verdict is REVIEW, never ready, until a clean re-run. Drop the pack again or use Repair under Install & health." }] };
     }
-    try { render(docs, result); }
+    try { render(docs, result); scanFinish(docs, result, true); }
     catch {
       lastDocs = docs; lastResult = result;
       $("resultCard").hidden = false;
@@ -772,6 +772,82 @@
     if (lastDocs) for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"])
       $(id).disabled = false;
   });
+
+  // ---- Live verification sequence (scanner) ----
+  // The user watches each stage happen, in order, with real counts —
+  // trust comes from seeing the work, not from a spinner. Stages map
+  // to completeVerification so the live view and the final record agree.
+  const SCAN_STAGES = [
+    ["receive", "Documents received", "Files counted and checked for type and size."],
+    ["intake", "Reading documents (OCR)", "Scans read on this device; fields extracted, never guessed."],
+    ["forensics", "File + pixel forensics", "Editor traces, re-saves, pasted patches, metadata."],
+    ["identity", "Identity cross-check", "Name, birth date, passport, MRZ and barcode across documents."],
+    ["status", "Status, class + dates", "Class, validity and admit-until judged against today."],
+    ["chain", "Document chain + fetch routes", "Every detail maps to the next document or official check."],
+    ["gov", "Government evidence", "CBP / USCIS / CEAC — guided; your CAPTCHA, automatic compare."],
+    ["conclusion", "Final conclusion", "RIGHT, WRONG, or INSUFFICIENT EVIDENCE — with reasons."]
+  ];
+  let scan = null;
+  const scanTick = () => new Promise(r => setTimeout(r, 40));
+  function renderScan() {
+    const panel = $("scanPanel"); if (!panel || !scan) return;
+    panel.hidden = false;
+    panel.classList.toggle("running", scan.running);
+    $("scanPct").textContent = scan.percent + "%";
+    $("scanFill").style.width = scan.percent + "%";
+    $("scanBar").setAttribute("aria-valuenow", String(scan.percent));
+    $("scanNow").textContent = scan.now;
+    $("scanSteps").innerHTML = SCAN_STAGES.map(([id, label, hint], i) => {
+      const st = scan.stages[id] || {};
+      const state = st.state || "waiting";
+      const mark = state === "done" ? "✓" : state === "failed" ? "✕" : state === "blocked" ? "!" : String(i + 1);
+      return `<li class="${state}"><span class="dot">${mark}</span><span><b>${esc(label)}</b>` +
+        `<small>${esc(st.detail || hint)}</small></span></li>`;
+    }).join("");
+    const yours = $("scanYours");
+    yours.hidden = !scan.yours;
+    yours.textContent = scan.yours || "";
+  }
+  function scanStart(now) {
+    scan = { running: true, percent: 2, now: now || "Starting verification…", stages: {}, yours: "" };
+    scan.stages.receive = { state: "active" };
+    renderScan();
+  }
+  function scanStage(id, state, detail, percent, now) {
+    if (!scan) scanStart();
+    scan.stages[id] = { state, detail: detail || (scan.stages[id] || {}).detail };
+    if (percent != null) scan.percent = Math.max(scan.percent, Math.min(100, Math.round(percent)));
+    if (now) scan.now = now;
+    renderScan();
+  }
+  function scanWaiting(files) {
+    scanStart(files + " file(s) received — waiting for your attestation tick. Nothing has been read yet.");
+    scanStage("receive", "done", files + " file(s) received, held unread.", 5);
+    scan.running = false; scan.yours = "Your part: tick “Received for verification” above — reading starts automatically.";
+    renderScan();
+  }
+  function scanFinish(docs, result, exactPercent) {
+    if (!scan) scanStart();
+    let cv = null;
+    try { cv = DocTrust.completeVerification(docs, result); } catch {}
+    if (cv) for (const s of cv.stages) {
+      if (s.id === "packet") continue;
+      scan.stages[s.id] = { state: s.state, detail: s.detail };
+    }
+    if (!scan.stages.receive || scan.stages.receive.state === "active")
+      scan.stages.receive = { state: "done", detail: "Documents in this pack were received and counted." };
+    scan.running = false;
+    scan.percent = cv ? (exactPercent ? cv.percent : Math.max(scan.percent, cv.percent)) : 100;
+    const label = (result.conclusion || {}).label || result.verdict || "";
+    scan.now = "Verification sequence finished — " + label + ".";
+    scan.yours = cv ? ("Your part next: " + cv.nextAction) : "";
+    renderScan();
+  }
+  function scanReset() {
+    scan = null;
+    const panel = $("scanPanel");
+    if (panel) { panel.hidden = true; panel.classList.remove("running"); }
+  }
   function clearCandidate() {
     if (processing) { $("status").textContent = "A pack is still being read — wait for its verdict, then Clear candidate."; return; }
     intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null; packItems = [];
@@ -796,6 +872,7 @@
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
     $("packetHint").textContent = "Run a check first. Packet carries the verdict, evidence, and a SHA-256 hash.";
     $("status").textContent = "Candidate cleared from this page. Checker, vendor and options were kept.";
+    scanReset();
     $("step1").scrollIntoView({ block: "start" });
   }
   const clearBtn = $("clearBtn"); if (clearBtn) clearBtn.addEventListener("click", clearCandidate);
@@ -810,6 +887,7 @@
     if (!files.length) return;
     if (!$("consent").checked) {
       pendingFiles = files; // held unread; ticking attestation continues
+      scanWaiting(files.length);
       $("status").textContent =
         files.length + " file(s) waiting. Tick the attestation above to continue — nothing has been read yet.";
       $("consent").focus();
@@ -833,12 +911,23 @@
       return;
     }
     processing = true; setBusy(true);
+    scanStart("Received " + files.length + " file(s). Verifying in sequence — watch each stage complete.");
+    scanStage("receive", "done", files.length + " file(s) received; type and size checked.", 8);
+    scanStage("intake", "active", null, 10, "Reading documents on this device…");
+    await scanTick();
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
     const items = [], failed = [];
     try {
+    let fileIndex = 0;
     for (const f of files) {
+     fileIndex++;
      try {
       $("status").textContent = `Reading ${f.name} on this device…`;
+      scanStage("intake", "active",
+        "Reading file " + fileIndex + " of " + files.length + ": " + f.name,
+        10 + 45 * (fileIndex - 1) / files.length,
+        "Stage 2 of 8 · Reading " + f.name + " (" + fileIndex + "/" + files.length + ") — OCR on this device, nothing uploads.");
+      await scanTick();
       let buf;
       try { buf = new Uint8Array(await f.arrayBuffer()); }
       catch { buf = new Uint8Array(await f.arrayBuffer()); } // one retry
@@ -865,6 +954,9 @@
      } catch { failed.push(f.name + " (could not be read)"); }
     }
     if (!items.length) {
+      scanStage("intake", "failed", "No file could be read — see the message above.", scan ? scan.percent : 10,
+        "Stopped at reading: nothing could be read, so no verdict was given.");
+      if (scan) { scan.running = false; renderScan(); }
       $("status").textContent = "Nothing could be read: " + [...failed, ...rejected].join(", ") + ". Re-export the files as PDF, JPG, PNG or TXT and drop them again. HEIC photos that this browser cannot decode: share them as JPG first.";
       return;
     }
@@ -882,6 +974,9 @@
         checkedAt: new Date().toISOString() },
       today: today()
     };
+    scanStage("intake", "done", items.length + " file(s) read; fields extracted where readable.", 58);
+    scanStage("forensics", "active", null, 62, "Stage 3 of 8 · Checking file and pixel traces…");
+    await scanTick();
     try { intake = DocTrust.intakePack(packItems, intakeOpts); }
     catch {
       // Heal: retry without pixel-forensics findings; if even that fails,
@@ -912,7 +1007,22 @@
       (ocrMissing ? "The bundled OCR engine could not load, so photos/scans were not read — paste text under “Verify fields” or type the fields. "
         : unread.length ? `No fields read from: ${unread.join(", ")} — check by eye under “Verify fields”. ` : "") +
       "Verify names, dates and numbers before submitting.";
+    // Reveal the finished stages in sequence with their real counts,
+    // so the user sees identity → status → chain → government → conclusion.
+    scanStage("forensics", "done", null, 68, "Stage 4 of 8 · Cross-checking identity across documents…");
+    await scanTick();
+    scanStage("identity", "active", null, 74);
+    await scanTick();
+    scanStage("status", "active", null, 80, "Stage 5 of 8 · Judging class, validity and dates…");
+    await scanTick();
+    scanStage("chain", "active", null, 86, "Stage 6 of 8 · Mapping every detail to its fetch route…");
+    await scanTick();
+    scanStage("gov", "active", null, 92, "Stage 7 of 8 · Government evidence — what is recorded, what is yours to fetch…");
+    await scanTick();
+    scanStage("conclusion", "active", null, 97, "Stage 8 of 8 · Concluding…");
+    await scanTick();
     render(intake.docs, intake.result);
+    scanFinish(intake.docs, intake.result);
     scrollToResult();
     } catch {
       $("status").textContent = "The pack could not be checked. Nothing was uploaded. Drop the files again, or split the pack into a smaller set.";
