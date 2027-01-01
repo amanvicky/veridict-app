@@ -2148,11 +2148,16 @@
     const name = c.name || p.name || i.name || v.name || gc.name || sid.name || res.name || "";
     const dob = c.dob || p.dob || i.dob || fr.dob || gc.dob || uc.dob || sid.dob || "";
     const passportNo = p.number || i.passportNo || fr.passportNo || v.passportNo || "";
-    const items = [], seen = new Set();
+    const items = [], seen = new Map();
     // status: in-pack | fetchable-now | ask-now | needs-read | ignore
     const add = (from, target, targetLabel, via, viaValue, source, priority, action, url) => {
       const key = target + "|" + source + "|" + (source === "government" ? String(viaValue || "") : "");
-      if (seen.has(key)) return; seen.add(key);
+      if (seen.has(key)) { const prev = seen.get(key);
+        if (prev.from !== from && !prev.alsoFrom.includes(label(from))) prev.alsoFrom.push(label(from));
+        if (prev.status === "needs-read" && viaValue) { prev.status = source === "government" ? "fetchable-now" : "ask-now";
+          prev.identifier = mask(viaValue); prev.missingDetails = []; prev.action = action; }
+        else if (priority < prev.priority && viaValue) { prev.priority = priority; prev.via = via; prev.action = action; }
+        return; }
       let status;
       if (presentFiles.has(target) || (target === "freshI94" && fr.admitUntil) ||
           (target === "uscisStatus" && gov.uscisStatus) ||
@@ -2163,11 +2168,18 @@
       else if (source === "ignore") status = "ignore";
       else if (!viaValue) status = "needs-read";
       else status = source === "government" ? "fetchable-now" : "ask-now";
-      items.push({ from, fromLabel: label(from), target, targetLabel,
-        via, identifier: viaValue ? mask(viaValue) : "", source, status, priority,
+      const missingDetails = status !== "needs-read" ? [] :
+        (target === "freshI94" || target === "travelHistory")
+          ? [["name", name], ["date of birth", dob], ["passport number", passportNo]]
+              .filter(([, val]) => !val).map(([k]) => k)
+        : target === "ceacStatus" ? ["application / DS-160 ID"]
+        : target === "uscisStatus" ? ["receipt number"] : [via];
+      const item = { from, fromLabel: label(from), alsoFrom: [], target, targetLabel,
+        via, identifier: viaValue ? mask(viaValue) : "", source, status, priority, missingDetails,
         action: status === "needs-read"
-          ? "Identifier not read from the given document yet — clearer scan or type it, then this fetch opens. Other routes continue meanwhile."
-          : action, url: url || "" });
+          ? "Waiting on " + (missingDetails.join(" + ") || via) + " — read it from the given document (clearer scan) or type it, then this fetch opens. Other routes continue meanwhile."
+          : action, url: url || "" };
+      items.push(item); seen.set(key, item);
     };
     const cbpVia = passportNo && name && dob ? passportNo : "";
     const cbp = from => {
@@ -2511,6 +2523,72 @@
         ask(k, target, via, (docs[k] || {}).receipt || (docs[k] || {}).employer ||
           (docs[k] || {}).caseNumber || (docs[k] || {}).sevisId || name, pri, why);
     }
+
+    // ---- Expiry- and class-driven fetches: dates on given documents ----
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const within = (dateStr, daysAhead) => { const dt = d(dateStr);
+      return dt && dt <= new Date(today.getTime() + daysAhead * 864e5); };
+    if (present.has("visa") && within(v.expiry, 0))
+      ask("visa", "i797", "visa expiry " + v.expiry, v.expiry, 1,
+        "foil is expired for entry; the latest extension approval is what proves status today.");
+    if (present.has("passport") && within(p.expiry, 183))
+      add("passport", "passportRenewal", "Passport renewal / new passport",
+        "passport expiry " + p.expiry, p.expiry, "ask", 2,
+        "Ask now — passport expires within 6 months; many entries need 6-month validity, and a renewed passport changes the number the CBP fetch uses.", "");
+    if (present.has("ead") && within(e.validTo, 180))
+      ask("ead", "i765", "EAD valid-to " + e.validTo, e.validTo, 1,
+        "card expires within 180 days (or already has); renewal receipt + auto-extension notice carry work proof.");
+    if (present.has("greenCard") && within(gc.cardExpires, 90) && !isConditionalCategory(gc.category))
+      ask("greenCard", "i90", "card expiry " + gc.cardExpires, gc.cardExpires, 1,
+        "10-year card near expiry; I-90 receipt extends validity (status itself does not expire).");
+    if (present.has("stateId") && (sid.limitedTerm || /limited/i.test(String(sid.type || ""))))
+      ask("stateId", "i797", "limited-term ID", sid.number || name, 1,
+        "limited-term ID was issued against lawful-presence evidence running to its expiry; that approval/I-94 is the document behind it.");
+    for (const src of ["i94", "freshI94"]) {
+      if (!present.has(src)) continue;
+      const doc = docs[src] || {}, sc = norm(doc.class || cls);
+      if (/^D\s*\/\s*S$/i.test(String(doc.admitUntil || "")) && sc === "F1")
+        ask(src, "i20", "admit-until D/S", doc.admitUntil, 1,
+          "duration-of-status stay rests on the I-20 program/OPT dates.");
+      if (/^D\s*\/\s*S$/i.test(String(doc.admitUntil || "")) && sc === "J1")
+        add(src, "ds2019", "DS-2019 (exchange visitor)", "admit-until D/S", doc.admitUntil, "ask", 1,
+          "Ask for this copy now — DS-2019 program dates carry a D/S J-1 stay.", "");
+      if (sc === "O1" || sc === "O1A" || sc === "O1B")
+        add(src, "itinerary", "O-1 itinerary / agent letter", "O-1 class", sc, "ask", 2,
+          "Ask for this copy now — itinerary/agent letter must agree with the petition employer and dates.", "");
+      if (sc === "H4")
+        add(src, "marriageCert", "Marriage certificate (principal link)", "H-4 class", sc, "ask", 2,
+          "Ask for this copy now — links the dependent to the principal approval.", "");
+      if (sc === "L2S")
+        add(src, "eadLookup", "Separate EAD for L-2S", "L-2S class", sc, "ignore", 9,
+          "L-2S is work-authorized incident to status — no EAD to fetch; the I-94 class itself is the evidence.", "");
+      if (["B1", "B2", "B1B2"].includes(sc))
+        add(src, "workAuthLookup", "Work authorization for visitor class", "visitor class", sc, "ignore", 9,
+          "Visitor class carries no work authorization to fetch — a work class/EAD document would have to replace it.", "");
+    }
+    if (present.has("offerLetter"))
+      ask("offerLetter", "lca", "employer / job on offer", (docs.offerLetter || {}).employer, 3,
+        "certified LCA job/wage/worksite must agree with the offered job.");
+    for (const k of ["paystub", "w2"])
+      if (present.has(k))
+        add(k, "taxTranscript", "IRS tax transcript", "employer on " + label(k),
+          (docs[k] || {}).employer, "ignore", 9,
+          "IRS transcripts are the candidate's own record, not a recruiter fetch — ignored. Employer/year agreement in the pack carries this.", "");
+    if (present.has("travelHistory"))
+      ask("travelHistory", "passport", "entries on travel history", name, 2,
+        "passport entry stamps/pages must agree with the government entry list.");
+
+    // ---- Second-order chain: what each fetched document then unlocks ----
+    const UNLOCKS = { passport: ["Fresh CBP I-94", "CBP travel history", "Visa foil check"],
+      i797: ["USCIS case status (receipt)", "Fresh CBP comparison"],
+      i94: ["Fresh CBP I-94 comparison"], visa: ["CEAC status", "Fresh CBP I-94"],
+      ead: ["USCIS case status (receipt)"], ds160: ["CEAC status"],
+      i485: ["USCIS case status", "C09 EAD"], i765: ["USCIS case status", "EAD card"],
+      i751: ["USCIS case status"], i829: ["USCIS case status"], i90: ["USCIS case status"],
+      i140: ["USCIS case status", "I-485"], lca: ["DOL disclosure comparison"],
+      greenCard: ["Back-of-card MRZ check"], stateId: ["Barcode-vs-print check"],
+      i20: ["OPT/STEM EAD check"], resume: ["Offer / paystub chain"] };
+    for (const x of items) x.unlocks = UNLOCKS[x.target] || [];
 
     const rank = { "fetchable-now": 0, "ask-now": 1, "needs-read": 2, "in-pack": 3, "ignore": 4 };
     items.sort((a, b) => rank[a.status] - rank[b.status] || a.priority - b.priority);
@@ -4151,7 +4229,7 @@
       "", "## One document fetches the rest (related-document fetch chain)",
       ...((result.relatedFetch || relatedFetchChain(docs)).items.length
         ? (result.relatedFetch || relatedFetchChain(docs)).items.map(x =>
-            `- [${x.status.toUpperCase()}] From ${x.fromLabel} via ${x.via}${x.identifier ? " (" + x.identifier + ")" : ""} → ${x.targetLabel}: ${x.action}${x.url ? " Official: " + x.url : ""}`)
+            `- [${x.status.toUpperCase()}] From ${x.fromLabel}${x.alsoFrom && x.alsoFrom.length ? " (also " + x.alsoFrom.join(", ") + ")" : ""} via ${x.via}${x.identifier ? " (" + x.identifier + ")" : ""} → ${x.targetLabel}: ${x.action}${x.missingDetails && x.missingDetails.length ? " Missing detail: " + x.missingDetails.join(" + ") + "." : ""}${x.unlocks && x.unlocks.length ? " Then unlocks: " + x.unlocks.join(", ") + "." : ""}${x.url ? " Official: " + x.url : ""}`)
         : ["- No document given yet — drop one document and its related fetches appear here."]),
       "- " + (result.relatedFetch || relatedFetchChain(docs)).note,
       "", "## Document chain (next official checks, no scraping)",

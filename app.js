@@ -356,8 +356,10 @@
           `<p class='small'>From the document(s) given, Veridict tries every related fetch: <b>${rf.counts.fetchableNow} government fetch(es) open now</b>, ${rf.counts.askNow} to ask for now, ${rf.counts.needsRead} waiting on a clearer read, ${rf.counts.inPack} already in the pack, ${rf.counts.ignored} cannot be fetched lawfully (ignored, not chased).</p>` +
           rf.items.map(x =>
             `<div class="finding ${x.status === "fetchable-now" || x.status === "in-pack" ? "ok" : x.status === "ignore" ? "" : "review"}">` +
-            `<b>${esc(x.status)} · ${esc(x.fromLabel)} → ${esc(x.targetLabel)}</b><br>` +
+            `<b>${esc(x.status)} · ${esc(x.fromLabel)}${x.alsoFrom && x.alsoFrom.length ? " (also " + esc(x.alsoFrom.join(", ")) + ")" : ""} → ${esc(x.targetLabel)}</b><br>` +
             `Via ${esc(x.via)}${x.identifier ? " (" + esc(x.identifier) + ")" : ""}. ${esc(x.action)}` +
+            (x.missingDetails && x.missingDetails.length ? ` <b>Missing detail: ${esc(x.missingDetails.join(" + "))}.</b>` : "") +
+            (x.unlocks && x.unlocks.length ? ` Then unlocks: ${esc(x.unlocks.join(", "))}.` : "") +
             (x.url && x.status === "fetchable-now" ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">Fetch on official site</a>.` : "") +
             "</div>").join("") +
           `<p class="small">${esc(rf.note)}</p>`
@@ -859,6 +861,20 @@
     const panel = $("scanPanel"); if (!panel || !scan) return;
     panel.hidden = false;
     panel.classList.toggle("running", scan.running);
+    for (const c of ["finished-ok", "finished-bad", "finished-wait"])
+      panel.classList.toggle(c, !scan.running && scan.finishKind === c.slice(9));
+    const doneCount = SCAN_STAGES.filter(([id]) => (scan.stages[id] || {}).state === "done").length;
+    if ($("scanCount")) $("scanCount").textContent = doneCount + " of 8 stages";
+    if ($("scanLive")) $("scanLive").textContent = scan.running ? "Live" : "Finished";
+    const stamp = $("scanStamp");
+    if (stamp) {
+      stamp.hidden = scan.running || !scan.stamp;
+      stamp.textContent = scan.stamp || "";
+      stamp.className = "scan-stamp " + (scan.finishKind || "");
+    }
+    const fileBox = $("scanFiles");
+    if (fileBox) fileBox.innerHTML = (scan.files || []).map((name, i) =>
+      `<span class="${i === scan.currentFile ? "current" : i < scan.currentFile ? "done" : ""}" title="${esc(name)}">${i < scan.currentFile ? "✓ " : i === scan.currentFile ? "● " : ""}${esc(name)}</span>`).join("");
     $("scanPct").textContent = scan.percent + "%";
     $("scanFill").style.width = scan.percent + "%";
     $("scanBar").setAttribute("aria-valuenow", String(scan.percent));
@@ -874,8 +890,9 @@
     yours.hidden = !scan.yours;
     yours.textContent = scan.yours || "";
   }
-  function scanStart(now) {
-    scan = { running: true, percent: 2, now: now || "Starting verification…", stages: {}, yours: "" };
+  function scanStart(now, files) {
+    scan = { running: true, percent: 2, now: now || "Starting verification…", stages: {}, yours: "",
+      files: files || [], currentFile: -1, stamp: "", finishKind: "" };
     scan.stages.receive = { state: "active" };
     renderScan();
   }
@@ -903,6 +920,10 @@
     if (!scan.stages.receive || scan.stages.receive.state === "active")
       scan.stages.receive = { state: "done", detail: "Documents in this pack were received and counted." };
     scan.running = false;
+    scan.currentFile = (scan.files || []).length;
+    const verdict = String(result.verdict || "").toLowerCase();
+    scan.finishKind = verdict === "ready" ? "ok" : verdict === "hold" ? "bad" : "wait";
+    scan.stamp = verdict === "ready" ? "REAL" : verdict === "hold" ? "FAKE / WRONG" : "NOT PROVEN YET";
     // Percent from the 8 scan stages actually shown (packet excluded):
     // cv.percent caps at 88 and the running 97% stuck even when stages
     // were blocked — both misled. Done stages / 8 is the honest number.
@@ -916,7 +937,7 @@
   function scanReset() {
     scan = null;
     const panel = $("scanPanel");
-    if (panel) { panel.hidden = true; panel.classList.remove("running"); }
+    if (panel) { panel.hidden = true; panel.classList.remove("running", "finished-ok", "finished-bad", "finished-wait"); }
   }
   function clearCandidate() {
     if (processing) { $("status").textContent = "A pack is still being read — wait for its verdict, then Clear candidate."; return; }
@@ -979,7 +1000,7 @@
       return;
     }
     processing = true; setBusy(true);
-    scanStart("Received " + files.length + " file(s). Verifying in sequence — watch each stage complete.");
+    scanStart("Received " + files.length + " file(s). Verifying in sequence — watch each stage complete.", files.map(f => f.name));
     scanStage("receive", "done", files.length + " file(s) received; type and size checked.", 8);
     scanStage("intake", "active", null, 10, "Reading documents on this device…");
     await scanTick();
@@ -989,6 +1010,7 @@
     let fileIndex = 0;
     for (const f of files) {
      fileIndex++;
+     if (scan) scan.currentFile = fileIndex - 1;
      try {
       $("status").textContent = `Reading ${f.name} on this device…`;
       scanStage("intake", "active",
@@ -1024,7 +1046,7 @@
     if (!items.length) {
       scanStage("intake", "failed", "No file could be read — see the message above.", scan ? scan.percent : 10,
         "Stopped at reading: nothing could be read, so no verdict was given.");
-      if (scan) { scan.running = false; renderScan(); }
+      if (scan) { scan.running = false; scan.finishKind = "wait"; scan.stamp = "NOT PROVEN YET"; scan.currentFile = scan.files.length; renderScan(); }
       $("status").textContent = "Nothing could be read: " + [...failed, ...rejected].join(", ") + ". Re-export the files as PDF, JPG, PNG or TXT and drop them again. HEIC photos that this browser cannot decode: share them as JPG first.";
       return;
     }
