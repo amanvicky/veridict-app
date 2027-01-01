@@ -769,14 +769,26 @@
       $(id).disabled = false;
   });
   function clearCandidate() {
+    if (processing) { $("status").textContent = "A pack is still being read — wait for its verdict, then Clear candidate."; return; }
     intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null; packItems = [];
     const keep = new Set(["meta_checker","meta_vendor","consent","lic_buyer","lic_company","lic_key"]);
     document.querySelectorAll("input,textarea,select").forEach(el => {
       if (keep.has(el.id) || el.id.startsWith("opt_")) return;
       if (el.type === "checkbox") el.checked = false; else el.value = "";
     });
-    $("consent").checked = false;
-    $("received").innerHTML = ""; $("resultCard").hidden = true;
+    $("consent").checked = false; // attestation never carries to the next candidate
+    clearTimeout(editTimer); clearTimeout(govTimer); clearTimeout(govPasteTimer);
+    // Wipe every rendered candidate trace, not just the form: the gov
+    // section sits outside the result card and its copy chips carry
+    // passport/receipt values for the previous candidate.
+    for (const id of ["received","verdict","summaryOut","completeOut","orderOut","detailTabsOut",
+      "genuinenessOut","fetchOut","bgOut","missingOut","alternativesOut","chainOut","chainGraphOut",
+      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg"]) { const el = $(id); if (el) el.innerHTML = ""; }
+    govCopyValues = []; for (const k of Object.keys(govQueue)) delete govQueue[k];
+    govAwaitingReturn = false;
+    try { renderGovFlow(collect()); } catch {}
+    try { renderChecklist(); } catch {}
+    $("resultCard").hidden = true;
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
     $("packetHint").textContent = "Run a check first. Packet carries the verdict, evidence, and a SHA-256 hash.";
     $("status").textContent = "Candidate cleared from this page. Checker, vendor and options were kept.";
@@ -1051,7 +1063,7 @@
     govCopyValues = [];
     const pill = s => s === "match" ? "✓ MATCH" : s === "mismatch" ? "✗ MISMATCH"
       : s === "recorded" ? "✓ RECORDED" : s === "not-needed" ? "NOT NEEDED" : "○ NOT RECORDED";
-    el.innerHTML = `<p class="small"><b>Government verification: ${flow.doneCount}/${flow.neededCount} recorded.</b> ${esc(flow.gate)}</p>` +
+    el.innerHTML = `<p class="small"><b>Government verification: ${flow.doneCount}/${flow.neededCount} complete.</b> ${esc(flow.gate)}</p>` +
       flow.steps.map((s, i) => {
         const chips = s.copyFields.map(f => {
           const idx = govCopyValues.push(f.value) - 1;

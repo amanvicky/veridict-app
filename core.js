@@ -1665,27 +1665,31 @@
     const has = (sev, re) => F.some(f => f.sev === sev && re.test(f.area + " " + f.msg));
     const bad = re => has("hold", re) ? "failed" : has("review", re) ? "blocked" : "done";
     const flow = result.govFlow || govFlow(docs);
-    const govState = flow.neededCount === 0 ? "done"
-      : flow.steps.some(s => s.state === "mismatch") ? "failed"
-      : flow.complete ? "done" : "blocked";
+    const anyVal = o => o && Object.values(o).some(v => v !== "" && v != null && v !== false);
+    const hasDocs = ["candidate","passport","visa","i94","freshI94","i797","ead","greenCard","usCitizen","stateId"].some(k => anyVal(docs[k]))
+      || (docs.fileFindings || []).length > 0;
+    const govState = flow.steps.some(s => s.state === "mismatch") ? "failed"
+      : flow.complete ? "done"
+      : flow.neededCount === 0 && hasDocs ? "done" : "blocked";
     const stages = [
-      { id: "intake", label: "Intake + OCR reading", state: bad(/intake|ocr|unread|classif/i),
-        detail: "Files classified, scans read on-device, fields extracted. Nothing uploads." },
-      { id: "forensics", label: "File + pixel forensics", state: bad(/file|image|editor|incremental|metadata|font|patch|noise/i),
-        detail: "Editor traces, re-saves, pasted patches and metadata checked on every file." },
-      { id: "identity", label: "Identity cross-check", state: bad(/name|dob|passport|mrz|barcode|mismatch/i),
+      { id: "intake", label: "Intake + OCR reading", state: !hasDocs ? "blocked" : bad(/intake|ocr|unread|classif/i),
+        detail: hasDocs ? "Files classified, scans read on-device, fields extracted. Nothing uploads." : "No documents given yet — nothing has been read." },
+      { id: "forensics", label: "File + pixel forensics", state: !(docs.fileFindings || []).length ? "blocked" : bad(/file|image|editor|incremental|metadata|font|patch|noise/i),
+        detail: (docs.fileFindings || []).length ? "Editor traces, re-saves, pasted patches and metadata checked on every file." : "No file dropped yet — typed fields alone get no file forensics." },
+      { id: "identity", label: "Identity cross-check", state: !(docs.candidate || {}).name ? "blocked" : bad(/name|dob|passport|mrz|barcode|mismatch/i),
         detail: "Name, birth date, passport, MRZ and barcode compared across documents." },
-      { id: "status", label: "Status, class + dates", state: bad(/expir|admit|class|valid|assignment|work auth/i),
+      { id: "status", label: "Status, class + dates",
+        state: ![(docs.visa||{}).class,(docs.i94||{}).class,(docs.i797||{}).validTo,(docs.ead||{}).validTo,(docs.greenCard||{}).cardExpires,(docs.usCitizen||{}).expiry].some(Boolean) ? "blocked" : bad(/expir|admit|class|valid|assignment|work auth/i),
         detail: "Class, validity, admit-until and assignment coverage judged against today." },
-      { id: "chain", label: "Document chain + missing", state: (result.alternatives || []).length ? "blocked" : bad(/missing|chain|receipt/i),
+      { id: "chain", label: "Document chain + missing", state: !hasDocs || (result.alternatives || []).length ? "blocked" : bad(/missing|chain|receipt/i),
         detail: "Every identifier generates its next check; missing documents get alternatives." },
       { id: "gov", label: "Government evidence", state: govState,
         detail: flow.neededCount === 0 ? "No government check generated for this basis."
-          : flow.doneCount + "/" + flow.neededCount + " official checks recorded (CBP / USCIS / CEAC)." },
+          : flow.doneCount + "/" + flow.neededCount + " official checks complete (CBP / USCIS / CEAC)." },
       { id: "conclusion", label: "Final conclusion", state: result.verdict === "ready" ? "done" : result.verdict === "hold" ? "failed" : "blocked",
         detail: (result.conclusion || conclusion(result)).label },
-      { id: "packet", label: "Client packet + audit", state: "done",
-        detail: "Packet, audit log, expiry watchlist and batch row generated from this check." }
+      { id: "packet", label: "Client packet + audit", state: "blocked",
+        detail: "Not generated yet — packet, audit log and watchlist are created when you download them from this check." }
     ];
     const done = stages.filter(s => s.state === "done").length;
     const nextStage = stages.find(s => s.state !== "done") || null;
@@ -1695,6 +1699,7 @@
       percent: Math.round(done / stages.length * 100),
       complete: done === stages.length,
       nextAction: !nextStage ? "Complete. Submit with the packet."
+        : nextStage.id === "packet" ? "Download the client packet / audit log below."
         : nextStage.id === "gov" ? "Do the highlighted official-site check in Step 3, paste the result back — Veridict concludes automatically."
         : "Resolve: " + nextStage.label + " — see reasons below, then re-run.",
       humanStep: "Government sites require a human (CAPTCHA, no public CBP/CEAC API), so Veridict cannot log in or scrape them. Everything else — OCR, forensics, cross-checks, chain, comparison, conclusion, packet — is done by Veridict itself." };
@@ -3611,6 +3616,12 @@
       i94 = docs.i94 || {}, fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {}, gov = docs.gov || {};
     const receipt = n.receipt || e.receipt || "";
     const ds160 = (docs.ds160 || {}).applicationId || "";
+    // No invented checks: CBP is generated only when work-visa evidence is
+    // actually in the pack (or the basis was picked explicitly), and CEAC
+    // only when a DS-160/application ID exists to check — a visa class
+    // alone cannot run CEAC, so counting it inflates the total.
+    const workEvidence = ["WORKVISA","VISA","EAD","NONIMMIGRANT"].includes(norm(docs.basis || c.basis || ""))
+      || !!(v.class || i94.class || fr.class || n.class || n.receipt || e.category || e.receipt || ds160);
     const rows = govCompare(docs);
     const cbpRows = rows.slice(0, 4);
     const cbpState = cbpRows.some(r => r.status === "MISMATCH") ? "mismatch"
@@ -3630,7 +3641,7 @@
     const dobUS = dobM ? dobM[2] + "/" + dobM[3] + "/" + dobM[1] : dobRaw;
     const steps = [
       { id: "cbp", label: "CBP I-94 — fresh stay record", url: "https://i94.cbp.dhs.gov/search/recent-search",
-        needed: basis === "work-visa", state: basis === "work-visa" ? cbpState : "not-needed",
+        needed: basis === "work-visa" && workEvidence, state: basis === "work-visa" && workEvidence ? cbpState : "not-needed",
         instruction: "One click below copies the first value and opens the exact CBP form. Paste each value in order (Copy next value), accept the terms, solve the CAPTCHA once, submit — then copy the result page and paste it back here (or paste a screenshot).",
         captcha: "CBP shows a CAPTCHA only a human may solve — Veridict never solves or bypasses it. Everything before and after it is one-click here.",
         copyFields: cf([["Last (surname) name", surname], ["First (given) name", given],
@@ -3644,21 +3655,24 @@
           : "No receipt number in this pack, so no USCIS case check is generated.",
         copyFields: cf([["Receipt number", receipt]]) },
       { id: "ceac", label: "CEAC — visa application status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
-        needed: basis === "work-visa" && !!(v.class || ds160),
-        state: !(basis === "work-visa" && (v.class || ds160)) ? "not-needed" : gov.ceacStatus ? "recorded" : "not-recorded",
+        needed: basis === "work-visa" && !!ds160,
+        state: !(basis === "work-visa" && ds160) ? "not-needed" : gov.ceacStatus ? "recorded" : "not-recorded",
         instruction: "One click copies the application ID and opens CEAC. Choose the visa location, paste the values in order, type the CAPTCHA code shown, submit — then paste the result back here. CEAC proves the visa application, not current stay.",
         captcha: "CEAC's image code must be typed by a human — Veridict never reads or bypasses it. Do it in one sitting; the code expires if the page sits idle.",
         copyFields: cf([["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo || i94.passportNo]]) }
     ];
     const needed = steps.filter(s => s.needed);
-    const done = needed.filter(s => ["match", "recorded"].includes(s.state));
+    // A partial fresh CBP record (e.g. class only) is recorded, not done:
+    // CBP counts only on match. USCIS/CEAC count when a status is recorded.
+    const done = needed.filter(s => s.state === "match" || (s.id !== "cbp" && s.state === "recorded"));
     const next = needed.find(s => !["match", "recorded"].includes(s.state)) || null;
     return { basis, steps, neededCount: needed.length, doneCount: done.length,
       complete: needed.length > 0 && done.length === needed.length,
       nextStep: next ? next.id : "",
-      gate: needed.length === 0 ? "No government check is generated for this basis from the documents given."
+      gate: needed.length === 0 ? "No government check is generated yet — drop documents first; checks appear only for identifiers actually in the pack."
+        : needed.some(s => s.state === "mismatch") ? "Government record MISMATCHES the submitted copy — conclusion is WRONG until the original/fresh record resolves it."
         : done.length === needed.length ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
-        : "Conclusion stays INSUFFICIENT EVIDENCE until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded. A mismatch turns it WRONG." };
+        : "Conclusion stays INSUFFICIENT EVIDENCE until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it WRONG." };
   }
   // Paste the government result page text back: Veridict reads only the
   // status/fields it states and fills the government record. Nothing typed.
