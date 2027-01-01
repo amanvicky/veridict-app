@@ -630,7 +630,7 @@
     const sx = region ? region[0] * bmp.width : 0, sy = region ? region[1] * bmp.height : 0;
     const sw = region ? region[2] * bmp.width : bmp.width;
     const sh = region ? region[3] * bmp.height : bmp.height;
-    const scale = Math.min(3, Math.max(1, 2000 / Math.max(sw, sh)));
+    const scale = Math.min(2.5, Math.max(1, 1600 / Math.max(sw, sh)));
     const w = Math.round(sw * scale), h = Math.round(sh * scale);
     const canvas = document.createElement("canvas");
     canvas.width = w; canvas.height = h;
@@ -724,11 +724,18 @@
       const b64 = await (await fetch(base + "eng-data.b64")).text();
       const bin = atob(b64.trim()), data = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
-      $("status").textContent = "Reading the scan on this device (bundled OCR engine)…";
-      return window.Tesseract.createWorker([{ code: "eng", data }], 1, {
+      $("status").textContent = "Loading the on-device OCR engine…";
+      let lastPct = -1;
+      const created = window.Tesseract.createWorker([{ code: "eng", data }], 1, {
         workerPath: base + "worker.min.js", corePath: base.replace(/\/$/, ""),
-        cacheMethod: "none", gzip: true
+        cacheMethod: "none", gzip: true, workerBlobURL: false,
+        logger: m => { const pct = Math.round((m.progress || 0) * 100);
+          if (pct !== lastPct && m.status) { lastPct = pct;
+            $("status").textContent = "OCR engine: " + m.status + " " + pct + "% (on this device)…"; } },
+        errorHandler: () => { bundledOcrFailed = true; }
       });
+      return Promise.race([created, new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("OCR engine load timed out")), 60000))]);
     })().catch(e => { bundledOcrFailed = true; bundledOcrPromise = null; throw e; });
     return bundledOcrPromise;
   }
@@ -757,7 +764,22 @@
       return preprocess(bmp, "contrast", [rx, ry, rw, rh]);
     } catch { return null; }
   }
-  async function bundledOcrText(bmp, hintType) {
+  async function recognizeTimed(worker, src, ms) {
+    let timer;
+    try {
+      return await Promise.race([worker.recognize(src),
+        new Promise((_, reject) => { timer = setTimeout(() =>
+          reject(new Error("OCR pass timed out")), ms); })]);
+    } catch (e) {
+      if (/timed out/.test(e.message || "")) {
+        // Kill the stuck job; next scan gets a fresh worker.
+        try { await worker.terminate(); } catch {}
+        bundledOcrPromise = null;
+      }
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
+  async function bundledOcrText(bmp, hintType, budgetMs) {
     try {
       const worker = await loadBundledOcr();
       const seen = new Set(), lines = [];
@@ -778,54 +800,48 @@
           if (px[k] > 242 && px[k + 1] > 242 && px[k + 2] > 242) sat++;
         glareShare = sat / (px.length / 4);
       } catch {}
-      const first = await worker.recognize(preprocess(bmp, glareShare > 0.35 ? "glare" : "contrast"));
+      const budget = budgetMs || (settings.ocrMode === "standard" ? 45000 : 90000);
+      const hardDeadline = Date.now() + budget;
+      const first = await recognizeTimed(worker,
+        preprocess(bmp, glareShare > 0.35 ? "glare" : "contrast"),
+        Math.min(settings.ocrMode === "standard" ? 30000 : 45000, budget));
       add(first && first.data && first.data.text);
       // Original cards/IDs often read only a few hundred chars on the first
       // pass (glare, small print, white-on-colour text). Keep trying other
       // passes until enough text is read — stopping early was leaving
       // genuine documents unread and scoring them low.
-      const deadline = Date.now() + (settings.ocrMode === "standard" ? 30000 : 50000);
+      const deadline = hardDeadline;
       const enough = () => DocTrust.ocrEnough(lines.join("\n"), hintType, settings.ocrMode)
         || Date.now() > deadline;
-      const pass = async (src, n) => { $("status").textContent =
+      const pass = async (makeSrc, n) => { $("status").textContent =
         "Reading the scan on this device… OCR pass " + n + " (nothing uploads).";
-        const r = await worker.recognize(src); add(r && r.data && r.data.text); };
-      if (!enough()) { const crop = contentCrop(bmp); if (crop) await pass(crop, 2); }
+        const left = hardDeadline - Date.now(); if (left < 3000) return;
+        try { const r = await recognizeTimed(worker, makeSrc(), Math.min(25000, left));
+          add(r && r.data && r.data.text); } catch { /* keep partial lines */ } };
+      if (!enough()) await pass(() => contentCrop(bmp) || preprocess(bmp, "contrast"), 2);
       // Standard (low-end default) stops after two passes; enhanced
       // continues only until fields read or the deadline — never a stall.
       if (settings.ocrMode !== "standard") {
-        if (!enough()) await pass(preprocess(bmp, "glare"), 3);
-        if (!enough()) await pass(preprocess(bmp, "adaptive"), 4);
-        if (!enough()) await pass(preprocess(bmp, "threshold"), 5);
-        if (!enough() && lines.join(" ").length < 600) {
-          for (const region of [[0, 0, 1, 0.55], [0, 0.45, 1, 0.55]]) {
-            await pass(preprocess(bmp, "contrast", region), 6);
-            if (enough()) break;
-          }
-        }
-        if (!enough() && lines.join(" ").length < 300)
-          await pass(preprocess(bmp, "invert"), 7);
+        if (!enough()) await pass(() => preprocess(bmp, "glare"), 3);
+        if (!enough()) await pass(() => preprocess(bmp, "threshold"), 4);
       }
       return lines.join("\n");
     } catch { bundledOcrFailed = true; return ""; }
   }
-  async function ocrTextRaw(bmp, hintType) {
+  async function ocrTextRaw(bmp, hintType, budgetMs) {
     if (!bmp || settings.ocrMode === "off") return "";
     const seen = new Set(), lines = [];
-    const sources = settings.ocrMode === "standard" ? [bmp]
-      : [bmp, preprocess(bmp, "contrast"), preprocess(bmp, "glare"),
-         preprocess(bmp, "adaptive"), preprocess(bmp, "threshold"),
-         preprocess(bmp, "contrast", [0, 0, 1, 0.55]),
-         preprocess(bmp, "contrast", [0, 0.45, 1, 0.55]),
-         preprocess(bmp, "invert")];
-    for (const source of sources) {
+    const makers = !("TextDetector" in window) ? []
+      : settings.ocrMode === "standard" ? [() => bmp]
+      : [() => bmp, () => preprocess(bmp, "contrast")];
+    for (const make of makers) { const source = make();
       for (const line of (await ocrOnce(source)).split(/\r?\n/)) {
         const key = line.trim().toUpperCase().replace(/\s+/g, " ");
         if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); }
       }
       if (lines.join(" ").length > 900) break; // enough text; skip extra passes
     }
-    if (settings.ocrMode === "enhanced" && lines.join(" ").length < 40) {
+    if ("TextDetector" in window && settings.ocrMode === "enhanced" && lines.join(" ").length < 40) {
       // Sideways phone photo: try rotated passes before giving up.
       for (const deg of [90, 270]) {
         const c = document.createElement("canvas");
@@ -842,7 +858,7 @@
     }
     if (lines.join(" ").length < 900) {
       // Browser OCR absent or read too little: bundled engine reads the scan.
-      const bt = await bundledOcrText(bmp, hintType);
+      const bt = await bundledOcrText(bmp, hintType, budgetMs);
       for (const line of bt.split(/\r?\n/)) {
         const key = line.trim().toUpperCase().replace(/\s+/g, " ");
         if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); }
@@ -858,7 +874,7 @@
       return codes.map(c => c.rawValue).join("\n");
     } catch { return ""; }
   }
-  const ocrText = (bmp, hint) => Heal ? Heal.withTimeout(ocrTextRaw(bmp, hint), 75000, "") : ocrTextRaw(bmp, hint);
+  const ocrText = (bmp, hint, budgetMs) => Heal ? Heal.withTimeout(ocrTextRaw(bmp, hint, budgetMs), (budgetMs || 90000) + 15000, "") : ocrTextRaw(bmp, hint, budgetMs);
   const barcodeText = bmp => Heal ? Heal.withTimeout(barcodeTextRaw(bmp), 6000, "") : barcodeTextRaw(bmp);
   // Scanned PDFs are image-only: pull the embedded JPEG page images out and
   // OCR those, instead of returning no fields for the commonest real pack.
@@ -920,7 +936,9 @@
   async function pdfImageText(bytes, hintType) {
     const images = DocTrust.pdfImageXObjects(bytes);
     const texts = [];
+    const fileDeadline = Date.now() + (settings.ocrMode === "standard" ? 60000 : 110000);
     for (const img of images.slice(0, 3)) {
+      const left = fileDeadline - Date.now(); if (left < 5000) break;
       try {
         const data = bytes.subarray(img.offset, img.offset + img.length);
         let bmp = null;
@@ -928,7 +946,7 @@
           bmp = await createImageBitmap(new Blob([data], { type: "image/jpeg" }));
         else { const raw = await inflatePdf(data); if (raw) bmp = rawImageCanvas(img, raw); }
         if (!bmp) continue;
-        const t = await ocrText(bmp, hintType);
+        const t = await ocrText(bmp, hintType, left);
         if (t) texts.push(t);
         const bc = await barcodeText(bmp);
         if (bc) texts.push(bc);
@@ -937,8 +955,9 @@
             && texts.join(" ").length > 500) break;
       } catch { /* undecodable page image; try next */ }
     }
-    if (texts.length) return texts.join("\n");
-    // Fallback: bare JPEG segments (no usable XObject dictionary).
+    if (texts.length || images.length) return texts.join("\n");
+    // Fallback only when no XObject page was found — re-OCR-ing the same
+    // pages as bare JPEGs doubled the stall and read nothing new.
     const segments = [];
     for (let k = 0; k + 3 < bytes.length; k++) {
       if (bytes[k] === 0xFF && bytes[k + 1] === 0xD8 && bytes[k + 2] === 0xFF) {
