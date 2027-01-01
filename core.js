@@ -3957,10 +3957,15 @@
     result.verificationOrder = verificationOrder(docs, result, { classified });
     docs.presentTypes = present;
     for (const x of classified) x.status = fileStatus(x);
+    const maskedFields = detectMaskedFields(docs,
+      uniqueFiles.map(f => ({ text: f.text || "", filename: f.name || f.filename || "document",
+        label: (classified.find(c => c.filename === (f.name || f.filename)) || {}).label })));
+    result.binary = binaryVerdict(docs, result, { maskedFields });
     const baseline = threeDocBaseline(docs, present);
     return { docs, classified, present, missing: miss.missing, recommended: miss.recommended,
       alternatives: miss.alternatives, duplicatesIgnored, baseline,
       secondary: baseline.secondary, pullTray: pullTray(docs, classified),
+      maskedFields, binary: result.binary,
       fileStatuses: classified.map(x => ({ filename: x.filename, status: x.status })),
       detectedClass: miss.class, conflicts, result, verdict: result.verdict };
   }
@@ -4447,7 +4452,11 @@
       "# Submission Readiness Packet — Veridict", "",
       (result.conclusion || conclusion(result)).label,
       (result.conclusion || conclusion(result)).detail,
+      `Binary verdict: ${(result.binary || binaryVerdict(docs, result, intake)).badge} — ${(result.binary || binaryVerdict(docs, result, intake)).reason}`,
+      ...(((result.binary || binaryVerdict(docs, result, intake)).hardBlock)
+        ? [(result.binary || binaryVerdict(docs, result, intake)).hardBlock] : []),
       `Verdict: ${result.verdict.toUpperCase()} — document verification only, not a legal determination or a decision for you`,
+      "Internal gatekeeper check (single operator): candidate consent via call/email before internal submission to manager.",
       `Candidate: ${oneLine((docs.candidate || {}).name) || "—"}`,
       `Basis: ${basis}${detectedClass(docs) ? " · " + detectedClass(docs) : ""}`,
       `Work authorization: ${(result.workAuth || workAuthorization(docs, dateStr)).label}`,
@@ -4562,6 +4571,8 @@
         return so.recorded ? { ...signOffOf(docs, intake), stamped: so.ok,
           stamp: so.ok ? so.stamp : "", blockedReason: so.ok ? "" : so.reason } : null; })(),
       baseline: threeDocBaseline(docs, docs.presentTypes),
+      binary: result.binary || binaryVerdict(docs, result, intake),
+      maskedFields: (intake && intake.maskedFields) || detectMaskedFields(docs, []),
       fileStatuses: (intake.classified || []).map(x => ({ filename: scrubIdentifiers(oneLine(x.filename), docs), status: x.status || fileStatus(x) })),
       checkedAt: meta.checkedAt, checker: meta.checker, vendor: meta.vendor,
       recruiterAttested: !!(docs.recruiterAttested ?? docs.consent),
@@ -5198,7 +5209,7 @@
   function canonicalDate(s) {
     if (!s) return "";
     s = String(s).trim();
-    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
     if (m) {
       if (!m[7]) return `${m[1]}-${m[2]}-${m[3]}`;
       let off = 0;
@@ -5253,6 +5264,11 @@
       reason: "No recruiter All-Green sign-off recorded." };
     if (verdictNow === "hold") return { ok: false, recorded: true, verdict: verdictNow,
       reason: "All-Green sign-off blocked: the automated verdict is HOLD (material contradiction). Resolve the HOLD findings and re-run — a sign-off cannot override them." };
+    // Recomputed from evidence every time: a stored/tampered sign-off can
+    // never stamp a FAKE pack.
+    if (binaryVerdict(docs, result, {}).badge === "FAKE")
+      return { ok: false, recorded: true, verdict: verdictNow,
+        reason: "All-Green sign-off blocked: binary verdict is FAKE (deterministic failure). No sign-off, stored or new, can override it." };
     if (!s.checker) return { ok: false, recorded: true, verdict: verdictNow,
       reason: "All-Green sign-off needs the checker name." };
     if (!SIGNOFF_REASONS.some(([code]) => code === s.reasonCode))
@@ -5370,9 +5386,84 @@
     if ((docs.greenCard || {}).mrz) add("Green Card MRZ", docs.greenCard.mrz, "Green Card back", ...USCIS);
     const bc = parseBarcode(docs.barcodeText || "");
     if (docs.barcodeText) add("Barcode payload", "present (" + Object.keys(bc.fields || {}).length + " fields decoded)", "Barcode", ...CBP);
+    for (const m of detectMaskedFields(docs, []))
+      add("NEEDS_UNMASK — " + m.field, "masked on " + m.document + " (portal query paused)",
+        m.document, m.portal, m.portal.startsWith("USCIS")
+          ? "https://egov.uscis.gov/casestatus/" : m.portal.startsWith("CEAC")
+          ? "https://ceac.state.gov/ceacstattracker/status.aspx" : "https://i94.cbp.dhs.gov/");
     add("Visa class", (docs.visa || {}).class, "Visa", ...CEAC);
     add("EAD category", (docs.ead || {}).category, "EAD", ...USCIS);
     return out;
+  }
+
+
+  // ---- Binary verdict layer + partial masking ----
+  // Badge is exactly LEGIT / FAKE / NEEDS_UNMASK, plus one documented
+  // hard-block sub-state: when the only blocker is a pending government
+  // check (or another unproven gap), the badge reads GOV CHECK PENDING /
+  // NOT PROVEN — unproven is never labelled LEGIT or FAKE.
+  const MASK_RE = /(X{3,}|\*{3,}|•{2,}|●{2,}|#{3,}|[A-Z0-9]{1,4}(?:X{2,}|\*{2,}|•{2,})[A-Z0-9]{0,4})/i;
+  const MASK_FIELDS = [
+    [/passport\s*(no|number|#)/i, "Passport number", "CBP I-94"],
+    [/receipt/i, "Receipt number", "USCIS case status"],
+    [/admission/i, "Admission number", "CBP I-94"],
+    [/a-?number|uscis\s*#/i, "A-number", "USCIS case status"],
+    [/date of birth|dob/i, "Date of birth", "CBP I-94"],
+    [/surname|given name|full name|^name/i, "Name", "CBP I-94"],
+    [/visa|class/i, "Visa class", "CEAC visa status"],
+    [/expir/i, "Expiry date", "CBP I-94"]];
+  function detectMaskedFields(docs, texts) {
+    const out = [], seen = new Set();
+    const add = (field, document, portal) => {
+      const k = field + "|" + document;
+      if (!seen.has(k)) { seen.add(k); out.push({ field, document, portal,
+        prompt: `NEEDS_UNMASK: the ${field} on the ${document} is partially masked. Ask for the unmasked value; only the ${portal} query that needs those characters is paused — every visible field was still processed.` }); }
+    };
+    for (const t of texts || []) {
+      for (const line of String(t.text || t || "").split(/\r?\n/)) {
+        if (!MASK_RE.test(line)) continue;
+        const hit = MASK_FIELDS.find(([re]) => re.test(line));
+        if (hit) add(hit[1], t.label || t.filename || "document", hit[2]);
+      }
+    }
+    const scan = (obj, label) => {
+      for (const [k, v] of Object.entries(obj || {})) {
+        if (typeof v === "string" && MASK_RE.test(v)) {
+          const hit = MASK_FIELDS.find(([re]) => re.test(k)) ||
+            [/number/i.test(k) ? ["x", "Document number", "CBP I-94"] : null].filter(Boolean)[0];
+          if (hit) add(hit[1], label, hit[2]);
+        }
+      }
+    };
+    scan(docs && docs.passport, "Passport"); scan(docs && docs.visa, "Visa");
+    scan(docs && docs.i94, "Submitted I-94"); scan(docs && docs.i797, "I-797");
+    scan(docs && docs.ead, "EAD"); scan(docs && docs.greenCard, "Green Card");
+    scan(docs && docs.candidate, "Candidate details");
+    return out;
+  }
+  const FAKE_RE = /MRZ.*(check digit|mismatch|fail)|check digit.*(fail|mismatch)|barcode.*(mismatch|differ|conflict)|Fresh I-94|submitted vs fresh|government record.*(mismatch|conflict|differ)|editor trace|tamper|re-?save|metadata trace|identity contradiction|name.*(differ|contradict)|passport number.*(differ|contradict|mismatch)|date of birth.*(differ|contradict)|class.*(differ|contradict|mismatch)/i;
+  function binaryVerdict(docs, result, intake) {
+    docs = docs || {}; result = result || check(docs);
+    const masked = (intake && intake.maskedFields) ||
+      detectMaskedFields(docs, (intake && intake.texts) || []);
+    const fake = (result.findings || []).find(f => f.sev === "hold" && FAKE_RE.test(f.area + " " + f.msg));
+    const govPending = govSourceTags(docs).some(t => t.tag === "Missing") &&
+      authBasis(docs) === "work-visa";
+    const hardBlock = govPending
+      ? "HARD BLOCK: government check pending — blocked for internal submission until the fresh .gov record is recorded and diffed."
+      : "";
+    if (fake) return { badge: "FAKE", hardBlock,
+      reason: "Deterministic failure: " + oneLine(fake.msg).replace(/^!\s*/, "") };
+    if (masked.length) return { badge: "NEEDS_UNMASK", hardBlock, maskedFields: masked,
+      reason: masked[0].prompt };
+    if (result.verdict === "ready") return { badge: "LEGIT", hardBlock: "",
+      reason: "All document checks and required government diffs pass." };
+    if (govPending) return { badge: "GOV CHECK PENDING", hardBlock, maskedFields: masked,
+      reason: "Documents show no deterministic fake signal, but the required government record has not been checked yet." };
+    const top = (result.findings || []).find(f => f.sev !== "ok");
+    return { badge: "NOT PROVEN", hardBlock, maskedFields: masked,
+      reason: top ? oneLine(top.msg).replace(/^!\s*/, "")
+        : "Verification is incomplete; no deterministic fake signal and no government proof yet." };
   }
 
   // ---- v4.0 synthetic sandbox packs (zero real PII, ICAO specimen) ----
@@ -5412,7 +5503,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

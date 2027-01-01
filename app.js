@@ -281,7 +281,7 @@
       stateId: { name: val("s_name"), dob: val("s_dob"), expiry: val("s_expiry"), number: val("s_number") },
       signOff: (() => { const reason = val("signoff_reason");
         return reason ? { checker: val("signoff_checker") || val("meta_checker"),
-          reasonCode: reason, date: today(),
+          reasonCode: reason, date: new Date().toISOString(),
           confirmed: !!($("signoff_confirm") && $("signoff_confirm").checked) } : null; })(),
       gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac"), uscisViaApi,
         uscisReceipt: val("g_uscis_receipt"), ceacId: val("g_ceac_id") },
@@ -385,6 +385,13 @@
     try { renderGovFlow(docs); } catch {}
     try { renderStage(docs, result); } catch {}
     try { renderPullTray(docs); } catch {}
+    try { const bb = $("binaryBadge");
+      if (bb && DocTrust.binaryVerdict) {
+        const bin = result.binary || DocTrust.binaryVerdict(docs, result, intake || {});
+        bb.className = "binary-badge " + bin.badge.toLowerCase().replace(/[^a-z]+/g, "-");
+        bb.innerHTML = "<b>" + esc(bin.badge) + "</b><p>" + esc(bin.reason) + "</p>" +
+          (bin.hardBlock ? "<p class='hard-block'>" + esc(bin.hardBlock) + "</p>" : "");
+      } } catch {}
     try { renderSignOffState(result); } catch {}
     try { const cv = DocTrust.completeVerification(docs, result);
       $("completeOut").innerHTML = "<h3>Veridict Complete Verification — " + cv.percent + "% (" + cv.doneCount + "/" + cv.totalCount + " stages)</h3>" +
@@ -1160,7 +1167,7 @@
     // passport/receipt values for the previous candidate.
     for (const id of ["received","verdict","simpleVerdict","summaryOut","completeOut","orderOut","detailTabsOut",
       "genuinenessOut","fetchOut","bgOut","missingOut","alternativesOut","chainOut","chainGraphOut",
-      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg","stageOut","diagOut","govTags","pullTray","signoffMsg"]) { const el = $(id); if (el) el.innerHTML = ""; }
+      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg","stageOut","diagOut","govTags","pullTray","signoffMsg","binaryBadge"]) { const el = $(id); if (el) el.innerHTML = ""; }
     document.querySelectorAll("canvas").forEach(c => { try { c.width = 0; c.height = 0; } catch {} });
     if ($("lic_key")) $("lic_key").value = ""; // key never stays on a shared screen
     govCopyValues = []; for (const k of Object.keys(govQueue)) delete govQueue[k];
