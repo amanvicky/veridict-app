@@ -286,7 +286,7 @@
   function set(id, v) { $(id).value = v || ""; }
   function fillForm(s) {
     s = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {}, gov: {}, ...s };
-    $("consent").checked = !!(s.recruiterAttested ?? s.consent);
+    $("consent").checked = false; // explicit tick only — samples/forms never attest for the recruiter
     set("basisPick", s.basis || "");
     set("c_name", s.candidate.name); set("c_dob", s.candidate.dob); set("c_end", s.candidate.assignmentEnd);
     set("c_employer", s.candidate.submittingEmployer);
@@ -566,7 +566,7 @@
   });
   // Paste extraction fills only fields the pasted text actually states.
   $("pasteBtn").addEventListener("click", async () => {
-    $("consent").checked = true; // pasting supplied text records attestation automatically
+    if (!$("consent").checked) { $("pasteOut").textContent = "Tick \u201cReceived for verification\u201d first \u2014 pasted text is not read until you tick."; return; }
     const x = DocTrust.extractPaste($("pasteBox").value);
     if (x.found.length && !(await canVerifyNewCandidate())) {
       $("pasteOut").textContent = "Free limit reached — premium unlocks unlimited verification. Pricing is shown in the Pricing section below.";
@@ -608,7 +608,7 @@
   let pasteTimer = null;
   $("pasteBox").addEventListener("input", () => {
     clearTimeout(pasteTimer);
-    if ($("pasteBox").value.trim()) $("pasteOut").textContent = "Extracting automatically…";
+    if ($("pasteBox").value.trim()) $("pasteOut").textContent = $("consent").checked ? "Extracting automatically…" : "Tick \u201cReceived for verification\u201d first \u2014 nothing is read until you tick.";
     pasteTimer = setTimeout(() => { if ($("pasteBox").value.trim()) $("pasteBtn").click(); }, 250);
   });
 
@@ -1112,18 +1112,25 @@
   const simpleReportBtn = $("simpleReportBtn");
   if (simpleReportBtn) simpleReportBtn.addEventListener("click", () => $("packetBtn").click()); // 4 · Report
   $("consent").addEventListener("change", () => {
-    if ($("consent").checked && pendingFiles) {
+    if (!$("consent").checked) return;
+    if (pendingFiles) {
       const files = pendingFiles; pendingFiles = null; processFiles(files);
-    }
+    } else if ($("pasteBox").value.trim()) $("pasteBtn").click();
   });
   async function processFiles(fileList) {
     if (processing) { $("status").textContent = "A pack is already being read. Wait for its verdict, then drop the next pack."; return; }
     let files = [...fileList];
     if (!files.length) return;
     if (!(await canVerifyNewCandidate())) return; // core locked at free limit
-    // Complete automation: supplying the documents is the attestation.
-    // It is recorded automatically — no tick, no filling, before reading.
-    $("consent").checked = true;
+    // Explicit attestation: a drop never ticks the box. Files are held
+    // unread until the recruiter ticks "Received for verification".
+    if (!$("consent").checked) {
+      pendingFiles = [...(pendingFiles || []), ...files];
+      scanWaiting(pendingFiles.length);
+      $("status").textContent = pendingFiles.length + " file(s) held unread. Tick \u201cReceived for verification\u201d above \u2014 reading starts then.";
+      $("consent").scrollIntoView({ block: "center" }); $("consent").focus();
+      return;
+    }
     const MAX_FILES = 25, MAX_EACH = 25 * 1024 * 1024, MAX_TOTAL = 75 * 1024 * 1024;
     const rejected = [];
     files = files.filter(f => {
@@ -1197,7 +1204,7 @@
     const dupes = items.length - freshItems.length;
     packItems = [...packItems, ...freshItems];
     const intakeOpts = {
-      recruiterAttested: true,
+      recruiterAttested: $("consent").checked,
       basis: val("basisPick"),
       submittingEmployer: val("c_employer"),
       assignmentEnd: val("c_end"),
@@ -1641,6 +1648,7 @@
     const img = [...((e.clipboardData || {}).items || [])].find(x => x.type && x.type.startsWith("image/"));
     if (img && !(t && t.tagName === "INPUT")) {
       e.preventDefault();
+      if (!$("consent").checked) { const m0 = $("govPasteMsg"); if (m0) m0.textContent = "Tick \u201cReceived for verification\u201d first \u2014 the screenshot is not read until you tick."; return; }
       const m = $("govPasteMsg"); if (m) m.textContent = "Reading screenshot on-device…";
       try {
         const bmp = await createImageBitmap(img.getAsFile());
@@ -1681,6 +1689,7 @@
     }, 250);
   });
   if (govPasteBtn) govPasteBtn.addEventListener("click", async () => {
+    if (!$("consent").checked) { $("govPasteMsg").textContent = "Tick \u201cReceived for verification\u201d first \u2014 government evidence is not recorded until you tick."; return; }
     const x = DocTrust.parseGovPaste($("govPaste").value);
     if (x.found.length && !(await canVerifyNewCandidate())) {
       $("govPasteMsg").textContent = "Free limit reached — premium unlocks unlimited verification. Pricing is shown in the Pricing section below.";

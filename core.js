@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
 // Veridict core v3.2.0 — document verification for one recruiter, before you rely on them.
 // Trust nobody: assume a document may be fake or unauthorized until independent
-// traces agree. Documents supplied for verification are the consent to verify;
-// the only attestation is the recruiter's, recorded on the packet/audit log.
+// traces agree. A drop creates no consent and no attestation: the recruiter
+// must explicitly tick that the documents were received for verification,
+// and that tick is recorded on the packet/audit log.
 // Pure functions. No network, no storage. Runs in the browser and in Node (tests).
 //
 // Verdict contract:
@@ -1175,11 +1176,11 @@
     const isGC = basis === "green-card", isCitizen = basis === "us-citizen";
     const workAuth = workAuthorization(docs, todayStr);
 
-    // Documents supplied for verification are consent to verify. No candidate
-    // involvement is provoked; the recruiter attests they received the pack
+    // Explicit attestation only: supplying documents is not consent and
+    // never ticks the box. The recruiter attests they received the pack
     // for this submission. `consent` is kept as a legacy alias.
     if (!(docs.recruiterAttested ?? docs.consent))
-      F.push({ sev: "hold", area: "Attestation", msg: "Recruiter attestation is not recorded. Tick that these documents were received for verification." });
+      F.push({ sev: "hold", area: "Attestation", msg: "Recruiter attestation is not recorded. The recruiter must explicitly tick that these documents were received for verification — a drop never ticks it." });
 
     // Completeness: ready must mean the standard set for this basis is present.
     const missing = (label, hint) => F.push({ sev: "review", area: "Missing", msg: `${label} ${hint}` });
@@ -4437,7 +4438,7 @@
     return JSON.stringify(record, null, 2);
   }
   // Internal draft for the recruiter: only what is missing, plain ask.
-  // Documents supplied are consent to verify; this provokes nothing else.
+  // Internal draft only; attestation is the recruiter's explicit tick.
   function missingRequest(docs, intake) {
     intake = intake || {};
     const items = [...(intake.missing || []), ...(intake.recommended || [])].map(x => x.label);
@@ -4607,7 +4608,7 @@
       "- Downloaded packets mask identifiers and carry a SHA-256 integrity hash; audit logs carry file hashes.",
       "- The recruiter's device, browser profile, email and downloaded records remain the company's responsibility.", "",
       "## Verification rules",
-      "- Documents supplied for verification are consent to verify; no extra candidate involvement is provoked.",
+      "- Attestation is explicit: the recruiter ticks that the documents were received for verification. Supplying documents creates no consent; any consent or lawful basis for government lookups is held by the agency outside Veridict.",
       "- Trust nobody: a document is assumed possibly fake or unauthorized until independent traces agree.",
       "- A passport number without the passport copy stays review, never ready.",
       "- File-format flags are review signals, not proof of forgery. Material disagreement can hold submission.",
