@@ -1427,6 +1427,7 @@
     return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), genuineness: documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] }), govFlow: govFlowNow, basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
       relatedFetch: relatedFetchChain(docs),
+      verificationOrder: verificationOrder(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow, genuineness: documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] }), relatedFetch: relatedFetchChain(docs) }, { classified: docs.classified || [] }),
       alternatives: verdictNow === "ready" ? []
         : missingAlternatives(docs, docs.presentTypes || []).filter(a => CORE_ALT.has(a.type)) };
   }
@@ -2121,6 +2122,47 @@
       note: "One given document fetches the rest: every identifier read from it opens its related government record or companion document, fetched in this order as early as possible. Routes that cannot be fetched lawfully are ignored, not chased, and never block the others. Fetching is a guided official-site check or asking for the copy — no scraping, no login as the candidate." };
   }
 
+
+  // ---- Verification order: given first, fetched second ----
+  // Phase 1 judges every document actually given, on its own evidence,
+  // before any fetched document is chased. Phase 2 then fetches the
+  // related documents those given documents unlock; each fetched
+  // document, when it arrives, re-enters Phase 1 and gets its own
+  // genuineness score before the conclusion can move.
+  function verificationOrder(docs, result, intake) {
+    docs = docs || {}; result = result || {}; intake = intake || {};
+    const gen = result.genuineness || documentGenuineness(docs, result, intake);
+    const rf = result.relatedFetch || relatedFetchChain(docs);
+    const scoreByType = {};
+    for (const g of gen.documents) if (!(g.type in scoreByType)) scoreByType[g.type] = g;
+    const given = gen.documents.map((g, i) => ({ step: i + 1, phase: 1, type: g.type,
+      label: g.label, filename: g.filename, score: g.score, plain: g.plain,
+      state: "verified-first", nextAction: g.nextAction }));
+    const fetched = rf.items.map((x, i) => ({ step: given.length + i + 1, phase: 2,
+      from: x.from, fromLabel: x.fromLabel, target: x.target, targetLabel: x.targetLabel,
+      via: x.via, identifier: x.identifier, source: x.source, status: x.status,
+      state: x.status === "in-pack" ? "fetched-already-supplied-verify"
+        : x.status === "ignore" ? "no-lawful-fetch-closed"
+        : "fetch-then-verify-on-arrival",
+      score: x.status === "in-pack" && scoreByType[x.target] ? scoreByType[x.target].score : null,
+      action: x.action, url: x.url || "" }));
+    return { phases: [
+        { phase: 1, id: "given-first", label: "Phase 1 \u2014 Verify the documents given, first",
+          state: given.length ? "done" : "waiting",
+          detail: given.length ? given.length + " given document(s) each judged on their own evidence (score below) before anything is fetched."
+            : "No document given yet \u2014 drop one and it is verified first." },
+        { phase: 2, id: "fetched-second", label: "Phase 2 \u2014 Fetch the related documents, then verify each one too",
+          state: fetched.some(x => x.state === "fetch-then-verify-on-arrival") ? "pending"
+            : fetched.length ? "done" : "waiting",
+          detail: "Every related government record / companion document the given documents unlock is fetched in order; when it arrives it re-enters Phase 1 for its own score before the conclusion moves. Un-fetchable routes are closed, not chased." } ],
+      given, fetched,
+      counts: { given: given.length,
+        fetchedPending: fetched.filter(x => x.state === "fetch-then-verify-on-arrival").length,
+        fetchedInPack: fetched.filter(x => x.state === "fetched-already-supplied-verify").length,
+        closed: fetched.filter(x => x.state === "no-lawful-fetch-closed").length },
+      note: "Order is fixed: given documents are verified first, on their own evidence; only then are related documents fetched, and each fetched document is verified the same way on arrival. A missing fetched document never hides the verdict on what was given." };
+  }
+
   // ---- Text extraction. Fields are never copied from one document to another:
   // a value only lands on the document it was read from, so cross-checks stay real.
   function extractPaste(text) {
@@ -2770,6 +2812,8 @@
     result.bgOfficer = bgOfficer(result);
     docs.classified = classified;
     result.genuineness = documentGenuineness(docs, result, { classified });
+    result.relatedFetch = relatedFetchChain(docs);
+    result.verificationOrder = verificationOrder(docs, result, { classified });
     docs.presentTypes = present;
     return { docs, classified, present, missing: miss.missing, recommended: miss.recommended,
       alternatives: miss.alternatives,
@@ -3146,6 +3190,14 @@
       "Unconfirmed:",
       ...((result.bgOfficer || bgOfficer(result)).unconfirmed.length ? (result.bgOfficer || bgOfficer(result)).unconfirmed.map(x => "- " + scrubIdentifiers(x, docs)) : ["- Nothing unconfirmed"]), 
       "- " + (result.bgOfficer || bgOfficer(result)).genuineness,
+      "", "## Verification order \u2014 given documents first, fetched documents second",
+      ...((result.verificationOrder || verificationOrder(docs, result, intake)).phases.map(ph =>
+        "- [" + ph.state.toUpperCase() + "] " + ph.label + ": " + ph.detail)),
+      ...((result.verificationOrder || verificationOrder(docs, result, intake)).given.map(g =>
+        "- Phase 1 \u00b7 step " + g.step + ": " + g.label + " \u2014 " + g.score + "/100 \u00b7 " + g.plain + " (verified first, on its own evidence)")),
+      ...((result.verificationOrder || verificationOrder(docs, result, intake)).fetched.map(x =>
+        "- Phase 2 \u00b7 step " + x.step + ": " + x.fromLabel + " \u2192 " + x.targetLabel + " [" + x.state + "]" + (x.score != null ? " \u2014 already supplied, own score " + x.score + "/100" : ""))),
+      "- " + (result.verificationOrder || verificationOrder(docs, result, intake)).note,
       "", "## Per-document genuineness evidence scores",
       ...(((result.genuineness || documentGenuineness(docs, result, intake)).documents.length)
         ? (result.genuineness || documentGenuineness(docs, result, intake)).documents.flatMap(g => [
@@ -3215,6 +3267,7 @@
         confidence: x.confidence, sha256: x.sha256 || "" })),
       findings: result.findings.map(f => ({ sev: f.sev, area: f.area,
         msg: scrubIdentifiers(f.msg, docs) })),
+      verificationOrder: (() => { const vo = result.verificationOrder || verificationOrder(docs, result, intake); return { phases: vo.phases, counts: vo.counts, given: vo.given.map(g => ({ step: g.step, type: g.type, label: g.label, score: g.score, plain: g.plain, state: g.state })), fetched: vo.fetched.map(x => ({ step: x.step, from: x.from, target: x.target, status: x.status, state: x.state, score: x.score })) }; })(),
       relatedFetch: (result.relatedFetch || relatedFetchChain(docs)).items.map(x => ({
         from: x.from, target: x.target, targetLabel: x.targetLabel, via: x.via,
         identifier: x.identifier, source: x.source, status: x.status, priority: x.priority })),
@@ -3567,7 +3620,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, parseGovPaste, batchCsv, batchCounts };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, parseGovPaste, batchCsv, batchCounts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

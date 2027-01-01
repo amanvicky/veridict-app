@@ -245,6 +245,13 @@
         cv.stages.map(s => `<div class="finding ${s.state === "done" ? "ok" : s.state === "failed" ? "hold" : "review"}"><b>${esc(s.state)} · ${esc(s.label)}</b><br>${esc(s.detail)}</div>`).join("") +
         "<p class='small'><b>Next action:</b> " + esc(cv.nextAction) + "</p>";
     } catch {}
+    try { const vo = result.verificationOrder || DocTrust.verificationOrder(docs, result, intake || {});
+      $("orderOut").innerHTML = "<h3>Verification order \u2014 given documents first, fetched documents second</h3>" +
+        vo.phases.map(ph => `<div class="finding ${ph.state === "done" ? "ok" : "review"}"><b>${esc(ph.label)}</b><br>${esc(ph.detail)}</div>`).join("") +
+        vo.given.map(g => `<div class="finding ${g.score >= 65 ? "ok" : g.score >= 35 ? "review" : "hold"}"><b>Phase 1 \u00b7 step ${g.step}: ${esc(g.label)} \u2014 ${g.score}/100 \u00b7 ${esc(g.plain)}</b><br>Verified first, on its own evidence.</div>`).join("") +
+        vo.fetched.map(x => `<div class="finding ${x.state === "fetched-already-supplied-verify" ? "ok" : x.state === "no-lawful-fetch-closed" ? "" : "review"}"><b>Phase 2 \u00b7 step ${x.step}: ${esc(x.fromLabel)} \u2192 ${esc(x.targetLabel)}</b><br>${esc(x.state)}${x.score != null ? " \u2014 already supplied, own score " + x.score + "/100" : " \u2014 fetch it, then it is verified the same way on arrival"}.</div>`).join("") +
+        `<p class="small">${esc(vo.note)}</p>`;
+    } catch {}
     try { const gen = DocTrust.documentGenuineness(docs, result, intake || {});
       $("genuinenessOut").innerHTML = gen.documents.length
         ? "<h3>Per-document genuineness — each given document, judged by various ways</h3>" +
