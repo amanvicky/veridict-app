@@ -862,7 +862,13 @@
       const iso = `${m[3]}-${String(a).padStart(2, "0")}-${String(b).padStart(2, "0")}`;
       return d(iso) ? iso : "";
     }
-    m = s.match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})/i);
+    m = s.match(/(\d{4})[\s\-](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s\-,]+(\d{1,2})/i);
+    if (m) {
+      const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[2].slice(0, 3).toLowerCase()) / 3 + 1;
+      const iso = `${m[1]}-${String(mo).padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+      return d(iso) ? iso : "";
+    }
+    m = s.match(/(\d{1,2})[\s\-](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s\-,]+(\d{4})/i);
     if (m) {
       const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[2].slice(0, 3).toLowerCase()) / 3 + 1;
       const iso = `${m[3]}-${String(mo).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
@@ -2178,18 +2184,23 @@
     const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
     const set = (o, k, v, label) => { if (v) { o[k] = v; out.found.push(label || k); } };
     set(out.candidate, "name", grab(/(?:candidate|full name|beneficiary|applicant|name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "name");
-    set(out.candidate, "dob", parseDate(grab(/(?:dob|date of birth)\s*[:\-]?\s*([0-9\/\-]{8,12}|[0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})/i)), "date of birth");
+    set(out.candidate, "dob", parseDate(grab(/(?:dob|date of birth)\s*[:\-]?\s*([0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "date of birth");
     const passNo = grab(/passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i);
     if (passNo && /\d/.test(passNo)) { set(out.passport, "number", passNo.toUpperCase(), "passport number (number only, no copy)"); out.passport.numberOnly = true; }
     set(out.visa, "class", (grab(/(?:visa\s*class|class of admission|status class|visa type)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase(), "status class");
-    set(out.i94, "admitUntil", parseDate(grab(/(?:admit until|admit-until)\s*[:\-]?\s*(D\s*\/\s*S|[0-9\/\-]{8,12}|[0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})/i)), "admit until");
-    set(out.i94, "admissionNo", grab(/(?:admission\s*(?:\(i-?94\)\s*)?(?:record\s*)?(?:no\.?|number|#)|i-?94\s*(?:record\s*)?(?:no\.?|number|#))\s*[:\-]?\s*([0-9]{9,13})/i), "admission number");
+    set(out.i94, "admitUntil", parseDate(grab(/(?:admit until|admit-until)(?:\s+date)?\s*[:\-]?\s*(D\s*\/\s*S|[0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "admit until");
+    // Admission number is 11 digits; OCR swaps O/0, I/1, Z/2, S/5, G/6, B/8.
+    // A letter inside an 11-char token after the label is a misread digit,
+    // not a shorter number — normalise it instead of truncating.
+    const admRaw = grab(/(?:admission\s*(?:\(?\s*i-?94\s*\)?\s*)?(?:record\s*)?(?:no\.?|number|#)|i-?94\s*(?:record\s*)?(?:no\.?|number|#))\s*[:\-]?\s*([0-9OIlZSBGQ]{9,13})/i);
+    if (admRaw) set(out.i94, "admissionNo", admRaw.toUpperCase().replace(/[OQ]/g, "0").replace(/[IL]/g, "1")
+      .replace(/Z/g, "2").replace(/S/g, "5").replace(/G/g, "6").replace(/B/g, "8"), "admission number");
     // CBP I-94 printout labels the passport number "Document Number"
     // (with Country of Issuance) — that IS the passport number.
     if (/i-?94|admission|admit until|class of admission/i.test(t)) {
       const dn = grab(/document\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i);
       if (dn && /\d/.test(dn)) set(out.i94, "passportNo", dn.toUpperCase(), "passport number (I-94 Document Number)");
-      set(out.i94, "dob", parseDate(grab(/(?:birth date|date of birth|dob)\s*[:\-]?\s*([0-9\/\-]{8,12}|[0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})/i)), "I-94 birth date");
+      set(out.i94, "dob", parseDate(grab(/(?:birth date|date of birth|dob)\s*[:\-]?\s*([0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "I-94 birth date");
     }
     set(out.i797, "receipt", (grab(/(?:receipt|uscis receipt)\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Z]{3}[0-9]{10})/i) || "").toUpperCase(), "USCIS receipt");
     set(out.ead, "category", normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)), "EAD category");
@@ -2220,7 +2231,7 @@
   }
   function firstDateAfter(text, labels) {
     for (const label of labels) {
-      const re = new RegExp(label + "[^0-9A-Za-z]{0,20}(D\\s*\\/\\s*S|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}[\\/\\-][0-9]{1,2}[\\/\\-][0-9]{4}|[0-9]{1,2}\\s+[A-Za-z]{3,9}\\s+[0-9]{4})", "i");
+      const re = new RegExp(label + "[^0-9A-Za-z]{0,20}(D\\s*\\/\\s*S|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}[\\s\\-][A-Za-z]{3,9}[\\s\\-,]+[0-9]{1,2}|[0-9]{1,2}[\\/\\-][0-9]{1,2}[\\/\\-][0-9]{4}|[0-9]{1,2}[\\s\\-][A-Za-z]{3,9}[\\s\\-,]+[0-9]{4}|[A-Za-z]{3,9}\\s+[0-9]{1,2},?\\s+[0-9]{4})", "i");
       const m = (text || "").match(re);
       if (m) { const v = parseDate(m[1]); if (v) return v; }
     }
@@ -2263,12 +2274,24 @@
       // number), Country of Issuance.
       const sur = grab(/(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
       const giv = grab(/(?:first\s*\(given\)\s*name|first name|given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+      const i94Dob = base.i94.dob || firstDateAfter(t, ["birth date", "date of birth"]);
+      const i94Admit = base.i94.admitUntil || firstDateAfter(t, ["admit until date", "admit until", "valid until", "stay until"]);
+      // Entry label is often OCR-merged/garbled; if it does not read, the
+      // remaining printed date that is neither birth nor admit-until is entry.
+      let i94Entry = firstDateAfter(t, ["most recent date of entry", "date of entry", "entry date", "recent entry"]);
+      if (!i94Entry) {
+        const printed = [...t.matchAll(/\b\d{4}[\s\-][A-Za-z]{3,9}[\s\-,]+\d{1,2}\b|\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b|\b\d{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+\d{4}\b/g)]
+          .map(m => parseDate(m[0])).filter(Boolean);
+        i94Entry = printed.find(x => x !== i94Dob && x !== i94Admit) || "";
+      }
       const doc = { name: (giv && sur ? giv + " " + sur : name).replace(/\s+/g, " ").trim(),
         class: cls, passportNo: passNo || base.i94.passportNo || "",
-        dob: base.i94.dob || firstDateAfter(t, ["birth date", "date of birth"]),
-        countryIssuance: grab(/country of issuance\s*[:\-]\s*([A-Za-z][A-Za-z .'-]{1,50})/i),
-        entryDate: firstDateAfter(t, ["most recent date of entry", "date of entry"]),
-        admitUntil: base.i94.admitUntil || firstDateAfter(t, ["admit until date", "admit until", "valid until", "stay until"]),
+        dob: i94Dob,
+        // CBP printout says Country of Citizenship; the fetch form asks
+        // issuing country — same value for the passport in the pack.
+        countryIssuance: grab(/country of (?:issuance|citizenship|nationality)\s*[:\-]?\s*([A-Za-z][A-Za-z .'-]{1,50})/i),
+        entryDate: i94Entry,
+        admitUntil: i94Admit,
         admissionNo: base.i94.admissionNo || "" };
       if (type === "freshI94") doc.retrievedOn = firstDateAfter(t, ["retrieved on", "retrieved", "checked on"]);
       out[type] = doc;
@@ -2276,6 +2299,7 @@
       found(doc.passportNo && "passport number (I-94 Document Number)");
       found(doc.dob && "I-94 birth date");
       found(doc.admitUntil && "admit until"); found(doc.admissionNo && "admission number"); found(cls && "class");
+      found(doc.entryDate && "entry date"); found(doc.countryIssuance && "country of citizenship/issuance");
     } else if (type === "i797") {
       out.i797 = { name, class: cls,
         employer: grab(/(?:petitioner|employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i),
@@ -2995,6 +3019,9 @@
       (m, d, mon, y) => md(mon, d, y));
     t = t.replace(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/gi,
       (m, mon, d, y) => md(mon, d, y));
+    // CBP I-94 printout dates: 2026 JAN 10 (entry / birth).
+    t = t.replace(/\b(\d{4})[\s\-](JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*[\s\-,]+(\d{1,2})\b/gi,
+      (m, y, mon, d) => md(mon, d, y));
     // O/l/I inside date-shaped tokens, then spaced dates.
     t = t.replace(/\b[\dOIl]{1,2}\s*[\/\-.]\s*[\dOIl]{1,2}\s*[\/\-.]\s*[\dOIl]{4}\b/g,
       m => m.replace(/O/g, "0").replace(/[Il]/g, "1"));
@@ -3005,6 +3032,10 @@
     t = t.replace(/\b([A-Za-z]{3})([0-9OIl]{9,10})\b/g,
       (m, pre, num) => pre.toUpperCase() + num.replace(/O/g, "0").replace(/[Il]/g, "1"));
     t = t.replace(/\b\d[\dOIl]{9,10}\b/g, m => m.replace(/O/g, "0").replace(/[Il]/g, "1"));
+    // 11-char admission number with OCR letter-for-digit swaps (mostly digits).
+    t = t.replace(/\b(?=(?:[^\d]*\d){8})[0-9OIlZSBGQ]{11}\b/g,
+      m => m.toUpperCase().replace(/[OQ]/g, "0").replace(/[IL]/g, "1")
+        .replace(/Z/g, "2").replace(/S/g, "5").replace(/G/g, "6").replace(/B/g, "8"));
     // Class spellings OCR produces: H1B, H 1 B, L-1 A.
     t = t.replace(/\b([HLO])\s*-?\s*([12])\s*-?\s*([AB])\b/g, "$1-$2$3");
     t = t.replace(/\bH\s*-?\s*1\s*-?\s*B\b/g, "H-1B").replace(/\bH\s*-?\s*4\b/g, "H-4");
