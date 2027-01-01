@@ -294,7 +294,11 @@
   function set(id, v) { $(id).value = v || ""; }
   function fillForm(s) {
     s = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {}, gov: {}, ...s };
-    $("consent").checked = false; // explicit tick only — samples/forms never attest for the recruiter
+    // Do NOT clear the attestation here: it was explicitly ticked before
+    // this pack was read and must stay ticked for the gov-evidence step
+    // of the same candidate. Clear candidate resets it for the next one.
+    // (v4.1.1: unchecking here silently blocked gov paste/screenshot and
+    // flipped refreshes to an attestation hold.)
     set("basisPick", s.basis || "");
     set("c_name", s.candidate.name); set("c_dob", s.candidate.dob); set("c_end", s.candidate.assignmentEnd);
     set("c_employer", s.candidate.submittingEmployer);
@@ -857,6 +861,16 @@
         const left = hardDeadline - Date.now(); if (left < 3000) return;
         try { const r = await recognizeTimed(worker, makeSrc(), Math.min(25000, left));
           add(r && r.data && r.data.text); } catch { /* keep partial lines */ } };
+      // Rotated page: first pass reads gibberish with zero anchors.
+      // Try sideways/upside-down NOW, before spending the budget on
+      // contrast/glare/threshold passes of a sideways image.
+      if (DocTrust.anchorScore(lines.join("\n")) === 0 && Date.now() < deadline) {
+        let rn = 2;
+        for (const deg of [90, 270, 180]) {
+          if (enough() || DocTrust.anchorScore(lines.join("\n")) > 0) break;
+          await pass(() => preprocess(rotatedCanvas(bmp, deg), "contrast"), rn++);
+        }
+      }
       if (!enough()) await pass(() => contentCrop(bmp) || preprocess(bmp, "contrast"), 2);
       if (!enough()) await pass(() => preprocess(bmp, "contrast"), 3);
       // Standard (low-end default) stops after two passes; enhanced
@@ -1760,7 +1774,9 @@
     }, 250);
   });
   if (govPasteBtn) govPasteBtn.addEventListener("click", async () => {
-    if (!$("consent").checked) { $("govPasteMsg").textContent = "Tick \u201cReceived for verification\u201d first \u2014 government evidence is not recorded until you tick."; return; }
+    if (!$("consent").checked) { const m = $("govPasteMsg");
+      m.innerHTML = "<b>Not recorded yet:</b> tick \u201cReceived for verification\u201d at the top first \u2014 then paste again. Nothing was recorded.";
+      $("consent").scrollIntoView({ block: "center" }); $("consent").focus(); return; }
     const x = DocTrust.parseGovPaste($("govPaste").value);
     if (x.found.length && !(await canVerifyNewCandidate())) {
       $("govPasteMsg").textContent = "Free limit reached — premium unlocks unlimited verification. Pricing is shown in the Pricing section below.";

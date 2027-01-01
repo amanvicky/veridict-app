@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.0";
+  const VERSION = "4.1.1";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -3923,6 +3923,7 @@
       classified.push({ filename: f.name || f.filename || "unnamed", type: c.type,
         label: c.label, confidence: c.confidence, reasons: c.reasons, found: fields.found,
         textChars: (f.text || "").length, ocrConfidence: f.ocrConfidence,
+        nameParts: surnameGiven(f.text || ""),
         repeated: repeatedDetails(c.type, f.text || ""), template: templateScore(c.type, f.text || ""),
         fileFindings: f.fileFindings || [], meta: f.meta || {},
         size: f.size, source: f.source || "", fallbackText: !!f.fallbackText,
@@ -5072,7 +5073,10 @@
   // (the real-time stall on genuine packs).
   function ocrEnough(text, type, mode) {
     const chars = String(text || "").replace(/\s/g, "").length;
-    if (chars >= (mode === "standard" ? 450 : 650)) return true;
+    // Anchor-aware: gibberish from a rotated page can exceed the char
+    // threshold with zero document anchors — that must never stop OCR
+    // passes or block the rotation fallback (v4.1.1 blocker fix).
+    if (chars >= (mode === "standard" ? 450 : 650) && anchorScore(text) > 0) return true;
     if (type && type !== "unknown") {
       try { return extractDocumentFields(type, text || "").found.length >= 3; } catch { return false; }
     }
@@ -5119,7 +5123,8 @@
   function intakeDiagnostic(x) {
     x = x || {};
     const name = x.filename || "file";
-    const chars = String(x.text || "").replace(/\s/g, "").length;
+    const chars = Math.max(String(x.text || "").replace(/\s/g, "").length,
+      x.textChars || 0);
     const base = { filename: name, actions: ["rotate-reocr", "paste-raw-text"] };
     if (x.decodeFailed) return { ...base, code: "decode-failure",
       msg: name + ": this browser could not decode the photo (often HEIC). Share/export it as JPG, or paste the document text below." };
@@ -5129,6 +5134,8 @@
       msg: name + ": " + x.found.length + " field(s) read." };
     if (x.width && x.width < 800) return { ...base, code: "low-dpi",
       msg: name + ": image is small (" + x.width + "px wide — WhatsApp-compressed photos often are), so OCR could not read fields. Send the original photo/document, Rotate / Re-OCR, or paste the text below." };
+    if (/\.(txt|md)$/i.test(name)) return { ...base, code: "no-fields",
+      msg: name + ": text file read, but no document fields could be extracted from it. Paste the document text below or drop the document copy." };
     if (chars < 20) return { ...base, code: "blank-or-image-only",
       msg: name + ": no readable text (blank page, image-only scan, or photo too faint). Rotate / Re-OCR, or paste the document text below." };
     if (anchorScore(x.text) === 0) return { ...base, code: "missing-anchors",
@@ -5198,7 +5205,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v54-4.1.0";
+  const CACHE_VERSION = "veridict-v55-4.1.1";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
@@ -5375,8 +5382,20 @@
     add("Date of birth", (docs.candidate || {}).dob || (docs.passport || {}).dob || (docs.stateId || {}).dob, "Candidate documents", ...CBP);
     const name = (docs.candidate || {}).name || (docs.passport || {}).name || "";
     const toks = nameTokens(name);
-    if (toks.length >= 2) {
-      add("Surname (CBP first field)", toks[toks.length - 1], "Candidate name", ...CBP);
+    // Document-printed surname/given win over token guessing: a swapped
+    // passport (Surname ANNA MARIA / Given ERIKSSON) must not invent
+    // Surname MARIA. Fallback split is labelled as an assumption.
+    const np = (classified || []).map(x => x && x.nameParts).find(p => p && p.sur && p.giv)
+      || (((docs.passport || {}).surname && (docs.passport || {}).given)
+        ? { sur: docs.passport.surname, giv: docs.passport.given } : null);
+    if (np) {
+      add("Surname (CBP first field)", np.sur, "As printed on document", ...CBP);
+      add("Given name(s)", np.giv, "As printed on document", ...CBP);
+      add("Name, surname-first order (swapped variant for CBP)",
+        np.sur + " " + np.giv, "As printed on document", ...CBP);
+      add("Name, given-first order", np.giv + " " + np.sur, "As printed on document", ...CBP);
+    } else if (toks.length >= 2) {
+      add("Surname (CBP first field, assumed last name token — verify)", toks[toks.length - 1], "Candidate name", ...CBP);
       add("Given name(s)", toks.slice(0, -1).join(" "), "Candidate name", ...CBP);
       add("Name, surname-first order (swapped variant for CBP)",
         toks[toks.length - 1] + " " + toks.slice(0, -1).join(" "), "Candidate name", ...CBP);
