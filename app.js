@@ -279,6 +279,10 @@
         number: val("uc_number"), expiry: val("uc_expiry"), placeOfBirth: val("uc_place"),
         certificateNo: val("uc_cert"), naturalizationDate: val("uc_natdate") },
       stateId: { name: val("s_name"), dob: val("s_dob"), expiry: val("s_expiry"), number: val("s_number") },
+      signOff: (() => { const reason = val("signoff_reason");
+        return reason ? { checker: val("signoff_checker") || val("meta_checker"),
+          reasonCode: reason, date: today(),
+          confirmed: !!($("signoff_confirm") && $("signoff_confirm").checked) } : null; })(),
       gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac"), uscisViaApi,
         uscisReceipt: val("g_uscis_receipt"), ceacId: val("g_ceac_id") },
       barcodeText: val("barcode_text"),
@@ -380,6 +384,8 @@
 
     try { renderGovFlow(docs); } catch {}
     try { renderStage(docs, result); } catch {}
+    try { renderPullTray(docs); } catch {}
+    try { renderSignOffState(result); } catch {}
     try { const cv = DocTrust.completeVerification(docs, result);
       $("completeOut").innerHTML = "<h3>Veridict Complete Verification — " + cv.percent + "% (" + cv.doneCount + "/" + cv.totalCount + " stages)</h3>" +
         "<p class='small'><b>" + esc(cv.tagline) + "</b> " + esc(cv.humanStep) + "</p>" +
@@ -449,8 +455,14 @@
     const miss = intake ? intake.missing.map(m =>
       `<div class="finding review"><b>missing</b> ${esc(m.label)} — ask for it before verification can complete.</div>`) : [];
     const opt = intake && result.verdict !== "ready" ? intake.recommended : [];
+    const baselineNow = intake && intake.baseline;
     $("missingOut").innerHTML =
-      (miss.length ? "<h3>Missing documents</h3>" + miss.join("") : "") +
+      (baselineNow && baselineNow.isBaseline
+        ? "<h3>3-doc baseline — valid starting pack</h3><p class='small'>" + esc(baselineNow.message) + "</p>" +
+          (baselineNow.secondary.length ? baselineNow.secondary.map(x =>
+            `<div class="finding review"><b>pull next</b> ${esc(x.label)} — ${esc(x.why)} <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.portal)}</a></div>`).join("") : "")
+        : "") +
+      (miss.length ? "<h3>" + (baselineNow && baselineNow.isBaseline ? "Secondary documents still to pull" : "Missing documents") + "</h3>" + miss.join("") : "") +
       (opt.length ? "<details><summary>Optional supporting documents</summary>" +
         opt.map(m => `<div class="finding"><b>optional</b> ${esc(m.label)}.</div>`).join("") +
         "</details>" : "");
@@ -1148,7 +1160,8 @@
     // passport/receipt values for the previous candidate.
     for (const id of ["received","verdict","simpleVerdict","summaryOut","completeOut","orderOut","detailTabsOut",
       "genuinenessOut","fetchOut","bgOut","missingOut","alternativesOut","chainOut","chainGraphOut",
-      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg","stageOut","diagOut","govTags"]) { const el = $(id); if (el) el.innerHTML = ""; }
+      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg","stageOut","diagOut","govTags","pullTray","signoffMsg"]) { const el = $(id); if (el) el.innerHTML = ""; }
+    document.querySelectorAll("canvas").forEach(c => { try { c.width = 0; c.height = 0; } catch {} });
     if ($("lic_key")) $("lic_key").value = ""; // key never stays on a shared screen
     govCopyValues = []; for (const k of Object.keys(govQueue)) delete govQueue[k];
     govAwaitingReturn = false;
@@ -1248,7 +1261,8 @@
       const imgW = bmp ? bmp.width : 0;
       if (bmp && bmp.close) bmp.close();
       lastFiles.set(f.name, f);
-      items.push({ name: f.name, text, sha256, meta: inspected.meta,
+      items.push({ name: f.name, text, sha256, size: f.size, meta: inspected.meta,
+        source: /\.txt$/i.test(f.name) && sandboxRun ? "text" : "", fallbackText: !!f.__fallbackText,
         width: imgW, decodeFailed: isImage && !bmp, ocrFailed: bundledOcrFailed,
         kind: isImage ? "image" : /\.pdf$/i.test(f.name) ? "pdf" : "text",
         viewUrl: (isImage || /\.pdf$/i.test(f.name)) ? URL.createObjectURL(f) : "",
@@ -1826,9 +1840,12 @@
   });
   function renderDiagnostics(intakeNow) {
     const el = $("diagOut"); if (!el) return;
-    const bad = (intakeNow.classified || []).filter(x => !x.found.length);
-    if (!bad.length) { el.innerHTML = ""; return; }
-    el.innerHTML = "<h3>Could not read — why, and the fix</h3>" + bad.map(x => {
+    const all = intakeNow.classified || [];
+    const statusHtml = all.length ? "<h3>File status</h3>" + all.map(x =>
+      `<div class="finding ${/^FAILED/.test(x.status || "") ? "review" : x.status === "PARSED" ? "ok" : ""}"><b>${esc(x.status || DocTrust.fileStatus(x))}</b> · ${esc(x.filename)} · ${x.found.length} field(s) read</div>`).join("") : "";
+    const bad = all.filter(x => !x.found.length);
+    if (!bad.length) { el.innerHTML = statusHtml; return; }
+    el.innerHTML = statusHtml + "<h3>Could not read — why, and the fix</h3>" + bad.map(x => {
       const item = packItems.find(p => p.name === x.filename) || {};
       const d = DocTrust.intakeDiagnostic({ filename: x.filename, text: item.text || "",
         found: x.found, width: item.width, decodeFailed: item.decodeFailed,
@@ -1850,7 +1867,8 @@
       const text = go.closest(".finding").querySelector("textarea").value.trim();
       if (!text) return;
       const base = go.dataset.name.replace(/\.[^.]+$/, "");
-      await processFiles([new File([text], base + ".txt", { type: "text/plain" })]);
+      const pf = new File([text], base + ".txt", { type: "text/plain" }); pf.__fallbackText = true;
+      await processFiles([pf]);
       return;
     }
     const rot = e.target.closest && e.target.closest(".diag-rotate");
@@ -1870,12 +1888,62 @@
         if (bmp.close) bmp.close();
         if (text && DocTrust.anchorScore(text) > 0) {
           const base = rot.dataset.name.replace(/\.[^.]+$/, "");
-          await processFiles([new File([text], base + ".txt", { type: "text/plain" })]);
+          const rf = new File([text], base + ".txt", { type: "text/plain" }); rf.__fallbackText = true;
+          await processFiles([rf]);
         } else $("status").textContent = "Still no document words at " + deg +
           "°. Try Rotate / Re-OCR again for the next angle, or Paste raw text.";
       } catch { $("status").textContent = "Re-OCR failed — paste the document text instead."; }
     }
   });
+  // ---- v4.1 Extracted-ID Pull Tray + All-Green sign-off ----
+  function renderPullTray(docs) {
+    const el = $("pullTray"); if (!el || !DocTrust.pullTray) return;
+    const tray = DocTrust.pullTray(docs, intake ? intake.classified : []);
+    const baseline = intake && intake.baseline;
+    el.innerHTML = tray.length
+      ? "<h3>Extracted-ID Pull Tray — copy into the official portals</h3>" +
+        "<p class='small'>Every identifier read from this pack, unmasked on this device only. Never stored, never in share links. " +
+        (baseline && baseline.isBaseline ? esc(baseline.message) : "") + "</p>" +
+        tray.map((x, i) =>
+          `<div class="finding"><b>${esc(x.label)}:</b> ${esc(x.value)} <span class="small">(${esc(x.source)} → <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.portal)}</a>)</span> ` +
+          `<button type="button" class="ghost tray-copy" data-i="${i}">Copy</button></div>`).join("") +
+        (baseline && baseline.secondary.length
+          ? "<p class='small'><b>Pull next:</b> " + baseline.secondary.map(x => esc(x.label)).join(" · ") + "</p>" : "")
+      : "";
+    el.querySelectorAll(".tray-copy").forEach(btn => btn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(tray[Number(btn.dataset.i)].value);
+        btn.textContent = "Copied"; setTimeout(() => btn.textContent = "Copy", 1500); }
+      catch { btn.textContent = "Copy failed — select the value"; }
+    }));
+  }
+  function renderSignOffState(result) {
+    const msg = $("signoffMsg"); if (!msg || !DocTrust.validateSignOff) return;
+    const docs = collect();
+    const so = DocTrust.validateSignOff(docs, result, docs.signOff);
+    msg.textContent = so.ok ? so.stamp
+      : so.recorded ? so.reason
+      : "Optional: sign off only if you personally checked the government record or the client accepted the REVIEW items. HOLD packs can never be signed off; the automated verdict never changes.";
+  }
+  for (const id of ["signoff_reason", "signoff_checker", "signoff_confirm"]) {
+    const el = $(id);
+    if (el) el.addEventListener("change", () => { if (lastResult) renderSignOffState(lastResult); });
+  }
+  // Memory hygiene: revoke document URLs + clear canvases on unload.
+  window.addEventListener("pagehide", () => {
+    for (const x of packItems) if (x.viewUrl) try { URL.revokeObjectURL(x.viewUrl); } catch {}
+    document.querySelectorAll("canvas").forEach(c => { try { c.width = 0; c.height = 0; } catch {} });
+  });
+  // Storage honesty: private mode / quota blocks degrade to this session.
+  if (Heal && Heal.probeStorage && !Heal.probeStorage()) {
+    const s = $("status");
+    if (s) s.textContent = "Browser storage is blocked (private mode or full): settings, licence and free-check count work for this session only and reset when the tab closes. Verification itself is unaffected.";
+  }
+  // QR failure fallback (public unlock): data-URI QR, mailto fallback.
+  (() => { const img = document.querySelector('img[alt="UPI payment QR code"]');
+    const fb = $("qrFallback"); if (!img || !fb) return;
+    const show = () => { fb.hidden = false; };
+    img.addEventListener("error", show);
+    if (img.complete && img.naturalWidth === 0) show(); })();
   // Sandbox: synthetic packs, same engine, never consumes a free check.
   document.querySelectorAll(".sandbox-btn").forEach(btn =>
     btn.addEventListener("click", async () => {

@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.0.0";
+  const VERSION = "4.1.0";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -908,6 +908,7 @@
   function parseDate(s) {
     if (!s) return "";
     s = String(s).trim();
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s)) return canonicalDate(s);
     if (/^d\s*\/\s*s$/i.test(s)) return "D/S";
     let cm = s.match(/\b(\d{1,2})(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(\d{4})\b/i);
     if (cm) { const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(cm[2].toLowerCase()) / 3 + 1;
@@ -3904,7 +3905,17 @@
       gov: opts.gov || {}, barcodeText: opts.barcodeText || "", fileFindings: [], meta: opts.meta || {} };
     for (const k of CONNECTING) docs[k] = {};
     const classified = [], conflicts = [];
+    // Idempotent re-drop: the exact same file (same SHA, or same
+    // name+size+text) replaces nothing and duplicates nothing.
+    const seenFileKeys = new Set(); let duplicatesIgnored = 0;
+    const uniqueFiles = [];
     for (const f of files || []) {
+      const key = f.sha256 || hashString((f.name || f.filename || "") + "|" +
+        (f.size ?? "") + "|" + (f.text || ""));
+      if (seenFileKeys.has(key)) { duplicatesIgnored++; continue; }
+      seenFileKeys.add(key); uniqueFiles.push(f);
+    }
+    for (const f of uniqueFiles) {
       const c = classifyDocument(f.name || f.filename || "", f.text || "");
       const fields = extractDocumentFields(c.type, f.text || "");
       mergeInto(docs, fields, conflicts, "");
@@ -3914,6 +3925,7 @@
         textChars: (f.text || "").length, ocrConfidence: f.ocrConfidence,
         repeated: repeatedDetails(c.type, f.text || ""), template: templateScore(c.type, f.text || ""),
         fileFindings: f.fileFindings || [], meta: f.meta || {},
+        size: f.size, source: f.source || "", fallbackText: !!f.fallbackText,
         sha256: f.sha256 || "" });
     }
     if (!docs.candidate.name)
@@ -3944,8 +3956,12 @@
     result.detailTabs = detailTabs(docs, result, { classified });
     result.verificationOrder = verificationOrder(docs, result, { classified });
     docs.presentTypes = present;
+    for (const x of classified) x.status = fileStatus(x);
+    const baseline = threeDocBaseline(docs, present);
     return { docs, classified, present, missing: miss.missing, recommended: miss.recommended,
-      alternatives: miss.alternatives,
+      alternatives: miss.alternatives, duplicatesIgnored, baseline,
+      secondary: baseline.secondary, pullTray: pullTray(docs, classified),
+      fileStatuses: classified.map(x => ({ filename: x.filename, status: x.status })),
       detectedClass: miss.class, conflicts, result, verdict: result.verdict };
   }
 
@@ -4437,7 +4453,13 @@
       `Work authorization: ${(result.workAuth || workAuthorization(docs, dateStr)).label}`,
       `Checked by: ${meta.checker} · Vendor: ${meta.vendor} · Checked at: ${meta.checkedAt}`,
       `Veridict v${meta.version} · Rules reviewed ${meta.rulesReviewed}`,
-      "Recruiter attestation: documents were received for verification.", "",
+      "Recruiter attestation: documents were received for verification.",
+      "Government evidence sources: " + govSourceTags(docs).map(t => t.label + " = " + t.tag).join(" · "),
+      (() => { const so = validateSignOff(docs, result, signOffOf(docs, intake));
+        return so.ok ? so.stamp
+          : so.recorded ? "Recruiter All-Green sign-off: NOT stamped — " + so.reason
+          : "Recruiter All-Green sign-off: not recorded. Automated verdict stands alone."; })(),
+      "",
       "## Documents received", ...(received.length ? received : ["- Fields entered manually; no files classified"]),
       "", "## Missing / still needed",
       ...(missingLabels.length ? missingLabels.map(x => "- " + x) : ["- Nothing missing from the standard set for this basis"]),
@@ -4521,9 +4543,9 @@
       "Local document checks plus official-source copies in the pack. Not a government determination, not Form I-9, not E-Verify, not legal advice. Documents were not uploaded by Veridict."
     ];
     const body = scrubIdentifiers(lines.join("\n"), docs);
-    const hash = sha256Hex(body);
+    const hash = packetHash(body, docs, result, intake);
     return body + `\n\nPacket SHA-256: ${hash}\n` +
-      `Recorded by: ${meta.checker} (${meta.vendor}), ${meta.checkedAt}. This hash is an integrity check, not a cryptographic signature. ` +
+      `Recorded by: ${meta.checker} (${meta.vendor}), ${meta.checkedAt}. Hash is over the canonical packet (whitespace/date/name-order normalised) bound to government source tags, sign-off, app v${VERSION} and cache ${CACHE_VERSION}. This hash is an integrity check, not a cryptographic signature. ` +
       "Compare this hash with the audit log copy; any edit after generation changes it.\n";
   }
   const report = (docs, result, dateStr) => clientPacket(docs, result, {}, dateStr);
@@ -4534,7 +4556,13 @@
     const meta = packetMeta(docs, intake, dateStr);
     const packet = clientPacket(docs, result, intake, dateStr);
     const record = {
-      tool: "Veridict", version: VERSION, rulesReviewed: RULES_REVIEWED,
+      tool: "Veridict", version: VERSION, cacheVersion: CACHE_VERSION, rulesReviewed: RULES_REVIEWED,
+      govTags: govSourceTags(docs),
+      signOff: (() => { const so = validateSignOff(docs, result, signOffOf(docs, intake));
+        return so.recorded ? { ...signOffOf(docs, intake), stamped: so.ok,
+          stamp: so.ok ? so.stamp : "", blockedReason: so.ok ? "" : so.reason } : null; })(),
+      baseline: threeDocBaseline(docs, docs.presentTypes),
+      fileStatuses: (intake.classified || []).map(x => ({ filename: scrubIdentifiers(oneLine(x.filename), docs), status: x.status || fileStatus(x) })),
       checkedAt: meta.checkedAt, checker: meta.checker, vendor: meta.vendor,
       recruiterAttested: !!(docs.recruiterAttested ?? docs.consent),
       candidate: oneLine((docs.candidate || {}).name),
@@ -4902,6 +4930,11 @@
   function validateFileSignature(bytes, filename) {
     const ext = ((filename || "").toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || "";
     const b = bytes || new Uint8Array();
+    if (!b.length) return { ok: false, kind: ext || "unknown", reason: "empty file (0 bytes) — ask for the document again" };
+    if (ext === "pdf") {
+      const head = new TextDecoder("latin1").decode(b.subarray(0, Math.min(b.length, 262144)));
+      if (/\/Encrypt\b/.test(head)) return { ok: false, kind: "pdf", reason: "PDF is encrypted/password-protected — ask for an unlocked original" };
+    }
     const starts = arr => arr.every((v,i) => b[i] === v);
     if (ext === "pdf") return starts([0x25,0x50,0x44,0x46,0x2d]) ? {ok:true,kind:"pdf"} : {ok:false,kind:"pdf",reason:"file does not start with a PDF header"};
     if (ext === "jpg" || ext === "jpeg") return starts([0xff,0xd8,0xff]) ? {ok:true,kind:"jpeg"} : {ok:false,kind:"jpeg",reason:"file does not start with a JPEG header"};
@@ -5152,6 +5185,196 @@
       govTags: govSourceTags(docs),
       diffs: govCompare(docs).filter(r => r.status === "MISMATCH") };
   }
+
+  // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
+  const CACHE_VERSION = "veridict-v54-4.1.0";
+  const SIGNOFF_REASONS = [
+    ["gov-checked-manually", "Government record checked manually on the official portal"],
+    ["client-accepted-review", "Client accepted the REVIEW items in writing"],
+    ["originals-seen", "Original documents seen in person / on live video"],
+    ["secondary-docs-pending", "Secondary documents requested; submission not held for them"]];
+  // UTC date-only: an offset timestamp converts to its UTC calendar date;
+  // a plain date stays exactly as printed (never timezone-shifted).
+  function canonicalDate(s) {
+    if (!s) return "";
+    s = String(s).trim();
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+    if (m) {
+      if (!m[7]) return `${m[1]}-${m[2]}-${m[3]}`;
+      let off = 0;
+      if (m[7].toUpperCase() !== "Z") {
+        const dig = m[7].replace(/[^0-9]/g, "");
+        off = (m[7][0] === "-" ? -1 : 1) * (+dig.slice(0, 2) * 60 + +dig.slice(2, 4));
+      }
+      const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) - off * 60000;
+      return new Date(t).toISOString().slice(0, 10);
+    }
+    return parseDate(s);
+  }
+  function canonicalValue(v) {
+    if (Array.isArray(v)) return v.map(canonicalValue);
+    if (v && typeof v === "object")
+      return Object.fromEntries(Object.keys(v).sort().map(k => [k, canonicalValue(v[k])]));
+    if (typeof v === "string") {
+      const x = v.replace(/\s+/g, " ").trim();
+      return /^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(x) || /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(x)
+        ? (canonicalDate(x) || x) : x;
+    }
+    return v;
+  }
+  // Canonical hash input: whitespace collapsed, dates ISO/UTC date-only,
+  // candidate name tokens order-normalised, plus a binding block (gov
+  // source tags, sign-off, app + cache version). Same facts typed with
+  // different spacing/name order hash identically; any fact change differs.
+  function canonicalHashInput(body, binding) {
+    const lines = String(body || "").split(/\r?\n/).map(line => {
+      let x = line.replace(/[ \t]+/g, " ").trimEnd();
+      x = x.replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g, m => parseDate(m) || m);
+      x = x.replace(/^Candidate:\s*(.+)$/i,
+        (m, n) => "Candidate: " + nameTokens(n).sort().join(" "));
+      return x;
+    });
+    return lines.join("\n") + "\n--binding--\n" +
+      JSON.stringify(canonicalValue(binding || {}));
+  }
+  function signOffOf(docs, intake) {
+    const s = (docs && docs.signOff) || (intake && intake.signOff) ||
+      ((docs && docs.meta) || {}).signOff || ((intake && intake.meta) || {}).signOff || null;
+    if (!s) return null;
+    return { checker: oneLine(s.checker), reasonCode: oneLine(s.reasonCode),
+      date: canonicalDate(s.date) || oneLine(s.date), confirmed: !!s.confirmed };
+  }
+  // All-Green is a recruiter stamp, never a verdict change: HOLD can never
+  // be signed off, and missing government evidence still blocks READY.
+  function validateSignOff(docs, result, signOff) {
+    const s = signOff || signOffOf(docs, {});
+    const verdictNow = (result && result.verdict) || "review";
+    if (!s) return { ok: false, recorded: false, verdict: verdictNow,
+      reason: "No recruiter All-Green sign-off recorded." };
+    if (verdictNow === "hold") return { ok: false, recorded: true, verdict: verdictNow,
+      reason: "All-Green sign-off blocked: the automated verdict is HOLD (material contradiction). Resolve the HOLD findings and re-run — a sign-off cannot override them." };
+    if (!s.checker) return { ok: false, recorded: true, verdict: verdictNow,
+      reason: "All-Green sign-off needs the checker name." };
+    if (!SIGNOFF_REASONS.some(([code]) => code === s.reasonCode))
+      return { ok: false, recorded: true, verdict: verdictNow,
+        reason: "All-Green sign-off needs a reason code." };
+    if (!s.confirmed) return { ok: false, recorded: true, verdict: verdictNow,
+      reason: "All-Green sign-off needs the explicit confirm tick." };
+    const label = (SIGNOFF_REASONS.find(([code]) => code === s.reasonCode) || [])[1];
+    return { ok: true, recorded: true, verdict: verdictNow, signOff: s,
+      stamp: `Recruiter All-Green sign-off: ${s.checker}, reason ${s.reasonCode} (${label}), ${s.date || "date not recorded"}; automated verdict was ${verdictNow.toUpperCase()} (unchanged by this sign-off).` };
+  }
+  function packetHash(body, docs, result, intake) {
+    return sha256Hex(canonicalHashInput(body, {
+      version: VERSION, cache: CACHE_VERSION,
+      verdict: (result && result.verdict) || "",
+      govTags: govSourceTags(docs).map(t => t.id + ":" + t.tag),
+      signOff: signOffOf(docs, intake) }));
+  }
+  // Every file ends in one explicit status — never a silent 0-fields.
+  function fileStatus(x) {
+    x = x || {};
+    const found = x.found || [];
+    if (x.failedReason) return "FAILED:" + String(x.failedReason).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    if (x.size === 0) return "FAILED:empty-file";
+    if (x.encrypted) return "FAILED:encrypted-pdf";
+    if (!found.length) return "FAILED:" + intakeDiagnostic(x).code;
+    if (x.fallbackText || x.source === "paste") return "FALLBACK_TEXT";
+    if ((typeof x.ocrConfidence === "number" && x.ocrConfidence < 55) ||
+        (typeof x.confidence === "number" && x.confidence > 0 && x.confidence < 55) ||
+        found.length === 1) return "LOW_CONFIDENCE";
+    return "PARSED";
+  }
+  // Exact secondary documents to pull, driven by the IDs actually read.
+  function secondaryDocs(docs, presentTypes) {
+    docs = docs || {};
+    const present = new Set(presentTypes || docs.presentTypes || []);
+    const out = [], seen = new Set();
+    const add = (label, why, portal, url) => {
+      if (!seen.has(label)) { seen.add(label); out.push({ label, why, portal, url }); } };
+    const receipt = (docs.i797 || {}).receipt || (docs.ead || {}).receipt;
+    const passportNo = (docs.passport || {}).number || (docs.visa || {}).passportNo || (docs.i94 || {}).passportNo;
+    const cls = (docs.visa || {}).class || (docs.i94 || {}).class || (docs.ead || {}).category;
+    if (receipt && !present.has("i797"))
+      add("I-797 approval notice", "Receipt number was read — pull the approval notice behind it.", "USCIS", "https://egov.uscis.gov/casestatus/");
+    if (receipt)
+      add("USCIS case status record", "Check the receipt number on the official USCIS status page and paste/screenshot the result back.", "USCIS", "https://egov.uscis.gov/casestatus/");
+    if (passportNo && !present.has("freshI94") && !(docs.freshI94 || {}).admitUntil)
+      add("Fresh CBP I-94 record", "Passport number was read — pull the fresh I-94 (surname first) and paste/screenshot it back.", "CBP", "https://i94.cbp.dhs.gov/");
+    if (cls && !present.has("i94"))
+      add("Submitted I-94 copy", "Status class " + cls + " was read — ask for the candidate's submitted I-94 copy to diff against the fresh record.", "CBP", "https://i94.cbp.dhs.gov/");
+    if ((docs.visa || {}).class && !(docs.gov || {}).ceacStatus)
+      add("CEAC visa status record", "Visa class was read — record the CEAC result for the visa application.", "CEAC", "https://ceac.state.gov/ceacstattracker/status.aspx");
+    if ((docs.ead || {}).category && !present.has("i797") && !receipt)
+      add("EAD approval / I-797 behind the EAD", "EAD category was read but no receipt number — ask for the approval notice.", "USCIS", "https://egov.uscis.gov/casestatus/");
+    if (((docs.greenCard || {}).aNumber || (docs.ead || {}).aNumber) && !present.has("greenCard"))
+      add("Green Card front and back", "An A-number was read — ask for both sides of the card so the MRZ can be compared.", "USCIS", "https://egov.uscis.gov/casestatus/");
+    return out;
+  }
+  // 3-doc baseline: passport/travel ID + photo ID + visa/EAD is a valid
+  // starting pack. No incomplete-pack penalty for <full set; the verdict
+  // stays honest (missing government evidence still blocks READY).
+  function threeDocBaseline(docs, presentTypes) {
+    const present = new Set(presentTypes || (docs && docs.presentTypes) || []);
+    const groups = {
+      travelId: present.has("passport") || present.has("passportCard"),
+      photoId: present.has("stateId"),
+      statusDoc: present.has("visa") || present.has("ead") };
+    const isBaseline = groups.travelId && groups.photoId && groups.statusDoc;
+    return { isBaseline, groups,
+      message: isBaseline
+        ? "3-doc baseline pack (travel ID + photo ID + visa/EAD) — a valid starting pack. No incomplete-pack penalty; pull the secondary documents below to finish verification."
+        : "Not yet a 3-doc baseline (travel ID + photo ID + visa/EAD).",
+      secondary: secondaryDocs(docs, presentTypes) };
+  }
+  // Extracted-ID Pull Tray: every parsed identifier, grouped for the
+  // government portals. Shown unmasked on this device only; never stored,
+  // never put in share links.
+  function pullTray(docs, classified) {
+    docs = docs || {};
+    const out = [], seen = new Set();
+    const add = (label, value, source, portal, url) => {
+      value = oneLine(value);
+      if (!value) return;
+      const k = label + "|" + value;
+      if (seen.has(k)) return;
+      seen.add(k); out.push({ label, value, source, portal, url });
+    };
+    const CBP = ["CBP I-94", "https://i94.cbp.dhs.gov/"];
+    const USCIS = ["USCIS case status", "https://egov.uscis.gov/casestatus/"];
+    const CEAC = ["CEAC visa status", "https://ceac.state.gov/ceacstattracker/status.aspx"];
+    add("Passport number", (docs.passport || {}).number, "Passport", ...CBP);
+    add("Passport number", (docs.visa || {}).passportNo, "Visa", ...CBP);
+    add("Passport number", (docs.i94 || {}).passportNo, "Submitted I-94", ...CBP);
+    add("Receipt number", (docs.i797 || {}).receipt, "I-797", ...USCIS);
+    add("Receipt number", (docs.ead || {}).receipt, "EAD", ...USCIS);
+    for (const k of CONNECTING) {
+      add("Receipt number", (docs[k] || {}).receipt, CONNECTING_LABELS[k] || k, ...USCIS);
+      add("Application ID", (docs[k] || {}).applicationId, CONNECTING_LABELS[k] || k, ...CEAC);
+    }
+    add("A-number", (docs.greenCard || {}).aNumber, "Green Card", ...USCIS);
+    add("A-number", (docs.ead || {}).aNumber, "EAD", ...USCIS);
+    add("Admission number", (docs.i94 || {}).admissionNo, "Submitted I-94", ...CBP);
+    add("Admission number", (docs.freshI94 || {}).admissionNo, "Fresh CBP I-94", ...CBP);
+    add("Date of birth", (docs.candidate || {}).dob || (docs.passport || {}).dob || (docs.stateId || {}).dob, "Candidate documents", ...CBP);
+    const name = (docs.candidate || {}).name || (docs.passport || {}).name || "";
+    const toks = nameTokens(name);
+    if (toks.length >= 2) {
+      add("Surname (CBP first field)", toks[toks.length - 1], "Candidate name", ...CBP);
+      add("Given name(s)", toks.slice(0, -1).join(" "), "Candidate name", ...CBP);
+      add("Name, surname-first order (swapped variant for CBP)",
+        toks[toks.length - 1] + " " + toks.slice(0, -1).join(" "), "Candidate name", ...CBP);
+      add("Name, given-first order", toks.join(" "), "Candidate name", ...CBP);
+    }
+    if ((docs.passport || {}).mrz) add("Passport MRZ", docs.passport.mrz, "Passport", ...CBP);
+    if ((docs.greenCard || {}).mrz) add("Green Card MRZ", docs.greenCard.mrz, "Green Card back", ...USCIS);
+    const bc = parseBarcode(docs.barcodeText || "");
+    if (docs.barcodeText) add("Barcode payload", "present (" + Object.keys(bc.fields || {}).length + " fields decoded)", "Barcode", ...CBP);
+    add("Visa class", (docs.visa || {}).class, "Visa", ...CEAC);
+    add("EAD category", (docs.ead || {}).category, "EAD", ...USCIS);
+    return out;
+  }
+
   // ---- v4.0 synthetic sandbox packs (zero real PII, ICAO specimen) ----
   // Run through the exact intakePack engine. Clean reaches READY only
   // because it carries a labelled synthetic fresh CBP record; the hard
@@ -5189,7 +5412,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
