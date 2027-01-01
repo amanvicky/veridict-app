@@ -262,6 +262,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 
 /* licence / premium gate (price shown in-app only) */
 .licence{border:2px solid var(--gold)}
+.price-row[hidden],#payLine[hidden],#priceGateNote[hidden]{display:none!important}
 .price-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
 .price{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--card)}
 .price b{font-size:26px;color:var(--navy)}
@@ -297,7 +298,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
       <div class="tagline">Document verification · US staffing</div>
     </div>
     <nav class="nav" aria-label="Page">
-      <a href="#how">How it works</a><a href="#checks">What it catches</a><a href="#faq">FAQ</a><a href="#trust">Trust</a>
+      <a href="#how">How it works</a><a href="#checks">What it catches</a><a href="#faq">FAQ</a><a href="#trust">Trust</a><a href="#pricing">Pricing</a>
       <a class="cta" href="#step1">Drop documents</a>
     </nav>
   </div>
@@ -482,11 +483,12 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 
 
 
-<section class="card licence" id="licenceCard">
-  <p class="step">Premium · one-time</p>
+<section class="card licence" id="licenceCard"><a id="pricing"></a>
+  <p class="step">Pricing · Premium · one-time</p>
   <h2>Team features</h2>
-  <p class="small">Single checks, the verdict and the Markdown packet stay free. Premium unlocks the PDF client packet, audit log, expiry watchlist and print packet. One-time payment, no monthly fee. Licence is signed, works offline, and is issued to a named buyer and company.</p>
-  <button type="button" class="ghost" id="priceReveal">Show premium price</button>
+  <p class="small">Free until you reach a premium limit — the price stays hidden until then. Want it now? Buy directly from this pricing section. Premium unlocks the PDF client packet, audit log, expiry watchlist and print packet. One-time payment, no monthly fee. Licence is signed, works offline, and is issued to a named buyer and company.</p>
+  <button type="button" class="ghost" id="priceReveal">Buy premium directly</button>
+  <p class="small" id="priceGateNote" hidden></p>
   <div class="price-row" id="priceRow" hidden>
     <div class="price"><b>₹4,999</b><span>Single recruiter · one-time · 1 seat</span></div>
     <div class="price"><b>₹9,999</b><span>Team · one-time · up to 5 seats</span></div>
@@ -722,7 +724,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <details><summary>Is this AI judging the candidate?</summary><p>No. Veridict uses fixed, inspectable rules on this device. It checks document evidence for submission-readiness; it does not score, rank, or judge the person.</p></details>
   <details><summary>Why are there no customer logos or testimonials?</summary><p>Because Veridict is new and will not invent them. Judge it by what you can verify: the network tab, the packet/audit hash match, the ready contract, and the stated limits.</p></details>
   <details><summary>How do I verify a client packet later?</summary><p>Compare the SHA-256 hash printed on the packet with the packet hash in the audit log kept by the checking company. Matching hashes mean the packet is unchanged since the check. The hash is integrity evidence, not a signature and not proof a document is genuine.</p></details>
-  <details><summary>What does it cost?</summary><p>Single checks and the Markdown packet are free, no account or card. Premium team features (PDF packet, audit log, expiry watchlist, print) are one-time, priced at the premium gate inside the app. No monthly fee. Try the free check first.</p></details>
+  <details><summary>What does it cost?</summary><p>Single checks and the Markdown packet are free, no account or card. Premium team features (PDF packet, audit log, expiry watchlist, print) are one-time, price is shown only when you reach a premium limit, or here in Pricing if you buy directly. No monthly fee. Try the free check first.</p></details>
 </section>
 
 <div class="final-cta">

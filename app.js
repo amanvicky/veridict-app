@@ -113,17 +113,25 @@
       : v.reason + " Premium features are locked.";
     return v;
   }
-  function revealPrice() {
-    const row = $("priceRow"), pay = $("payLine"), btn = $("priceReveal");
+  // Price stays hidden during free use. It appears only when a premium
+  // limit is reached, or when the user opens Pricing to buy directly.
+  function revealPrice(reason) {
+    const row = $("priceRow"), pay = $("payLine"), btn = $("priceReveal"), note = $("priceGateNote");
     if (row) row.hidden = false;
     if (pay) pay.hidden = false;
     if (btn) btn.hidden = true;
+    if (note) {
+      note.hidden = false;
+      note.textContent = reason === "limit"
+        ? "You have reached the free limit for this feature. Premium pricing:"
+        : "Direct purchase — premium pricing:";
+    }
   }
-  if ($("priceReveal")) $("priceReveal").addEventListener("click", revealPrice);
+  if ($("priceReveal")) $("priceReveal").addEventListener("click", () => revealPrice("direct"));
   async function requirePremium(feature) {
     const v = await verifiedLicence(); // fresh signature check on every use
     if (DocTrust.licenceAllows(v, feature)) return true;
-    revealPrice(); // price only at the premium gate, never in FAQ/landing
+    revealPrice("limit"); // free limit reached — only now show price
     await renderLicenceStatus();
     $("licenceCard").scrollIntoView({ block: "center" });
     $("lic_key").focus();
