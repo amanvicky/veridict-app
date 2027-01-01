@@ -1423,7 +1423,7 @@
     const verdictNow = verdict(F);
     const CORE_ALT = new Set(["passport","visa","i94","i797","ead","freshI94",
       "greenCardBack","greenCard","citizenDoc","i485","i20"]);
-    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), basis, workAuth, i9,
+    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
       alternatives: verdictNow === "ready" ? []
         : missingAlternatives(docs, docs.presentTypes || []).filter(a => CORE_ALT.has(a.type)) };
@@ -1456,6 +1456,19 @@
       reasons: reasons("review") };
   }
 
+
+  // Background-verification officer view: with ONLY the given documents,
+  // what is confirmed vs unconfirmed. Genuineness is never confirmed from
+  // copies alone — only consistency, traces, and government evidence.
+  function bgOfficer(result) {
+    const F = (result && result.findings) || [];
+    const pick = sev => F.filter(f => f.sev === sev).slice(0, 8).map(f => f.area + ": " + f.msg);
+    return {
+      confirmed: pick("ok"),
+      unconfirmed: [...pick("hold"), ...pick("review")],
+      genuineness: "Document genuineness is NOT confirmed from copies alone. Confirmed means only: fields agree across documents, no editor/forgery trace was found, and recorded government evidence matches. Unconfirmed items must be resolved before submission."
+    };
+  }
 
   // ---- Document chain ----
   // One document extracts identifiers; each identifier generates the next
@@ -2608,6 +2621,12 @@
       ...(keyDates.length ? keyDates : ["- None recorded"]),
       "", "## Evidence table (both sides read; birth year only)",
       ...(evidence.length ? evidence.map(r => `- ${r.field}: ${r.left} vs ${r.right} — ${r.status}`) : ["- No comparable field pairs were read"]),
+      "", "## Background-verification officer view",
+      "Confirmed from the given documents:",
+      ...((result.bgOfficer || bgOfficer(result)).confirmed.length ? (result.bgOfficer || bgOfficer(result)).confirmed.map(x => "- " + scrubIdentifiers(x, docs)) : ["- Nothing confirmed yet"]), 
+      "Unconfirmed:",
+      ...((result.bgOfficer || bgOfficer(result)).unconfirmed.length ? (result.bgOfficer || bgOfficer(result)).unconfirmed.map(x => "- " + scrubIdentifiers(x, docs)) : ["- Nothing unconfirmed"]), 
+      "- " + (result.bgOfficer || bgOfficer(result)).genuineness,
       "", "## Findings",
       ...result.findings.filter(f => f.sev !== "ok").map(f => `- [${f.sev.toUpperCase()}] ${f.area}: ${scrubIdentifiers(f.msg, docs)}`),
       ...(result.findings.some(f => f.sev === "ok")
@@ -2652,6 +2671,7 @@
       basis: result.basis || authBasis(docs), statusClass: detectedClass(docs) || "",
       verdict: result.verdict, conclusion: (result.conclusion || conclusion(result)).code,
       conclusionLabel: (result.conclusion || conclusion(result)).label,
+      bgOfficer: result.bgOfficer || bgOfficer(result),
       files: (intake.classified || []).map(x => ({ filename: scrubIdentifiers(oneLine(x.filename), docs), type: x.type,
         confidence: x.confidence, sha256: x.sha256 || "" })),
       findings: result.findings.map(f => ({ sev: f.sev, area: f.area,
@@ -2996,7 +3016,7 @@
     }
     return {ok:false,kind:"unknown",reason:"unsupported file type"};
   }
-  const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, conclusion, parseDate, extractPaste,
+  const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, conclusion, bgOfficer, parseDate, extractPaste,
     extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
     redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,

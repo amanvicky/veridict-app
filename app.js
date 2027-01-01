@@ -237,6 +237,14 @@
       `<span class="c-review">${n("review")} review</span>` +
       `<span class="c-ok">${n("ok")} passed</span>` +
       (nMiss ? `<span class="c-review">${nMiss} missing</span>` : "");
+
+    const bg = result.bgOfficer || { confirmed: [], unconfirmed: [], genuineness: "" };
+    const bgList = (title, items, cls) => `<h3>${title}</h3>` + (items.length
+      ? items.map(x => `<div class="finding ${cls}">${esc(x)}</div>`).join("")
+      : `<div class="finding">Nothing ${cls === "ok" ? "confirmed" : "unconfirmed"} yet.</div>`);
+    $("bgOut").innerHTML = "<h3>Background-verification officer view — only the given documents</h3>" +
+      bgList("Confirmed", bg.confirmed, "ok") + bgList("Unconfirmed", bg.unconfirmed, "review") +
+      `<p class="small">${esc(bg.genuineness)}</p>`;
     const miss = intake ? intake.missing.map(m =>
       `<div class="finding review"><b>missing</b> ${esc(m.label)} — ask for it before submission.</div>`) : [];
     const opt = intake && result.verdict !== "ready" ? intake.recommended : [];
