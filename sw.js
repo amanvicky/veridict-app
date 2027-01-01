@@ -3,7 +3,7 @@
 // no document data cached. Install never fails on one missing asset, code
 // is network-first with a timeout so a slow/low-end connection falls back
 // to the cached shell instead of hanging, and old caches are purged.
-const CACHE = "veridict-v23-3.2.0";
+const CACHE = "veridict-v24-3.2.0";
 const ASSETS = ["./", "index.html", "core.js?v=3.2.0", "heal.js?v=3.2.0",
   "app.js?v=3.2.0", "logo.svg?v=3.2.0", "manifest.webmanifest?v=3.2.0"];
 self.addEventListener("install", e => {
@@ -30,6 +30,17 @@ self.addEventListener("message", e => {
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // Heavy OCR engine assets: cache-first (they only change with a release,
+  // and re-downloading ~8 MB on every scan kills real-time use).
+  if (url.pathname.includes("/ocr/") || url.pathname.endsWith("logo.svg")) {
+    e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => hit ||
+      fetch(e.request).then(res => {
+        if (res.ok) { const copy = res.clone();
+          caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {}); }
+        return res;
+      })));
+    return;
+  }
   const network = fetch(e.request, { cache: "no-cache" }).then(res => {
     if (res.ok) {
       const copy = res.clone();

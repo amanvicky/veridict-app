@@ -195,7 +195,7 @@
   }
   function set(id, v) { $(id).value = v || ""; }
   function fillForm(s) {
-    s = { passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {}, gov: {}, ...s };
+    s = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {}, gov: {}, ...s };
     $("consent").checked = !!(s.recruiterAttested ?? s.consent);
     set("basisPick", s.basis || "");
     set("c_name", s.candidate.name); set("c_dob", s.candidate.dob); set("c_end", s.candidate.assignmentEnd);
@@ -377,8 +377,8 @@
       result.timeline.map(t =>
         `<tr><td>${esc(t.date)}</td><td>${esc(t.label)}</td><td>${t.daysFromToday < 0 ? "expired " + Math.abs(t.daysFromToday) + " days ago" : "in " + t.daysFromToday + " days"}</td></tr>`).join("");
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = false;
-    $("packetHint").textContent = ((result.conclusion && result.conclusion.label) || result.verdict.toUpperCase()) + " · Packet: " +
-      ". Packet + audit log carry checker, vendor, version, and hash.";
+    $("packetHint").textContent = ((result.conclusion && result.conclusion.label) || result.verdict.toUpperCase()) +
+      " · Packet + audit log carry checker, vendor, version, and hash.";
     renderChecklist();
   }
   function renderChecklist() {
@@ -427,6 +427,17 @@
   }
   function run() { refresh(); scrollToResult(); }
   $("run").addEventListener("click", run);
+  // Real-time: editing any verify field updates the conclusion by itself
+  // (debounced), so the screen never shows a stale verdict.
+  let editTimer = null;
+  document.addEventListener("input", e => {
+    const t = e.target;
+    if (!lastDocs || !t || !t.id || t.id.startsWith("lic_") || t.id.startsWith("opt_") ||
+        t.id.startsWith("uscis_") || t.id === "govPaste" || t.id === "pasteBox" ||
+        t.id === "meta_checker" || t.id === "meta_vendor") return;
+    clearTimeout(editTimer);
+    editTimer = setTimeout(() => { if (lastDocs && !processing) refresh(); }, 600);
+  });
 
   // Paste extraction fills only fields the pasted text actually states.
   $("pasteBtn").addEventListener("click", () => {
@@ -720,7 +731,7 @@
       if (!seenSeg.has(key)) { seenSeg.add(key); pages.push(seg); }
     }
     const texts = [];
-    for (const seg of pages.slice(0, 6)) {
+    for (const seg of pages.slice(0, 4)) {
       try {
         const bmp = await createImageBitmap(new Blob([seg], { type: "image/jpeg" }));
         const t = await ocrText(bmp);
@@ -728,6 +739,7 @@
         const bc = await barcodeText(bmp);
         if (bc) texts.push(bc);
         if (bmp.close) bmp.close();
+        if (texts.join(" ").length > 2500) break; // enough fields; don't OCR every page
       } catch { /* not a decodable page image */ }
     }
     return texts.join("\n");
@@ -749,6 +761,7 @@
   }
 
   let pendingFiles = null, processing = false;
+  let packItems = []; // documents accumulate across drops until Clear candidate
   const setBusy = v => { window.__veridictBusy = !!v; };
   window.addEventListener("veridict:fault", () => {
     processing = false; // a fault must never leave the drop zone stuck
@@ -756,7 +769,7 @@
       $(id).disabled = false;
   });
   function clearCandidate() {
-    intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null;
+    intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null; packItems = [];
     const keep = new Set(["meta_checker","meta_vendor","consent","lic_buyer","lic_company","lic_key"]);
     document.querySelectorAll("input,textarea,select").forEach(el => {
       if (keep.has(el.id) || el.id.startsWith("opt_")) return;
@@ -789,17 +802,18 @@
     const MAX_FILES = 25, MAX_EACH = 25 * 1024 * 1024, MAX_TOTAL = 75 * 1024 * 1024;
     const rejected = [];
     files = files.filter(f => {
-      if (!/\.(pdf|jpe?g|png|txt|md)$/i.test(f.name)) { rejected.push(f.name + " (unsupported type)"); return false; }
+      if (!/\.(pdf|jpe?g|png|webp|heic|heif|txt|md)$/i.test(f.name)) { rejected.push(f.name + " (unsupported type)"); return false; }
       if (f.size > MAX_EACH) { rejected.push(f.name + " (over 25 MB)"); return false; }
       return true;
     });
-    if (files.length > MAX_FILES) { rejected.push((files.length - MAX_FILES) + " extra file(s) over the 25-file limit"); files = files.slice(0, MAX_FILES); }
+    const room = Math.max(0, MAX_FILES - packItems.length);
+    if (files.length > room) { rejected.push((files.length - room) + " extra file(s) over the 25-file pack limit (Clear candidate to start a new pack)"); files = files.slice(0, room); }
     if (files.reduce((a, f) => a + f.size, 0) > MAX_TOTAL) {
       $("status").textContent = "Pack is over 75 MB total. Drop the documents in a smaller set — nothing was read.";
       return;
     }
     if (!files.length) {
-      $("status").textContent = "Nothing readable: " + rejected.join(", ") + ". Use PDF, JPG, PNG, TXT or MD.";
+      $("status").textContent = "Nothing readable: " + rejected.join(", ") + ". Use PDF, JPG, PNG, WEBP, HEIC, TXT or MD.";
       return;
     }
     processing = true; setBusy(true);
@@ -814,7 +828,7 @@
       catch { buf = new Uint8Array(await f.arrayBuffer()); } // one retry
       const sig = DocTrust.validateFileSignature(buf, f.name);
       if (!sig.ok) { failed.push(f.name + " (" + sig.reason + ")"); continue; }
-      const isImage = /^image\//.test(f.type) || /\.(jpe?g|png)$/i.test(f.name);
+      const isImage = /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name);
       let bmp = null;
       if (isImage && window.createImageBitmap) {
         try { bmp = await createImageBitmap(f, { imageOrientation: "from-image" }); }
@@ -823,6 +837,7 @@
       let text = isImage ? await ocrText(bmp) : DocTrust.extractBytesText(buf, f.name);
       if (settings.ocrMode === "enhanced" && !isImage && /\.pdf$/i.test(f.name) && text.replace(/\s/g, "").length < 40)
         text = await pdfImageText(buf); // image-only scan: OCR the page images
+      if (isImage && !bmp) failed.push(f.name + " (photo could not be decoded by this browser — share/export it as JPG)");
       const barcode = isImage ? await barcodeText(bmp) : "";
       if (barcode) text += "\n" + barcode;
       const sha256 = DocTrust.sha256Hex(buf);
@@ -834,9 +849,13 @@
      } catch { failed.push(f.name + " (could not be read)"); }
     }
     if (!items.length) {
-      $("status").textContent = "Nothing could be read: " + [...failed, ...rejected].join(", ") + ". Re-export the files as PDF, JPG, PNG or TXT and drop them again.";
+      $("status").textContent = "Nothing could be read: " + [...failed, ...rejected].join(", ") + ". Re-export the files as PDF, JPG, PNG or TXT and drop them again. HEIC photos that this browser cannot decode: share them as JPG first.";
       return;
     }
+    const seenSha = new Set(packItems.map(x => x.sha256));
+    const freshItems = items.filter(x => !seenSha.has(x.sha256));
+    const dupes = items.length - freshItems.length;
+    packItems = [...packItems, ...freshItems];
     const intakeOpts = {
       recruiterAttested: true,
       basis: val("basisPick"),
@@ -847,14 +866,15 @@
         checkedAt: new Date().toISOString() },
       today: today()
     };
-    try { intake = DocTrust.intakePack(items, intakeOpts); }
+    try { intake = DocTrust.intakePack(packItems, intakeOpts); }
     catch {
       // Heal: retry without pixel-forensics findings; if even that fails,
       // the pack is REVIEW with a plain reason — never ready, never dead.
       try {
         intake = DocTrust.intakePack(
-          items.map(x => ({ ...x, fileFindings: [] })), intakeOpts);
+          packItems.map(x => ({ ...x, fileFindings: [] })), intakeOpts);
       } catch {
+        packItems = packItems.filter(x => !freshItems.includes(x));
         $("status").textContent = "This pack could not be checked safely, so no verdict was given. Split it into a smaller set and drop it again.";
         return;
       }
@@ -871,7 +891,7 @@
     const unread = intake.classified.filter(x => !x.found.length).map(x => x.filename);
     const ocrMissing = settings.ocrMode !== "off" && bundledOcrFailed && unread.length;
     $("status").textContent =
-      `${files.length} file(s) classified. Fields are under “Verify fields”. ` +
+      `${packItems.length} file(s) in this pack (${freshItems.length} added${dupes ? ", " + dupes + " duplicate(s) ignored" : ""}). Drop more documents to add them; Clear candidate starts a new pack. Fields are under “Verify fields”. ` +
       ([...rejected, ...failed].length ? "Skipped: " + [...rejected, ...failed].join(", ") + ". " : "") +
       (ocrMissing ? "The bundled OCR engine could not load, so photos/scans were not read — paste text under “Verify fields” or type the fields. "
         : unread.length ? `No fields read from: ${unread.join(", ")} — check by eye under “Verify fields”. ` : "") +
@@ -992,7 +1012,7 @@
     el.innerHTML = batchRows.length
       ? `<h3>Batch queue — ${c.total} candidate(s): ${c.ready} ready · ${c.review} review · ${c.hold} hold</h3>` +
         `<div class="scrollx"><table><tr><th>Candidate</th><th>Final conclusion</th><th>Verdict</th><th>Hold</th><th>Review</th><th>Missing</th></tr>` +
-        batchRows.map(r => `<tr><td>${esc(r.candidate)}</td><td><b>${esc(r.verdict.toUpperCase())}</b></td><td>${r.hold}</td><td>${r.review}</td><td>${esc((r.missing || []).join(", ") || "—")}</td></tr>`).join("") +
+        batchRows.map(r => `<tr><td>${esc(r.candidate)}</td><td><b>${esc(r.conclusion === "right" ? "RIGHT" : r.conclusion === "wrong" ? "WRONG" : "INSUFFICIENT")}</b></td><td>${esc(r.verdict.toUpperCase())}</td><td>${r.hold}</td><td>${r.review}</td><td>${esc((r.missing || []).map(m => m.label || m).join(", ") || "—")}</td></tr>`).join("") +
         `</table></div><p class="small">Batch lives in this tab only. Download the CSV before closing. Clear candidate between packs; the batch stays.</p>`
       : "";
   }
@@ -1007,7 +1027,7 @@
       (counts[f.sev === "pass" ? "passed" : f.sev] || 0) + 1;
     batchRows.push({ candidate: (lastDocs && lastDocs.candidate && lastDocs.candidate.name) || ("Candidate " + (batchRows.length + 1)),
       verdict: lastResult.verdict, conclusion: lastResult.conclusion && lastResult.conclusion.code, hold: counts.hold || 0, review: counts.review || 0,
-      passed: counts.passed || 0, missing: (intake && intake.missing) || [], checkedOn: today() });
+      passed: counts.passed || 0, missing: ((intake && intake.missing) || []).map(m => m.label || m), checkedOn: today() });
     renderBatch();
     $("status").textContent = "Added to batch queue (" + batchRows.length + "). Clear candidate for the next pack.";
   });
@@ -1015,7 +1035,7 @@
     if (!(await requirePremium("auditLog"))) return;
     const blob = new Blob([DocTrust.batchCsv(batchRows)], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-    a.download = "veridict-batch.csv"; a.click(); URL.revokeObjectURL(a.href);
+    a.download = "veridict-batch.csv"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   });
   // Enable batch button once a verdict exists (packet buttons pattern).
   new MutationObserver(() => { $("batchBtn").disabled = $("packetBtn").disabled; })
@@ -1121,8 +1141,6 @@
       else { await navigator.clipboard.writeText(data.text + " " + data.url); $("shareStatus").textContent = "Share text copied."; }
     } catch { $("shareStatus").textContent = "Copy this link: " + data.url; }
   });
-})();
-
   // Official USCIS Case Status API via agency backend (credentials never in page)
   const ub=document.getElementById("uscisApiBtn");
   if(ub) ub.addEventListener("click", async()=>{
@@ -1142,3 +1160,4 @@
       document.getElementById("run")?.click();
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
+})();

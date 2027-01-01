@@ -3673,7 +3673,7 @@
     const esc = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
     const head = "candidate,conclusion,verdict,hold,review,passed,missing,checked_on";
     return [head, ...(rows || []).map(r => [r.candidate, r.conclusion || conclusion(r.verdict).code, r.verdict, r.hold,
-      r.review, r.passed, (r.missing || []).join("; "), r.checkedOn].map(esc).join(","))].join("\n") + "\n";
+      r.review, r.passed, (r.missing || []).map(m => (m && m.label) || m).join("; "), r.checkedOn].map(esc).join(","))].join("\n") + "\n";
   }
   function batchCounts(rows) {
     const c = { total: (rows || []).length, ready: 0, review: 0, hold: 0, right: 0, wrong: 0, insufficientEvidence: 0 };
@@ -4215,6 +4215,8 @@
     if (ext === "pdf") return starts([0x25,0x50,0x44,0x46,0x2d]) ? {ok:true,kind:"pdf"} : {ok:false,kind:"pdf",reason:"file does not start with a PDF header"};
     if (ext === "jpg" || ext === "jpeg") return starts([0xff,0xd8,0xff]) ? {ok:true,kind:"jpeg"} : {ok:false,kind:"jpeg",reason:"file does not start with a JPEG header"};
     if (ext === "png") return starts([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]) ? {ok:true,kind:"png"} : {ok:false,kind:"png",reason:"file does not start with a PNG header"};
+    if (ext === "webp") return (starts([0x52,0x49,0x46,0x46]) && b[8]===0x57 && b[9]===0x45 && b[10]===0x42 && b[11]===0x50) ? {ok:true,kind:"webp"} : {ok:false,kind:"webp",reason:"file does not start with a WEBP header"};
+    if (ext === "heic" || ext === "heif") return (b[4]===0x66 && b[5]===0x74 && b[6]===0x79 && b[7]===0x70) ? {ok:true,kind:"heic"} : {ok:false,kind:"heic",reason:"file does not start with a HEIC header"};
     if (ext === "txt" || ext === "md") {
       const sample = b.subarray(0, Math.min(b.length, 8192));
       return sample.includes(0) ? {ok:false,kind:"text",reason:"text file contains binary data"} : {ok:true,kind:"text"};
