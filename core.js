@@ -966,6 +966,125 @@
   //  freshI94{class,admitUntil,passportNo,admissionNo,retrievedOn},
   //  i797{name,class,validFrom,validTo,receipt}, ead{name,category,validFrom,validTo,cardNo},
   //  resume{name}, gov{uscisStatus,ceacStatus}, fileFindings[]}
+
+  // ---- Accuracy layer: barcode structure, visa MRZ, template labels,
+  // tamper aggregation, timeline logic. Each is a second, independent
+  // printing/sequence an editor must also fake consistently. ----
+  const TEMPLATES = {
+    passport: ["passport", "surname", "given names", "date of birth", "date of expiry", "nationality"],
+    visa: ["visa", "surname", "given names", "passport number", "expiration date", "visa type", "entries"],
+    i94: ["admission", "class of admission", "admit until", "document number", "country of citizenship"],
+    i797: ["notice of action", "receipt number", "notice date", "beneficiary", "petitioner"],
+    ead: ["employment authorization", "card expires", "category", "uscis"],
+    stateId: ["identification card|driver license|driver licence", "date of birth|dob", "expires|exp", "issued|iss"],
+    greenCard: ["permanent resident", "card expires", "resident since", "category", "uscis"],
+    i20: ["sevis", "program start", "program end", "school"],
+    lca: ["labor condition", "case number", "wage", "employer"],
+    resume: ["experience", "education", "skills"]
+  };
+  function templateScore(type, text) {
+    const labels = TEMPLATES[type]; const t = (text || "").toLowerCase();
+    if (!labels || t.length < 80) return null;
+    const hit = labels.filter(l => new RegExp(l).test(t));
+    return { type, present: hit.length, total: labels.length,
+      missing: labels.filter(l => !hit.includes(l)).map(l => l.split("|")[0]),
+      score: Math.round(100 * hit.length / labels.length) };
+  }
+  function parseVisaMRZ(text) {
+    const lines = (text || "").toUpperCase().split(/\n/).map(s => s.replace(/\s/g, ""))
+      .filter(s => /^V[A-Z<]/.test(s) || /^[A-Z0-9<]{36,44}$/.test(s));
+    const l1 = lines.find(s => /^V[A-Z<]/.test(s) && (s.length === 44 || s.length === 36));
+    if (!l1) return null;
+    const l2 = lines.find(s => s !== l1 && s.length === l1.length);
+    const out = { ok: false, fields: {}, findings: [] };
+    if (!l2) { out.findings.push({ sev: "review", area: "Visa MRZ", msg: "Visa MRZ first line found but second line missing/unreadable. Re-scan the foil bottom." }); return out; }
+    out.fields = { issuing: l1.slice(2, 5).replace(/</g, ""), passportNo: l2.slice(0, 9).replace(/</g, ""),
+      nationality: l2.slice(10, 13).replace(/</g, ""), dobYYMMDD: l2.slice(13, 19), sex: l2[20],
+      expiryYYMMDD: l2.slice(21, 27) };
+    const tests = [["passport number", l2.slice(0, 9), l2[9]], ["date of birth", l2.slice(13, 19), l2[19]],
+      ["expiry", l2.slice(21, 27), l2[27]]];
+    out.ok = true;
+    for (const [label, data, given] of tests)
+      if (checkDigit(data) !== given) { out.ok = false;
+        out.findings.push({ sev: "hold", area: "Visa MRZ", msg: `Visa MRZ check digit fails for ${label}. A retyped or edited foil often breaks this.` }); }
+    if (out.ok) out.findings.push({ sev: "ok", area: "Visa MRZ", msg: "Visa MRZ check digits pass. Internal consistency only, not proof of issuance." });
+    return out;
+  }
+  function accuracyChecks(docs, today) {
+    const F = [], c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {},
+      i = docs.i94 || {}, fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {},
+      sid = docs.stateId || {}, gc = docs.greenCard || {};
+    const add = (sev, area, msg) => F.push({ sev, area, msg });
+    // Barcode structure (AAMVA): header, truncation flags, discriminator.
+    const bcText = docs.barcodeText || sid.barcodeText || "";
+    if (bcText) {
+      const bc = parseBarcode(bcText);
+      if (bc.kind === "AAMVA") {
+        if (!/@\s*\n?\s*ANSI\s*\d{6}/.test(bcText) && !/ANSI\s*\d{6}/.test(bcText))
+          add("review", "Barcode accuracy", "AAMVA barcode payload has no ANSI issuer header. A genuine state-ID PDF417 starts @ ANSI + issuer number; re-scan the back.");
+        for (const [tag, label] of [["DDE", "family name"], ["DDF", "first name"], ["DDG", "middle name"]]) {
+          const m = bcText.match(new RegExp("(?:^|[\\r\\n])" + tag + "([^\\r\\n]*)"));
+          if (m && /^T/i.test(m[1].trim()))
+            add("review", "Barcode accuracy", `Barcode ${label} is flagged truncated (${tag}=T). Compare the printed name letter by letter; truncation can hide a name difference.`);
+        }
+        const disc = bc.fields.documentDiscriminator || "";
+        if (disc && bc.fields.issueDate) {
+          const ymd = bc.fields.issueDate.replace(/-/g, ""), mdy = ymd.slice(4) + ymd.slice(2, 4);
+          if (!disc.includes(ymd) && !disc.includes(mdy) && !disc.includes(ymd.slice(2)))
+            add("review", "Barcode accuracy", "Document discriminator does not embed the barcode issue date, as most states print it. Confirm issue date against the card front.");
+        }
+        if (bc.fields.sex && !/^[12MF]$/i.test(bc.fields.sex))
+          add("review", "Barcode accuracy", `Barcode sex code "${bc.fields.sex}" is not a valid AAMVA code (1/2/M/F). Re-scan the barcode.`);
+        if (bc.fields.state && !/^[A-Z]{2}$/.test(bc.fields.state))
+          add("review", "Barcode accuracy", "Barcode issuing-state code is malformed. Re-scan the barcode.");
+      }
+    }
+    // Visa MRZ vs printed foil.
+    const vmrz = parseVisaMRZ(v.mrz || docs.visaMrz || "");
+    if (vmrz) { F.push(...vmrz.findings);
+      if (vmrz.fields.passportNo && (v.passportNo || p.number) &&
+          norm(vmrz.fields.passportNo) !== norm(v.passportNo || p.number))
+        add("hold", "Visa MRZ", `Visa MRZ passport number ${mask(vmrz.fields.passportNo)} differs from printed ${mask(v.passportNo || p.number)}. Foil and MRZ disagree.`);
+    }
+    // Template labels from classified intake text.
+    for (const x of docs.classified || []) {
+      if (x.template && x.textChars >= 200 && x.template.score < 50)
+        add("review", "Template accuracy", `${x.filename}: only ${x.template.present}/${x.template.total} expected ${x.label} template labels read (missing: ${x.template.missing.join(", ")}). Wrong document type, heavy crop, or a non-standard template — compare layout against a genuine ${x.label}.`);
+      else if (x.template && x.textChars >= 200 && x.template.score >= 80)
+        add("ok", "Template accuracy", `${x.filename}: ${x.template.present}/${x.template.total} expected ${x.label} template labels present.`);
+    }
+    // Tamper aggregation: several weak file/image signals together matter.
+    const weak = (docs.fileFindings || []).filter(f => f.sev === "review" &&
+      /editor|incremental|re-?saved|replaced|clone|noise|sharpness|resampl|metadata|font|invisible|layer|annotation/i.test(f.msg));
+    if (weak.length >= 3)
+      add("review", "Tamper accuracy", `${weak.length} independent tamper signals in this pack (${weak.slice(0, 3).map(f => f.area).join(", ")}…). One signal is common after scanning; several together need the first-save originals before submission.`);
+    // Timeline logic across documents.
+    const T = (label, s) => ({ label, dt: d(s), s });
+    const seq = [T("passport issue", p.issueDate), T("visa issue", v.issueDate),
+      T("I-797 received", n.receivedDate), T("I-797 notice", n.noticeDate),
+      T("I-797 valid from", n.validFrom), T("entry", i.entryDate || fr.entryDate),
+      T("EAD valid from", e.validFrom), T("state ID issue", sid.issueDate)].filter(x => x.dt);
+    const before = (a, b, msg) => { const x = seq.find(s => s.label === a), y = seq.find(s => s.label === b);
+      if (x && y && x.dt > y.dt) add("review", "Timeline accuracy", msg(x, y)); };
+    before("passport issue", "visa issue", (x, y) => `Visa issued ${y.s} before the passport in the pack was issued ${x.s}. Renewed passport can explain it — ask for the old passport/visa transfer evidence.`);
+    before("I-797 received", "I-797 notice", (x, y) => `I-797 notice date ${y.s} is before its received date ${x.s}. Impossible sequence.`);
+    before("visa issue", "entry", (x, y) => `Entry ${y.s} predates visa issue ${x.s} for this foil. Confirm this entry was on an earlier visa.`);
+    if (sid.issueDate && d(sid.issueDate) && i.entryDate && d(i.entryDate) && d(sid.issueDate) < d(i.entryDate) &&
+        !gc.residentSince)
+      add("review", "Timeline accuracy", `State ID issued ${sid.issueDate}, before the latest entry ${i.entryDate} in the pack. Earlier stay can explain it — confirm the candidate's US timeline.`);
+    if (e.validFrom && e.validTo && d(e.validFrom) && d(e.validTo) &&
+        days(d(e.validFrom), d(e.validTo)) > 5 * 366)
+      add("review", "Timeline accuracy", `EAD validity ${e.validFrom} to ${e.validTo} is over 5 years, longer than standard EAD periods. Verify category and dates on the card.`);
+    if (n.validFrom && n.validTo && d(n.validFrom) && d(n.validTo) &&
+        days(d(n.validFrom), d(n.validTo)) > 3 * 366 + 10 && /H-?1B|L-?1/i.test(n.class || ""))
+      add("review", "Timeline accuracy", `Petition validity ${n.validFrom} to ${n.validTo} exceeds the standard 3-year H-1B/L-1 period plus grace. Verify against the approval notice.`);
+    const dob = d(c.dob || p.dob || sid.dob);
+    if (dob) for (const x of seq)
+      if (x.dt < dob) add("hold", "Timeline accuracy", `${x.label} date ${x.s} is before the candidate's date of birth. Impossible — edited or wrong document.`);
+    return { findings: F, template: (docs.classified || []).map(x => x.template).filter(Boolean),
+      tamperSignals: weak.length, visaMrz: vmrz ? { ok: vmrz.ok, fields: { ...vmrz.fields, passportNo: mask(vmrz.fields.passportNo) } } : null };
+  }
+
   function check(docs, todayStr) {
     const F = [...(docs.fileFindings || [])];
     const today = d(todayStr) || new Date();
@@ -1450,6 +1569,8 @@
       else F.push({ sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" — not an issuance. Verify on the CEAC site.` });
     }
     F.push(...connectingFindings(docs, today, basis, clsK));
+    const accuracy = accuracyChecks(docs, today);
+    F.push(...accuracy.findings);
     const i9 = i9Guidance(docs, todayStr);
     F.push({ sev: "ok", area: "Form I-9 (after hire)", msg:
       (i9.satisfied
@@ -1466,7 +1587,7 @@
     const govFlowNow = govFlow(docs);
     const rfNow = relatedFetchChain(docs);
     const genNow = documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] });
-    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), genuineness: genNow, govFlow: govFlowNow, basis, workAuth, i9,
+    return { findings: F, timeline, accuracy, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), genuineness: genNow, govFlow: govFlowNow, basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
       relatedFetch: rfNow,
       detailTabs: detailTabs(docs, { relatedFetch: rfNow }, { classified: docs.classified || [] }),
@@ -3397,7 +3518,7 @@
       classified.push({ filename: f.name || f.filename || "unnamed", type: c.type,
         label: c.label, confidence: c.confidence, reasons: c.reasons, found: fields.found,
         textChars: (f.text || "").length, ocrConfidence: f.ocrConfidence,
-        repeated: repeatedDetails(c.type, f.text || ""),
+        repeated: repeatedDetails(c.type, f.text || ""), template: templateScore(c.type, f.text || ""),
         fileFindings: f.fileFindings || [], meta: f.meta || {},
         sha256: f.sha256 || "" });
     }
@@ -3408,6 +3529,7 @@
     const present = [...new Set(classified.map(x => x.type).filter(x => x !== "unknown"))];
     const miss = missingDocuments(docs, present);
     docs.presentTypes = present;
+    docs.classified = classified;
     const result = check(docs, opts.today);
     for (const x of classified.filter(x => x.type === "unknown"))
       result.findings.push({ sev: "review", area: "Intake", msg: `${x.filename}: could not classify. ${x.reasons[0]}` });
@@ -4292,7 +4414,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
