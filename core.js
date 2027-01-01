@@ -4050,6 +4050,30 @@
         : done.length === needed.length ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
         : "Conclusion stays INSUFFICIENT EVIDENCE until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it WRONG." };
   }
+
+  // Autofill packet for the Veridict Gov Helper extension: semantic fields
+  // for one government form, copied by the user and pasted/read by the
+  // extension on the official site. The extension fills fields only; the
+  // human solves the CAPTCHA and submits. No packet leaves the device
+  // except through the user's own clipboard.
+  function govAutofillPacket(docs, stepId) {
+    const flow = govFlow(docs);
+    const step = flow.steps.find(x => x.id === stepId);
+    if (!step) return null;
+    const keyOf = label => /surname.*5|first 5/i.test(label) ? "surname5"
+      : /surname|last/i.test(label) ? "surname"
+      : /given|first/i.test(label) ? "givenName"
+      : /birth/i.test(label) ? "dob"
+      : /receipt/i.test(label) ? "receiptNumber"
+      : /location/i.test(label) ? "location"
+      : /application|ds-160/i.test(label) ? "applicationId"
+      : /country/i.test(label) ? "country"
+      : /passport/i.test(label) && stepId === "ceac" ? "passportNumber"
+      : /document|passport/i.test(label) ? "documentNumber" : "";
+    const fields = {};
+    for (const f of step.copyFields) { const k = keyOf(f.label); if (k && f.value) fields[k] = f.value; }
+    return { marker: "VERIDICT-AUTOFILL-V1", site: stepId, url: step.url, fields };
+  }
   // Paste the government result page text back: Veridict reads only the
   // status/fields it states and fills the government record. Nothing typed.
   function parseGovPaste(text) {
@@ -4716,7 +4740,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Veridict Gov Helper",
+  "version": "1.0.0",
+  "description": "Autofills CBP I-94, USCIS and CEAC forms from your Veridict packet. You solve the CAPTCHA and submit. Nothing is sent anywhere.",
+  "permissions": ["clipboardRead"],
+  "action": { "default_popup": "popup.html", "default_title": "Veridict Gov Helper" },
+  "content_scripts": [{
+    "matches": ["https://i94.cbp.dhs.gov/*", "https://www.uscis.gov/*", "https://egov.uscis.gov/*", "https://ceac.state.gov/*"],
+    "js": ["autofill-core.js", "content.js"],
+    "run_at": "document_idle"
+  }]
+}
