@@ -4594,8 +4594,37 @@
     return { ok: true, plan: payload.plan, seats: payload.seats || 1, payload };
   }
   function licenceAllows(v, feature) {
-    return !!(v && v.ok && v.payload && Array.isArray(v.payload.features)
-      && v.payload.features.includes(feature));
+    if (!(v && v.ok && v.payload && Array.isArray(v.payload.features))) return false;
+    if (v.payload.features.includes(feature)) return true;
+    // Premium is the core need: unlimited verification. Licences issued
+    // before that feature name existed still unlock it — a paid licence
+    // must never leave the core locked.
+    return feature === "unlimitedChecks" && v.payload.features.includes("pdfPacket");
+  }
+  // ---- Free limit: premium is the verification itself ----
+  // First FREE_CHECK_LIMIT candidate checks are free in full (reading,
+  // forensics, cross-checks, government evidence, verdict, report) so the
+  // value is proven on real packs. After that the core locks until a
+  // premium licence is activated; premium is unlimited checks plus the
+  // team outputs. Only a count is stored locally — never candidate data.
+  // The count is sealed: editing it down without the seal is tampering
+  // and locks verification until a valid licence (candidate data safe).
+  const FREE_CHECK_LIMIT = 5;
+  function sealFreeRecord(used) {
+    const n = Math.max(0, Math.floor(Number(used) || 0));
+    return { used: n, seal: hashString("veridict-free-v1:" + n) };
+  }
+  function freeLimitState(record) {
+    if (!record) return { used: 0, limit: FREE_CHECK_LIMIT,
+      remaining: FREE_CHECK_LIMIT, reached: false, tampered: false };
+    const used = Number(record.used);
+    const valid = Number.isInteger(used) && used >= 0 && used <= 100000
+      && record.seal === sealFreeRecord(used).seal;
+    if (!valid) return { used: FREE_CHECK_LIMIT, limit: FREE_CHECK_LIMIT,
+      remaining: 0, reached: true, tampered: true };
+    return { used, limit: FREE_CHECK_LIMIT,
+      remaining: Math.max(0, FREE_CHECK_LIMIT - used),
+      reached: used >= FREE_CHECK_LIMIT, tampered: false };
   }
   const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, conclusion, bgOfficer, parseDate, extractPaste,
     extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
@@ -4603,7 +4632,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

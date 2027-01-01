@@ -137,6 +137,56 @@
     $("lic_key").focus();
     return false;
   }
+  // ---- Free limit: first checks free in full, then core locks ----
+  // One count per candidate (candidateEpoch): adding documents, editing
+  // fields and recording government evidence for the same candidate never
+  // count again. Clear candidate starts the next counted check. Only the
+  // sealed count persists locally — no candidate data, no identifiers.
+  const FREE_KEY = "veridict.freeChecks.v1";
+  let countedEpoch = -1;
+  function freeState() {
+    return DocTrust.freeLimitState(Heal ? Heal.safeGetJSON(FREE_KEY) : null);
+  }
+  async function renderFreeStatus() {
+    const el = $("freeStatus"); if (!el) return;
+    const v = await verifiedLicence();
+    if (DocTrust.licenceAllows(v, "unlimitedChecks")) {
+      el.textContent = "Premium active — unlimited candidate checks.";
+      return;
+    }
+    const s = freeState();
+    el.textContent = s.tampered
+      ? "Free-check record was edited, so verification is locked until a valid premium licence is activated. Your candidate data was not touched."
+      : s.reached
+        ? "Free limit reached: " + s.used + " of " + s.limit + " free candidate checks used. Premium unlocks unlimited verification."
+        : "Free checks: " + s.used + " of " + s.limit + " used \u00b7 " + s.remaining +
+          " left. Each free check is the full verification. Premium unlocks unlimited checks.";
+  }
+  // Gate before reading a NEW candidate. Same candidate already counted
+  // (or premium) passes; at the limit the price appears only now.
+  async function canVerifyNewCandidate() {
+    if (countedEpoch === candidateEpoch) return true;
+    const v = await verifiedLicence();
+    if (DocTrust.licenceAllows(v, "unlimitedChecks")) return true;
+    const s = freeState();
+    if (!s.reached) return true;
+    revealPrice("limit");
+    await renderLicenceStatus(); await renderFreeStatus();
+    $("status").textContent = s.tampered
+      ? "Verification locked: the free-check record was edited. Activate a valid premium licence below to continue."
+      : "Free limit reached (" + s.limit + " candidate checks). Premium unlocks unlimited verification — pricing is shown below.";
+    $("licenceCard").scrollIntoView({ block: "center" });
+    return false;
+  }
+  async function countFreeCheck() {
+    if (countedEpoch === candidateEpoch) return;
+    countedEpoch = candidateEpoch;
+    const v = await verifiedLicence();
+    if (DocTrust.licenceAllows(v, "unlimitedChecks")) { await renderFreeStatus(); return; }
+    const s = freeState();
+    if (Heal) Heal.safeSet(FREE_KEY, JSON.stringify(DocTrust.sealFreeRecord(s.used + 1)));
+    await renderFreeStatus();
+  }
   (async () => {
     const stored = storedLicence();
     if (stored) {
@@ -147,7 +197,7 @@
       if (!$("meta_checker").value && stored.buyer) $("meta_checker").value = stored.buyer;
       if (!$("meta_vendor").value && stored.company) $("meta_vendor").value = stored.company;
     }
-    await renderLicenceStatus();
+    await renderLicenceStatus(); await renderFreeStatus();
   })();
   $("licActivate").addEventListener("click", async () => {
     const key = val("lic_key"), buyer = val("lic_buyer"), company = val("lic_company");
@@ -157,7 +207,7 @@
     const how = Heal ? Heal.safeSet(LICENCE_KEY, JSON.stringify(sessionLicence)) : "session";
     if (how !== "saved")
       $("licStatus").textContent = "Licence verified for this session. Browser storage is full or blocked, so paste the key again next visit.";
-    await renderLicenceStatus();
+    await renderLicenceStatus(); await renderFreeStatus();
   });
   // Paste-and-done licence: activation runs by itself once key + names
   // are present; checker/vendor names pre-fill buyer/company.
@@ -176,7 +226,7 @@
     sessionLicence = null;
     if (Heal) Heal.safeRemove(LICENCE_KEY);
     $("lic_key").value = "";
-    await renderLicenceStatus();
+    await renderLicenceStatus(); await renderFreeStatus();
   });
 
   let fileFindings = [];
@@ -490,9 +540,13 @@
   });
 
   // Paste extraction fills only fields the pasted text actually states.
-  $("pasteBtn").addEventListener("click", () => {
+  $("pasteBtn").addEventListener("click", async () => {
     $("consent").checked = true; // pasting supplied text records attestation automatically
     const x = DocTrust.extractPaste($("pasteBox").value);
+    if (x.found.length && !(await canVerifyNewCandidate())) {
+      $("pasteOut").textContent = "Free limit reached — premium unlocks unlimited verification. Pricing is shown in the Pricing section below.";
+      return;
+    }
     const put = (id, v) => { if (v) set(id, v); };
     put("c_name", x.candidate.name); put("c_dob", x.candidate.dob);
     put("p_name", x.passport.name); put("p_dob", x.passport.dob);
@@ -522,7 +576,7 @@
       ? "Extracted: " + x.found.join(", ") + ". Verify every field against the document, then re-run." +
         (x.passport.numberOnly ? " Passport number only: verdict stays review until the copy is seen." : "")
       : "Nothing recognized. Check the paste, or type the fields.";
-    if (x.found.length) refresh();
+    if (x.found.length) { refresh(); countFreeCheck(); }
   });
   // Paste-and-done: extraction runs by itself, no button.
   let pasteTimer = null;
@@ -979,6 +1033,7 @@
     if (processing) { $("status").textContent = "A pack is already being read. Wait for its verdict, then drop the next pack."; return; }
     let files = [...fileList];
     if (!files.length) return;
+    if (!(await canVerifyNewCandidate())) return; // core locked at free limit
     // Complete automation: supplying the documents is the attestation.
     // It is recorded automatically — no tick, no filling, before reading.
     $("consent").checked = true;
@@ -1113,6 +1168,7 @@
     await scanTick();
     render(intake.docs, intake.result);
     scanFinish(intake.docs, intake.result);
+    countFreeCheck(); // one count per candidate; added documents are free
     try { maybeAutoUscis(); } catch {}
     scrollToResult();
     } catch {
@@ -1428,8 +1484,12 @@
         && govPasteBtn) govPasteBtn.click();
     }, 600);
   });
-  if (govPasteBtn) govPasteBtn.addEventListener("click", () => {
+  if (govPasteBtn) govPasteBtn.addEventListener("click", async () => {
     const x = DocTrust.parseGovPaste($("govPaste").value);
+    if (x.found.length && !(await canVerifyNewCandidate())) {
+      $("govPasteMsg").textContent = "Free limit reached — premium unlocks unlimited verification. Pricing is shown in the Pricing section below.";
+      return;
+    }
     const put = (id, v) => { if (v) set(id, v); };
     put("f_class", x.freshI94.class); put("f_until", x.freshI94.admitUntil);
     put("f_passport", x.freshI94.passportNo); put("f_admission", x.freshI94.admissionNo);
@@ -1438,7 +1498,7 @@
     $("govPasteMsg").textContent = x.found.length
       ? "Recorded automatically: " + x.found.join(", ") + ". Conclusion updated."
       : "Nothing recognized. Paste the result page text, or fill the fields.";
-    if (x.found.length) { refresh(); scrollToResult(); }
+    if (x.found.length) { refresh(); countFreeCheck(); scrollToResult(); }
   });
   try { renderGovFlow(collect()); } catch {}
   const shareBtn = $("shareBtn");

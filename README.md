@@ -9,10 +9,10 @@ every reason. Work visa, Green Card and US citizen bases have different
 rules. A passport number without the copy stays review, never ready.
 
 - Runs locally in the browser. Nothing uploads, no account, no tracking.
-- Single checks and the Markdown client packet are free.
-- Premium team features unlock inside the app with a signed licence.
+- First 5 candidate checks are free in full — complete verification and report, no account or card.
+- After that, premium unlocks unlimited verification plus team outputs (PDF packet, audit log, expiry watchlist, print, batch) with a signed licence, one-time. Price is shown in the app only at the free limit, or in Pricing for direct purchase.
 - Not Form I-9, E-Verify, a background check, or legal advice.
-  Submission-readiness only; it cannot prove a document genuine.
+  Verification only; it cannot prove a document genuine.
 
 Support: elugam.labs@gmail.com — never send candidate documents or
 identifiers.
@@ -30,7 +30,7 @@ away a loaded pack, and self-heals: corrupt saved values are quarantined,
 full storage is pruned/retried, faults show a repair path, and a check fault
 falls back to REVIEW, never ready. See `INSTALL.md`.
 
-Final conclusion is plain: **RIGHT — submit** only when documents agree and required government evidence matches; **WRONG — do not submit** on material contradiction/expired/denied/government mismatch; otherwise **INSUFFICIENT EVIDENCE — do not submit yet** (missing, OCR-unreadable, or government evidence not recorded), with the exact items needed to reach right/wrong.
+Final conclusion is plain: **RIGHT — documents verified** only when documents agree and required government evidence matches; **WRONG — verification failed** on material contradiction/expired/denied/government mismatch; otherwise **INSUFFICIENT EVIDENCE — verification incomplete** (missing, OCR-unreadable, or government evidence not recorded), with the exact items needed.
 
 Government verification is one guided flow: Veridict generates only the official checks this candidate needs (CBP I-94, USCIS, CEAC), gives copy-ready values read from the pack, and you paste the government result back — the RIGHT / WRONG / INSUFFICIENT EVIDENCE conclusion updates automatically. Government sites require a human/CAPTCHA, so Veridict never logs in or scrapes; USCIS also offers an official Case Status API for agencies with an approved backend.
 
