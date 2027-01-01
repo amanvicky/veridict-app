@@ -193,6 +193,22 @@
       expires: (docs.freshI94 || {}).admitUntil || i.admitUntil || n.validTo || e.validTo || "",
       label: "Employer-specific status — authorized only for the petitioner/employer on the approval, until the admit-until / petition date" };
   }
+  // Government evidence is bound to the identifier it was checked for.
+  // Editing the receipt/application ID after recording a status makes
+  // that status stale: it must never count for the new identifier.
+  function govBinding(docs) {
+    docs = docs || {};
+    const gov = docs.gov || {}, n = docs.i797 || {}, e = docs.ead || {}, v = docs.visa || {};
+    const receipt = norm(n.receipt || e.receipt || "");
+    const ds160 = norm((docs.ds160 || {}).applicationId || v.applicationId || "");
+    const uscisBound = norm(gov.uscisReceipt || "");
+    const ceacBound = norm(gov.ceacId || gov.ceacApplicationId || "");
+    const uscisStale = !!(gov.uscisStatus && uscisBound && receipt && uscisBound !== receipt);
+    const ceacStale = !!(gov.ceacStatus && ceacBound && ds160 && ceacBound !== ds160);
+    return { receipt, ds160, uscisStale, ceacStale,
+      uscisStatus: uscisStale ? "" : (gov.uscisStatus || ""),
+      ceacStatus: ceacStale ? "" : (gov.ceacStatus || "") };
+  }
   // Form I-9 guidance only. The employee chooses what to present: one List A,
   // or one List B plus one List C. An employer must not specify or demand a
   // particular document, and I-9 is completed after hire, never to pre-screen.
@@ -230,7 +246,9 @@
       listC.push(uc.docType === "crba" ? "Consular Report of Birth Abroad (FS-240)" : "Original/certified US birth certificate");
     if (ss.unrestricted && !/VALID FOR WORK ONLY|NOT VALID FOR EMPLOYMENT|WITH (?:DHS|INS) AUTHORIZATION/i.test(ss.legend || ""))
       listC.push("Social Security card without a work restriction");
-    return { listA, listB, listC, satisfied: listA.length > 0 || (listB.length > 0 && listC.length > 0),
+    const hasFiles = (docs.presentTypes || []).length > 0 || (docs.classified || []).length > 0;
+    return { listA, listB, listC, textOnly: !hasFiles,
+      satisfied: (listA.length > 0 || (listB.length > 0 && listC.length > 0)),
       note: "Form I-9 is after hire: the employee chooses one List A document, or one List B plus one List C. " +
         "Do not specify or demand a particular document (not a Green Card, passport, birth certificate or naturalization certificate), " +
         "and do not use I-9/E-Verify to pre-screen." };
@@ -1218,7 +1236,7 @@
     if (names.length > 1 && base.length && names.every(x => {
       const t = nameTokens(x[1]);
       return t.length === base.length && t.every(y => base.includes(y));
-    })) F.push({ sev: "ok", area: "Name", msg: "Name is consistent on every document supplied." });
+    })) F.push({ sev: "ok", area: "Name", msg: ((docs.presentTypes || []).length || (docs.classified || []).length ? "Name is consistent on every document supplied." : "Name is consistent across the text fields entered — document copies are still needed; text alone is not supplied documents.") });
 
     compareField(F, "Identity", "Date of birth (candidate vs passport)", c.dob, p.dob);
     compareField(F, "Identity", "Date of birth (candidate vs Green Card)", c.dob, gc.dob);
@@ -1442,17 +1460,26 @@
       F.push({ sev: "review", area: "Passport", msg: "! Passport number is one repeated character — a placeholder, not a document number." });
     // Placeholder / test data must never pass as a real candidate: wrong
     // details typed as a test were reaching READY (TEST PERSON, X0000000).
+    const PLACEHOLDER_TOKENS = ["TEST","PERSON","SAMPLE","EXAMPLE","DUMMY","FAKE","XXX","XXXX","UNKNOWN","NA","NONE"];
     const placeholderName = nm => {
       const t = nameTokens(nm || "");
-      return t.length && (t.every(x => ["TEST","PERSON","SAMPLE","EXAMPLE","DUMMY","FAKE","XXX","XXXX","UNKNOWN","NA","NONE"].includes(x))
+      return t.length && (t.every(x => PLACEHOLDER_TOKENS.includes(x))
         || (t.length === 2 && ["JOHN","JANE"].includes(t[0]) && t[1] === "DOE"));
     };
+    const specimenName = nm => nameTokens(nm || "").some(x => PLACEHOLDER_TOKENS.includes(x));
     if (placeholderName(c.name) || placeholderName(p.name))
       F.push({ sev: "hold", area: "Identity", msg: "! Candidate name reads as placeholder/test data, not a real person. Replace it with the name printed on the documents." });
+    else for (const [docLabel, nm] of [["candidate", c.name], ["passport", p.name], ["visa", v.name],
+        ["I-94", i.name], ["I-797", n.name]])
+      if (specimenName(nm))
+        F.push({ sev: "review", area: "Identity", msg: `! Name on ${docLabel} contains a specimen/placeholder word ("${nm}"). This reads as sample/test data, not proof of a fake document — replace it with the name printed on the real document.` });
+    if (specimenName(n.employer) || specimenName(c.submittingEmployer))
+      F.push({ sev: "review", area: "Petitioner", msg: "! Employer/petitioner name contains a specimen/placeholder word (EXAMPLE/SAMPLE/TEST). Replace it with the real employer name." });
     else if (c.name && !/[A-Za-z]/.test(c.name))
       F.push({ sev: "hold", area: "Identity", msg: "! Candidate name contains no letters. A field was misread or filled with test data." });
     const passNorm = norm(p.number);
-    if (passNorm && (/^[A-Z]0+$/.test(passNorm) || /^0+$/.test(passNorm) || passNorm.length < 5))
+    const specimenContext = [c.name, p.name, v.name, i.name, n.name, n.employer, c.submittingEmployer].some(specimenName);
+    if (passNorm && (/^[A-Z]0+$/.test(passNorm) || /^0+$/.test(passNorm) || passNorm.length < 5 || (specimenContext && (/^[A-Z]?1234567/.test(passNorm) || /1234567890|0123456789/.test(passNorm)))))
       F.push({ sev: "review", area: "Passport", msg: `! Passport number ${mask(p.number)} reads as a placeholder or is too short for a passport number. Re-read it from the bio page.` });
     if (n.receipt && /1234567890|0123456789|0000000000/.test(norm(n.receipt)))
       F.push({ sev: "review", area: "I-797", msg: `! Receipt number ${mask(n.receipt)} contains a sequential/placeholder pattern. Re-read it from the notice.` });
@@ -1588,36 +1615,43 @@
       F.push({ sev: "ok", area: "Visa", msg: "Visa foil expires before admit-until. That is normal: the visa is for entry, the I-94 controls stay." });
 
     // Government status text, classified — "pending" is not a pass.
-    if (n.receipt && !gov.uscisStatus && !isGC && !isCitizen)
+    const gb = govBinding(docs);
+    if (gb.uscisStale)
+      F.push({ sev: "review", area: "USCIS", msg: "! Receipt number changed after the USCIS status was recorded, so that status is stale and no longer counts. Re-check USCIS for the current receipt and paste the result back." });
+    if (gb.ceacStale)
+      F.push({ sev: "review", area: "CEAC", msg: "! Application / DS-160 ID changed after the CEAC status was recorded, so that status is stale and no longer counts. Re-check CEAC for the current ID." });
+    if (n.receipt && !gb.uscisStatus && !isGC && !isCitizen)
       F.push({ sev: "review", area: "USCIS", msg: `Receipt ${mask(n.receipt)} supplied but no USCIS case status recorded. Check egov.uscis.gov from the receipt in the pack and record the result.` });
-    if (gov.uscisStatus) {
-      const s = gov.uscisStatus.toLowerCase();
+    if (gb.uscisStatus) {
+      const s = gb.uscisStatus.toLowerCase();
       if (/denied|revoked|rejected|terminated|withdrawn|dismissed|card was returned|notice was returned|intent to deny/.test(s))
-        F.push({ sev: "hold", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}". Verification failed.` });
+        F.push({ sev: "hold", area: "USCIS", msg: `USCIS status recorded as "${gb.uscisStatus}". Verification failed.` });
       else if (/request for evidence|rfe|pending|received|in process|review|fingerprint|interview/.test(s))
-        F.push({ sev: "review", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}" — not an approval yet. Tell the client it is pending.` });
+        F.push({ sev: "review", area: "USCIS", msg: `USCIS status recorded as "${gb.uscisStatus}" — not an approval yet. Tell the client it is pending.` });
       else if (/approved|card (was )?(produced|mailed|delivered)|welcome notice/.test(s))
-        F.push({ sev: "ok", area: "USCIS", msg: `USCIS case status recorded: ${gov.uscisStatus}.` });
+        F.push({ sev: "ok", area: "USCIS", msg: `USCIS case status recorded: ${gb.uscisStatus}.` });
       else
-        F.push({ sev: "review", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}" — not recognized as an approval. Verify the exact wording on egov.uscis.gov.` });
+        F.push({ sev: "review", area: "USCIS", msg: `USCIS status recorded as "${gb.uscisStatus}" — not recognized as an approval. Verify the exact wording on egov.uscis.gov.` });
     }
-    if (gov.ceacStatus) {
-      const s = gov.ceacStatus.toLowerCase();
+    if (gb.ceacStatus) {
+      const s = gb.ceacStatus.toLowerCase();
       if (/refused/.test(s)) {
         const foilLive = d(v.expiry) && d(v.expiry) >= today;
         F.push(foilLive
-          ? { sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}", but an unexpired visa foil is in the set. Confirm the foil is the later issuance.` }
-          : { sev: "hold", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" and no unexpired visa foil proves a later issuance. Verification failed.` });
+          ? { sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gb.ceacStatus}", but an unexpired visa foil is in the set. Confirm the foil is the later issuance.` }
+          : { sev: "hold", area: "CEAC", msg: `CEAC visa status recorded as "${gb.ceacStatus}" and no unexpired visa foil proves a later issuance. Verification failed.` });
       }
       else if (/issued/.test(s)) F.push({ sev: "ok", area: "CEAC", msg: "CEAC visa status recorded: Issued. This covers the visa application, not current stay." });
-      else F.push({ sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" — not an issuance. Verify on the CEAC site.` });
+      else F.push({ sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gb.ceacStatus}" — not an issuance. Verify on the CEAC site.` });
     }
     F.push(...connectingFindings(docs, today, basis, clsK));
     const accuracy = accuracyChecks(docs, today);
     F.push(...accuracy.findings);
     const i9 = i9Guidance(docs, todayStr);
     F.push({ sev: "ok", area: "Form I-9 (after hire)", msg:
-      (i9.satisfied
+      (i9.satisfied && i9.textOnly
+        ? `Text fields only (no document copies supplied) suggest a possible Form I-9 combination after hire — actual documents must be presented by the employee then; nothing here proves they hold them. `
+        : i9.satisfied
         ? `On the documents seen, the employee could present ${i9.listA.length ? "List A: " + i9.listA.join(", ") : "List B: " + i9.listB.join(", ") + " + List C: " + i9.listC.join(", ")}. `
         : "No complete List A or List B + List C combination is visible in this set yet; that is settled by the employee's choice after hire, not by demanding documents now. ") +
       i9.note });
@@ -1967,17 +2001,17 @@
         step("uscis-case-status", "I-797 receipt number", n.receipt,
           "Check USCIS case status from the receipt in the pack and record the exact wording.",
           OFFICIAL.uscisStatus, ["approved vs pending/denied", "form type", "petitioner", "validity dates"],
-          gov.uscisStatus ? "done" : "needed");
+          govBinding(docs).uscisStatus ? "done" : "needed");
       if (v.applicationId || (docs.ds160 || {}).applicationId)
         step("ceac-visa-status", "Visa application / DS-160 ID", v.applicationId || "",
           "Record CEAC visa application status for the application ID in the pack. Covers the application, not current stay.",
           OFFICIAL.ceac, ["issued vs refused/processing", "visa class"],
-          gov.ceacStatus ? "done" : "needed");
+          govBinding(docs).ceacStatus ? "done" : "needed");
       if (e.receipt)
         step("ead-case-status", "EAD receipt number", e.receipt,
           "Check the I-765 case status from the receipt and record approval and category.",
           OFFICIAL.uscisStatus, ["category", "valid-from / valid-to", "card produced/mailed"],
-          gov.uscisStatus ? "done" : "needed");
+          govBinding(docs).uscisStatus ? "done" : "needed");
       const petitioner = n.employer || v.employer || "", submitting = c.submittingEmployer || "";
       if (petitioner && submitting && employerMatch(petitioner, submitting) === false)
         step("new-petition", "Petitioner on I-797 vs submitting employer", "",
@@ -2012,7 +2046,7 @@
       if (gc.receipt)
         step("gc-case-status", "I-90/I-751/I-829 receipt number", gc.receipt,
           "Check USCIS case status from the receipt and record the wording.",
-          OFFICIAL.uscisStatus, ["received/approved", "form type"], gov.uscisStatus ? "done" : "needed");
+          OFFICIAL.uscisStatus, ["received/approved", "form type"], govBinding(docs).uscisStatus ? "done" : "needed");
     }
     if (basis === "us-citizen") {
       const docType = uc.docType || (norm(p.issuing) === "USA" ? "passport" : "");
@@ -2035,7 +2069,7 @@
         step(k + "-case-status", CONNECTING_LABELS[k] + " receipt number", doc.receipt,
           `Check the ${form} case status on USCIS from the receipt in the pack and record the exact wording.`,
           OFFICIAL.uscisStatus, ["approved vs pending/denied", "form type", "name", "dates"],
-          gov.uscisStatus ? "done" : "needed");
+          govBinding(docs).uscisStatus ? "done" : "needed");
       else if (Object.values(doc).some(v => v !== "" && v != null && v !== false))
         step(k + "-receipt", CONNECTING_LABELS[k], "",
           `Ask for the ${form} receipt notice so the case can be checked.`,
@@ -2056,7 +2090,7 @@
         step("ds160-ceac", "DS-160 application ID", conn("ds160").applicationId,
           "Record CEAC visa status for the DS-160 ID in the pack; issued/refused/processing.",
           OFFICIAL.ceac, ["issued vs refused", "visa class", "location"],
-          gov.ceacStatus ? "done" : "needed");
+          govBinding(docs).ceacStatus ? "done" : "needed");
       if (conn("i20").sevisId)
         step("sevis-dso", "SEVIS ID on I-20", conn("i20").sevisId,
           "SEVIS is not a public lookup: use the DSO confirmation document in the pack. Do not log in as the student.",
@@ -2173,8 +2207,8 @@
         return; }
       let status;
       if (presentFiles.has(target) || (target === "freshI94" && fr.admitUntil) ||
-          (target === "uscisStatus" && gov.uscisStatus) ||
-          (target === "ceacStatus" && gov.ceacStatus) ||
+          (target === "uscisStatus" && govBinding(docs).uscisStatus) ||
+          (target === "ceacStatus" && govBinding(docs).ceacStatus) ||
           (target === "greenCardBack" && gc.mrz) ||
           (target === "stateIdBarcode" && (docs.barcodeText || sid.barcodeText)))
         status = "in-pack";
@@ -3064,12 +3098,13 @@
     if (out.passport.expiry || out.passport.name || out.passport.mrz) delete out.passport.numberOnly;
     set(out.visa, "name", grab(/visa name\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "visa name");
     set(out.visa, "expiry", dateAfter(["visa expiry", "visa expiration"]), "visa expiry");
-    set(out.visa, "passportNo", (() => { const v = grab(/visa passport\s*(?:no\.?|number)\s*[:\-]?\s*([A-Z0-9]{6,12})/i); return v ? v.toUpperCase() : ""; })(), "visa passport number");
+    set(out.visa, "passportNo", (() => { const v = grab(/(?:visa passport|passport number on (?:the )?visa|passport no\.? on (?:the )?visa)\s*(?:no\.?|number)?\s*[:\-]?\s*([A-Z0-9]{6,12})/i); return v ? v.toUpperCase() : ""; })(), "visa passport number");
+    set(out.i94, "passportNo", (() => { const v = grab(/(?:i-?94 passport|submitted i-?94 passport|passport number on (?:the )?(?:submitted )?i-?94)\s*(?:no\.?|number)?\s*[:\-]?\s*([A-Z0-9]{6,12})/i); return v ? v.toUpperCase() : ""; })(), "I-94 passport number");
     set(out.i94, "name", grab(/i-?94 name\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i) ||
       (sur && giv && /i-?94|admission|admit until/i.test(t) ? (giv + " " + sur).trim() : ""), "I-94 name");
     set(out.i94, "class", (grab(/(?:i-?94 class|class of admission)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|O-?[13][AB]?|E-?3|F-?[12]|B-?[12])/i) || "").toUpperCase(), "I-94 class");
     set(out.i797, "name", grab(/(?:beneficiary|i-?797 name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "I-797 beneficiary");
-    set(out.i797, "class", (grab(/(?:i-?797 class|petition class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|O-?[13][AB]?|E-?3|F-?[12]|B-?[12])/i) || "").toUpperCase(), "I-797 class");
+    set(out.i797, "class", (grab(/(?:i-?797[a-z]? class|petition class(?:ification)?|class on (?:the )?i-?797[a-z]?)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|O-?[13][AB]?|E-?3|F-?[12]|B-?[12])/i) || "").toUpperCase(), "I-797 class");
     set(out.i797, "employer", grab(/(?:petitioner|i-?797 employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i), "petitioner");
     if (out.i797.receipt || out.i797.employer || /i-?797|petition/i.test(t)) {
       set(out.i797, "validFrom", dateAfter(["valid from", "validity period from", "petition valid from"]), "I-797 valid from");
@@ -3081,6 +3116,13 @@
     set(out.stateId, "name", grab(/(?:state id name|license name|licence name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "state ID name");
     set(out.stateId, "expiry", dateAfter(["license expiry", "licence expiry", "state id expiry", "4b exp"]), "state ID expiry");
     set(out.stateId, "number", grab(/(?:lic#?|license\s*(?:no\.?|number)|state id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i), "state ID number");
+    for (const [doc, label] of [[out.passport, "passport"], [out.visa, "visa"], [out.i94, "i-?94"], [out.i797, "i-?797[a-z]?"]]) {
+      if (!doc.name) set(doc, "name", grab(new RegExp("name on (?:the )?" + label + "\\s*[:\\-]\\s*([A-Za-z][A-Za-z .,'-]{2,60})", "i")), label.replace("?", "") + " name");
+      if (doc.name && doc.name.includes(","))
+        doc.name = doc.name.split(",").slice(1).join(" ").trim() + " " + doc.name.split(",")[0].trim();
+    }
+    if (out.candidate.name && out.candidate.name.includes(","))
+      out.candidate.name = out.candidate.name.split(",").slice(1).join(" ").trim() + " " + out.candidate.name.split(",")[0].trim();
     // Generic labels in a single-document paste: "Expiry:" beside a
     // passport number is the passport expiry; "Country of Citizenship"
     // is the CBP issuing-country value; "Valid from X to Y" is a range.
@@ -3982,10 +4024,10 @@
       row("Passport number", i.passportNo || p.number || v.passportNo, fr.passportNo, true),
       row("Admission number", i.admissionNo, fr.admissionNo, true),
       nameRow, dobRow,
-      { field: "USCIS case status", submitted: "—", fresh: gov.uscisStatus || "—",
-        status: gov.uscisStatus ? "recorded" : "not recorded" },
-      { field: "CEAC visa status", submitted: "—", fresh: gov.ceacStatus || "—",
-        status: gov.ceacStatus ? "recorded" : "not recorded" }];
+      { field: "USCIS case status", submitted: "—", fresh: govBinding(docs).uscisStatus || "—",
+        status: govBinding(docs).uscisStale ? "stale — receipt changed, re-check" : govBinding(docs).uscisStatus ? "recorded" : "not recorded" },
+      { field: "CEAC visa status", submitted: "—", fresh: govBinding(docs).ceacStatus || "—",
+        status: govBinding(docs).ceacStale ? "stale — ID changed, re-check" : govBinding(docs).ceacStatus ? "recorded" : "not recorded" }];
   }
 
   // ---- One-flow government verification ----
@@ -4011,7 +4053,8 @@
     // Class + date alone could be another person's record: a government
     // match also needs one identity field (passport / admission / name)
     // to match, with no mismatch anywhere.
-    const identityMatch = [rows[2], rows[3], rows[4]].some(r => r.status === "match");
+    const identityMatch = fr.passportNo ? rows[2].status === "match"
+      : [rows[3], rows[4]].some(r => r.status === "match");
     const cbpState = cbpRows.some(r => r.status === "MISMATCH") ? "mismatch"
       : (rows[0].status === "match" && rows[1].status === "match" && identityMatch) ? "match"
       : (fr.class || fr.admitUntil || fr.passportNo || fr.admissionNo) ? "recorded" : "not-recorded";
@@ -4037,14 +4080,14 @@
           ["Document / passport number", p.number || v.passportNo || i94.passportNo],
           ["Country of citizenship", p.issuing || i94.countryIssuance]]) },
       { id: "uscis", label: "USCIS — case status", url: "https://www.uscis.gov/casestatus",
-        needed: !!receipt, state: !receipt ? "not-needed" : gov.uscisStatus ? "recorded" : "not-recorded",
+        needed: !!receipt, state: !receipt ? "not-needed" : govBinding(docs).uscisStale ? "stale" : govBinding(docs).uscisStatus ? "recorded" : "not-recorded",
         captcha: "If USCIS shows a CAPTCHA, only a human may solve it — Veridict never solves or bypasses it. The automatic API option below avoids this check entirely.",
         instruction: receipt ? "One click copies the receipt number and opens USCIS Case Status. Paste, solve any CAPTCHA once, check — then copy the status wording and paste it back here (or paste a screenshot). Or use the automatic API option below: no CAPTCHA at all."
           : "No receipt number in this pack, so no USCIS case check is generated.",
         copyFields: cf([["Receipt number", receipt]]) },
       { id: "ceac", label: "CEAC — visa (application )?status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
         needed: basis === "work-visa" && !!ds160,
-        state: !(basis === "work-visa" && ds160) ? "not-needed" : gov.ceacStatus ? "recorded" : "not-recorded",
+        state: !(basis === "work-visa" && ds160) ? "not-needed" : govBinding(docs).ceacStale ? "stale" : govBinding(docs).ceacStatus ? "recorded" : "not-recorded",
         instruction: "One click copies the application ID and opens CEAC. Choose the visa location, paste the values in order, type the CAPTCHA code shown, submit — then paste the result back here. CEAC proves the visa application, not current stay.",
         captcha: "CEAC's image code must be typed by a human — Veridict never reads or bypasses it. Do it in one sitting; the code expires if the page sits idle.",
         copyFields: cf([["Visa location", (docs.ds160 || {}).location || v.location], ["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo || i94.passportNo], ["Surname (first 5 letters)", surname ? surname.slice(0, 5) : ""]]) }
@@ -4054,7 +4097,7 @@
     // status (Received/RFE/Administrative Processing) is recorded but
     // NOT complete — counting it done made the gate claim finality.
     for (const s of steps) {
-      const st = s.id === "uscis" ? (gov.uscisStatus || "") : s.id === "ceac" ? (gov.ceacStatus || "") : "";
+      const st = s.id === "uscis" ? govBinding(docs).uscisStatus : s.id === "ceac" ? govBinding(docs).ceacStatus : "";
       const foilLive = s.id === "ceac" && /refused/i.test(st) && v.expiry && v.expiry >= (dateStr || new Date().toISOString().slice(0, 10));
       s.outcome = s.state === "mismatch" ? "adverse" : s.state === "match" ? "pass"
         : foilLive ? "pending"
@@ -4774,7 +4817,7 @@
     extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
     redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
-    expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
+    expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
     CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

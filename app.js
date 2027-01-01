@@ -46,6 +46,10 @@
       $(id).required = settings.requireCheckerVendor;
       $(id).setAttribute("aria-required", String(settings.requireCheckerVendor));
     }
+    const ow = $("ocrWarn");
+    if (ow) ow.textContent = settings.ocrMode === "off"
+      ? "⚠ OCR is OFF in Options — dropped photos/scans will not be read. Turn OCR on under Options, or paste text."
+      : "";
     $("packetBtn").textContent = settings.pdfPacket
       ? "Download client packet (.pdf)" : "Download client packet (.md)";
   }
@@ -265,7 +269,8 @@
         number: val("uc_number"), expiry: val("uc_expiry"), placeOfBirth: val("uc_place"),
         certificateNo: val("uc_cert"), naturalizationDate: val("uc_natdate") },
       stateId: { name: val("s_name"), dob: val("s_dob"), expiry: val("s_expiry"), number: val("s_number") },
-      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac") },
+      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac"),
+        uscisReceipt: val("g_uscis_receipt"), ceacId: val("g_ceac_id") },
       barcodeText: val("barcode_text"),
       fileFindings,
       classified: intake ? intake.classified : [],
@@ -307,6 +312,7 @@
     const sid = s.stateId || {};
     set("s_name", sid.name); set("s_dob", sid.dob); set("s_expiry", sid.expiry); set("s_number", sid.number);
     set("g_uscis", s.gov.uscisStatus); set("g_ceac", s.gov.ceacStatus);
+    set("g_uscis_receipt", s.gov.uscisReceipt); set("g_ceac_id", s.gov.ceacId);
     set("barcode_text", s.barcodeText || "");
     // Automatic details: basis, class, employer and USCIS receipt fill
     // themselves from the documents — the recruiter types none of them.
@@ -540,9 +546,15 @@
         t.id.startsWith("uscis_") || t.id === "govPaste" || t.id === "pasteBox" ||
         t.id === "meta_checker" || t.id === "meta_vendor") return;
     clearTimeout(editTimer);
-    editTimer = setTimeout(() => { if (lastDocs && !processing) refresh(); }, 600);
+    editTimer = setTimeout(() => { if (lastDocs && !processing) refresh(); }, 150);
   });
 
+  document.addEventListener("change", e => {
+    const t = e.target;
+    if (!lastDocs || !t || !t.id || t.id.startsWith("lic_") || t.id.startsWith("opt_")) return;
+    clearTimeout(editTimer);
+    if (!processing) refresh(); // date/select corrections update verdict at once, never stale
+  });
   // Paste extraction fills only fields the pasted text actually states.
   $("pasteBtn").addEventListener("click", async () => {
     $("consent").checked = true; // pasting supplied text records attestation automatically
@@ -1116,7 +1128,7 @@
       basis: val("basisPick"),
       submittingEmployer: val("c_employer"),
       assignmentEnd: val("c_end"),
-      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac") },
+      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac"), uscisReceipt: val("g_uscis_receipt"), ceacId: val("g_ceac_id") },
       meta: { checker: val("meta_checker"), vendor: val("meta_vendor"),
         checkedAt: new Date().toISOString() },
       today: today()
@@ -1419,12 +1431,12 @@
     const flow = DocTrust.govFlow(docs || collect());
     govCopyValues = [];
     const pill = s => s === "match" ? "✓ MATCH" : s === "mismatch" ? "✗ MISMATCH"
-      : s === "recorded" ? "✓ RECORDED" : s === "not-needed" ? "NOT NEEDED" : "○ NOT RECORDED";
+      : s === "stale" ? "⚠ STALE — re-check" : s === "recorded" ? "✓ RECORDED" : s === "not-needed" ? "NOT NEEDED" : "○ NOT RECORDED";
     el.innerHTML = `<p class="small"><b>Government verification: ${flow.doneCount}/${flow.neededCount} complete.</b> ${esc(flow.gate)}</p>` +
       flow.steps.map((s, i) => {
         const chips = s.copyFields.map(f => {
           const idx = govCopyValues.push(f.value) - 1;
-          return `<button type="button" class="ghost gov-copy" data-copy-idx="${idx}" title="Copy">Copy ${esc(f.label)}: <b>${esc(f.value)}</b></button>`;
+          return `<button type="button" class="ghost gov-copy" data-copy-idx="${idx}" title="Copy value (masked on screen)" aria-label="Copy ${esc(f.label)}">Copy ${esc(f.label)}: <b>${esc(DocTrust.mask ? DocTrust.mask(f.value) : "••••")}</b></button>`;
         }).join(" ") + (s.copyFields.length > 1
           ? ` <button type="button" class="ghost gov-copy-all" data-step="${s.id}">Copy all values</button>` : "");
         return `<div class="gov-step ${s.state}${flow.nextStep === s.id ? " next" : ""}">
@@ -1505,6 +1517,9 @@
   });
   // Typing/pasting a government result updates the conclusion by itself.
   let govTimer = null;
+  for (const id of ["g_uscis","g_ceac"]) $(id).addEventListener("input", () => {
+    if (id === "g_uscis" && val("g_uscis")) set("g_uscis_receipt", val("n_receipt") || val("e_receipt") || val("uscis_receipt"));
+  });
   for (const id of ["f_name","f_dob","f_class","f_until","f_passport","f_admission","f_on","g_uscis","g_ceac"]) {
     const el = $(id); if (!el) continue;
     el.addEventListener("input", () => {
@@ -1602,6 +1617,8 @@
     put("f_passport", x.freshI94.passportNo); put("f_admission", x.freshI94.admissionNo);
     put("f_on", x.freshI94.retrievedOn || (x.found.length ? today() : "")); // retrieved-on fills itself
     put("g_uscis", x.gov.uscisStatus); put("g_ceac", x.gov.ceacStatus);
+    if (x.gov.uscisStatus) set("g_uscis_receipt", val("n_receipt") || val("e_receipt") || val("uscis_receipt"));
+    if (x.gov.ceacStatus) set("g_ceac_id", (lastDocs && ((lastDocs.ds160 || {}).applicationId || (lastDocs.visa || {}).applicationId)) || val("g_ceac_id"));
     $("govPasteMsg").textContent = x.found.length
       ? "Recorded automatically: " + x.found.join(", ") + ". Conclusion updated."
       : "Nothing recognized. Paste the result page text, or fill the fields.";
@@ -1652,7 +1669,7 @@
       const status=cs.current_case_status_text_en||cs.status||cs.caseStatusText||"";
       if (ep !== candidateEpoch) return; // candidate was cleared mid-check
       if(!r.ok||!status) throw new Error("no status");
-      set("g_uscis",status); msg.textContent="USCIS: "+status+" — conclusion re-run.";
+      set("g_uscis",status); set("g_uscis_receipt",receipt); msg.textContent="USCIS: "+status+" — conclusion re-run.";
       refresh(); scrollToResult();
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
