@@ -255,16 +255,17 @@
     try { const dt = result.detailTabs || DocTrust.detailTabs(docs, result, intake || {});
       $("detailTabsOut").innerHTML = dt.tabs.length
         ? "<h3>Detail tabs \u2014 details available on each given document, and what each can fetch</h3>" +
-          `<p class='small'>Keeping tabs on every detail: <b>${dt.counts.available}/${dt.counts.details} details available</b> across ${dt.counts.tabs} document(s), ${dt.counts.fetchableDetails} detail(s) can fetch now, ${dt.counts.blockingDetails} not read yet and blocking a fetch.` +
+          `<p class='small'>Keeping tabs on every detail: <b>${dt.counts.available}/${dt.counts.details} details available</b> across ${dt.counts.tabs} document(s), ${dt.counts.fetchableDetails} detail(s) can fetch now, ${dt.counts.blockingDetails} not read yet and blocking a fetch, ${dt.counts.repeatedAgree} repeated detail(s) agree within their document, ${dt.counts.repeatedDisagree} disagree.` +
           (dt.nextRead ? ` <b>Next detail to read:</b> ${esc(dt.nextRead.label)} on the ${esc(dt.nextRead.fromLabel)} \u2014 unlocks ${esc(dt.nextRead.unlocks)}.` : "") + "</p>" +
           `<div class="detail-tabs" role="tablist">` + dt.tabs.map((tab, i) =>
             `<button type="button" role="tab" class="ghost detail-tab" data-tab="${i}" aria-selected="${i === 0}">${esc(tab.label)} \u00b7 ${tab.counts.available}/${tab.counts.total}</button>`).join("") + "</div>" +
           dt.tabs.map((tab, i) =>
             `<div class="detail-panel" data-panel="${i}"${i ? " hidden" : ""}>` +
             tab.details.map(x =>
-              `<div class="finding ${x.status === "fetchable" ? "ok" : x.available ? "" : "review"}">` +
+              `<div class="finding ${x.repeated && !x.repeated.agree ? "hold" : x.status === "fetchable" ? "ok" : x.available ? "" : "review"}">` +
               `<b>${x.available ? "Available" : "Not read yet"} \u00b7 ${esc(x.label)}${x.value ? ": " + esc(x.value) : ""}</b><br>` +
               `${esc(x.plain)}. Can fetch: ${esc(x.unlocks)}.` +
+              (x.repeated ? `<br><span class="small"><b>${x.repeated.agree ? "Repeated \u00d7" + x.repeated.count + " \u2014 all agree" : "Repeated \u00d7" + x.repeated.count + " \u2014 DISAGREE"}</b> (${esc(x.repeated.values.join(" vs "))}, via ${esc(x.repeated.sources.join(" + "))})</span>` : "") +
               (x.routes.length ? `<br><span class="small">Routes: ${x.routes.map(r => esc(r.targetLabel) + " [" + esc(r.status) + "]").join("; ")}</span>` : "") +
               "</div>").join("") + "</div>").join("") +
           `<p class="small">${esc(dt.note)}</p>`

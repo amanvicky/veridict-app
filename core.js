@@ -2359,6 +2359,130 @@
   }
 
 
+
+  // ---- Repeated details within a single document ----
+  // The same detail often appears more than once in one document: header
+  // and body, front and back, printed field and MRZ/barcode, page 1 and
+  // page 2. Every occurrence is collected and verified against the
+  // others. Agreement strengthens the document; disagreement means one
+  // copy was edited or OCR misread it — review, never silently kept,
+  // and never a fake verdict by itself.
+  function repeatedDetails(type, text) {
+    const t = text || "";
+    const occ = []; // {canon,label,value,key,source,index}
+    const LABELS = { name: "Name", dob: "Date of birth", passportNo: "Passport number",
+      receipt: "Receipt number", admissionNo: "Admission number", class: "Class",
+      category: "EAD/Green Card category", employer: "Employer / petitioner",
+      aNumber: "USCIS / A-number", applicationId: "DS-160 application ID",
+      sevisId: "SEVIS ID", caseNumber: "LCA case number", licenseNo: "License / ID number",
+      cardNo: "Card number", certificateNo: "Certificate number",
+      admitUntil: "Admit until", expiry: "Expiry", validFrom: "Valid from",
+      validTo: "Valid to", entryDate: "Entry date", residentSince: "Resident since",
+      issueDate: "Issue date", country: "Country" };
+    const SENSITIVE = new Set(["passportNo","receipt","admissionNo","aNumber",
+      "applicationId","sevisId","caseNumber","licenseNo","cardNo","certificateNo"]);
+    const tokenKey = v => (v || "").toUpperCase().replace(/[^A-Z ]/g, " ")
+      .split(/\s+/).filter(x => x && x !== "THE").sort().join(" ");
+    const dateKey = v => v === "D/S" ? "D/S"
+      : /^\d{6}$/.test(v || "") ? v.slice(0,2) + "-" + v.slice(2,4) + "-" + v.slice(4,6)
+      : (v || "").slice(2); // ISO -> YY-MM-DD, comparable with MRZ YYMMDD
+    const add = (canon, value, source, index, keyFn) => {
+      value = (value || "").toString().trim();
+      if (!value) return;
+      const key = keyFn ? keyFn(value) : norm(value);
+      if (!key) return;
+      if (occ.some(o => o.canon === canon && o.index === index)) return;
+      occ.push({ canon, label: LABELS[canon] || canon, value, key,
+        source: source || "printed", index: index == null ? -99 : index });
+    };
+    const all = (canon, re, source, keyFn, group) => {
+      for (const m of t.matchAll(re)) add(canon, m[group || 1], source, m.index, keyFn);
+    };
+    const DATE = "(D\\s*\\/\\s*S|[0-9]{4}[\\s\\-][A-Za-z]{3,9}[\\s\\-,]+[0-9]{1,2}|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}[\\/\\-][0-9]{1,2}[\\/\\-][0-9]{4}|[0-9]{1,2}[\\s\\-][A-Za-z]{3,9}[\\s\\-,]+[0-9]{4}|[A-Za-z]{3,9}\\s+[0-9]{1,2},?\\s+[0-9]{4})";
+    const dates = (canon, labels) => all(canon,
+      new RegExp("(?:" + labels + ")\\s*[:\\-]?\\s*" + DATE, "gi"), "printed",
+      v => dateKey(parseDate(v) || v));
+    // Name: full-name labels + surname/given pairs in order.
+    all("name", /(?:full name|beneficiary|applicant|name|surname,? given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/gi,
+      "printed", tokenKey);
+    const surs = [...t.matchAll(/(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/gi)];
+    const giv = [...t.matchAll(/(?:first\s*\(given\)\s*name|first name|given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/gi)];
+    surs.forEach((s, i) => { if (giv[i])
+      add("name", giv[i][1] + " " + s[1], "printed", s.index, tokenKey); });
+    dates("dob", "birth date|date of birth|dob|3 dob");
+    all("passportNo", /passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/gi, "printed");
+    if (["i94","freshI94"].includes(type))
+      all("passportNo", /document\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/gi,
+        "printed (Document Number)");
+    all("receipt", /\b([A-Z]{3}[0-9]{10})\b/g, "printed");
+    all("admissionNo",
+      /(?:admission\s*(?:\(?\s*i-?94\s*\)?\s*)?(?:record\s*)?(?:no\.?|number|#)|i-?94\s*(?:record\s*)?(?:no\.?|number|#))\s*[:\-]?\s*([0-9OIlZSBGQ]{9,13})/gi,
+      "printed", v => v.toUpperCase().replace(/[OQ]/g,"0").replace(/[IL]/g,"1")
+        .replace(/Z/g,"2").replace(/S/g,"5").replace(/G/g,"6").replace(/B/g,"8"));
+    all("class", /(?:class of admission|visa class|status class|class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])\b/gi,
+      "printed", v => norm(v));
+    all("category", /category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/gi,
+      "printed", v => norm(normalizeCategory(v) || v));
+    all("employer", /(?:petitioner|employer|company name|company)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/gi,
+      "printed", tokenKey);
+    all("aNumber", /(?:uscis\s*#|a-?number|alien number)\s*[:\-]?\s*(A?\d{8,9})/gi, "printed");
+    all("applicationId", /\b(AA[0-9A-Z]{8})\b/gi, "printed");
+    all("sevisId", /sevis\s*(?:id)?\s*[:\-]?\s*(N\d{10})/gi, "printed");
+    all("caseNumber", /\b([A-Z]-\d{3}-\d{5}-\d{6})\b/gi, "printed");
+    all("licenseNo", /(?:lic#?|license\s*(?:no\.?|number)|id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/gi, "printed");
+    all("cardNo", /card\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9-]{8,16})/gi, "printed");
+    all("certificateNo", /certificate\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9-]{6,16})/gi, "printed");
+    dates("admitUntil", "admit until date|admit until");
+    dates("expiry", "card expires|expiration date|date of expiry|expiry|expires|4b exp");
+    dates("validFrom", "valid from|validity period from|card valid from");
+    if (!["i94","freshI94"].includes(type)) dates("validTo", "valid to|valid until|validity period to");
+    dates("entryDate", "most recent date of entry|date of entry|entry date");
+    dates("residentSince", "resident since");
+    dates("issueDate", "date of issue|issue date|issued|4a iss");
+    all("country", /country of (?:issuance|citizenship|nationality|birth)\s*[:\-]?\s*([A-Za-z][A-Za-z .'-]{1,50})/gi,
+      "printed", tokenKey);
+    // Machine-readable repeats: MRZ / card MRZ / barcode vs printed.
+    const mrzText = (t.toUpperCase().match(/P<[A-Z<]{42}\s*\n[A-Z0-9<]{44}/) || [""])[0];
+    if (mrzText) { const m = parseMRZ(mrzText);
+      add("name", (m.fields.given + " " + m.fields.surname).trim(), "MRZ", -1, tokenKey);
+      add("passportNo", m.fields.passportNo, "MRZ", -1);
+      add("dob", m.fields.dob, "MRZ", -1, dateKey);
+      add("expiry", m.fields.expiry, "MRZ", -1, dateKey); }
+    const cardMrz = findCardMRZ(t);
+    if (cardMrz) { const m = parseCardMRZ(cardMrz);
+      add("name", (m.fields.given + " " + m.fields.surname).trim(), "card MRZ (back)", -2, tokenKey);
+      add("dob", m.fields.dob, "card MRZ (back)", -2, dateKey);
+      add("expiry", m.fields.expiry, "card MRZ (back)", -2, dateKey);
+      add("cardNo", m.fields.cardNo, "card MRZ (back)", -2); }
+    const bc = parseBarcode(t);
+    if (bc.kind === "AAMVA") {
+      add("name", bc.fields.name, "barcode (back)", -3, tokenKey);
+      add("dob", bc.fields.dob, "barcode (back)", -3, v => dateKey(v));
+      add("expiry", bc.fields.expiry, "barcode (back)", -3, v => dateKey(v));
+      add("licenseNo", bc.fields.number, "barcode (back)", -3); }
+    const byCanon = {};
+    for (const o of occ) (byCanon[o.canon] = byCanon[o.canon] || []).push(o);
+    const items = Object.values(byCanon).filter(list => list.length >= 2).map(list => {
+      const distinct = [...new Map(list.map(o => [o.key, o])).values()];
+      const agree = distinct.length === 1;
+      const show = o => SENSITIVE.has(o.canon) ? mask(o.value)
+        : o.canon === "dob" ? (parseDate(o.value) || o.value).slice(0, 4) + " (year only)"
+        : parseDate(o.value) || o.value;
+      return { canon: list[0].canon, label: list[0].label, count: list.length,
+        distinct: distinct.length, agree,
+        values: distinct.map(show),
+        sources: [...new Set(list.map(o => o.source))],
+        plain: agree
+          ? "Repeated " + list.length + " times in this document — all agree"
+          : "Repeated " + list.length + " times in this document — values DISAGREE" };
+    }).sort((a, b) => (a.agree - b.agree) || b.count - a.count);
+    return { items,
+      counts: { repeated: items.length,
+        agree: items.filter(x => x.agree).length,
+        disagree: items.filter(x => !x.agree).length },
+      note: "Repeated details within a single document are verified against each other (printed vs printed, front vs back, printed vs MRZ/barcode). Agreement strengthens the document; disagreement is review — one copy may be edited or OCR misread it — and blocks READY until checked against the original." };
+  }
+
   // ---- Detail tabs: keep tabs on every detail ----
   // One tab per given document: which details are actually available
   // (read from that document), which are not read yet, and what each
@@ -2499,6 +2623,10 @@
     };
     const tabs = present.map(type => {
       const doc = docFor(type);
+      const repeated = (classified.find(x => x.type === type) || {}).repeated
+        || { items: [], counts: { repeated: 0, agree: 0, disagree: 0 } };
+      const repByCanon = {};
+      for (const r of repeated.items) repByCanon[r.canon] = r;
       const routes = rf.items.filter(x => x.from === type);
       const details = specFor(type).map(([key, label, canon, unlocks, viaWords, sensitive]) => {
         const raw = doc[key];
@@ -2511,7 +2639,7 @@
           ? (fetchable.length ? "fetchable" : mine.length ? "available-waiting" : "available")
           : (blocked.length ? "missing-blocks-fetch" : "missing");
         return { key, label, canon, available, value: show(raw, sensitive),
-          unlocks, status,
+          unlocks, status, repeated: repByCanon[canon] || null,
           routes: mine.map(x => ({ target: x.target, targetLabel: x.targetLabel,
             status: x.status, via: x.via })),
           plain: status === "fetchable" ? "Available — can fetch now"
@@ -2523,12 +2651,14 @@
       const file = classified.find(x => x.type === type) || {};
       return { type, label: DOC_LABELS[type] || type,
         filename: file.filename || "",
-        details,
+        details, repeated,
         counts: { total: details.length,
           available: details.filter(x => x.available).length,
           missing: details.filter(x => !x.available).length,
           fetchable: details.filter(x => x.status === "fetchable").length,
-          blocking: details.filter(x => x.status === "missing-blocks-fetch").length },
+          blocking: details.filter(x => x.status === "missing-blocks-fetch").length,
+          repeatedAgree: repeated.counts.agree,
+          repeatedDisagree: repeated.counts.disagree },
         routes: routes.map(x => ({ target: x.target, targetLabel: x.targetLabel,
           status: x.status, via: x.via })) };
     });
@@ -2557,8 +2687,10 @@
         available: tabs.reduce((n, t) => n + t.counts.available, 0),
         missing: tabs.reduce((n, t) => n + t.counts.missing, 0),
         fetchableDetails: tabs.reduce((n, t) => n + t.counts.fetchable, 0),
-        blockingDetails: tabs.reduce((n, t) => n + t.counts.blocking, 0) },
-      note: "Detail tabs keep track of every detail on the documents given: what is available (read from that document), what is not read yet, and what each available detail can fetch next. A missing detail is a reading limit, not a fake sign — a clearer scan or typed value opens its fetch. Identifiers are masked and date of birth is year-only here." };
+        blockingDetails: tabs.reduce((n, t) => n + t.counts.blocking, 0),
+        repeatedAgree: tabs.reduce((n, t) => n + t.counts.repeatedAgree, 0),
+        repeatedDisagree: tabs.reduce((n, t) => n + t.counts.repeatedDisagree, 0) },
+      note: "Detail tabs keep track of every detail on the documents given: what is available (read from that document), what is not read yet, and what each available detail can fetch next. Repeated details inside one document are verified against each other; disagreement blocks READY. A missing detail is a reading limit, not a fake sign — a clearer scan or typed value opens its fetch. Identifiers are masked and date of birth is year-only here." };
   }
 
   // ---- Text extraction. Fields are never copied from one document to another:
@@ -3226,6 +3358,7 @@
       classified.push({ filename: f.name || f.filename || "unnamed", type: c.type,
         label: c.label, confidence: c.confidence, reasons: c.reasons, found: fields.found,
         textChars: (f.text || "").length, ocrConfidence: f.ocrConfidence,
+        repeated: repeatedDetails(c.type, f.text || ""),
         fileFindings: f.fileFindings || [], meta: f.meta || {},
         sha256: f.sha256 || "" });
     }
@@ -3241,6 +3374,10 @@
       result.findings.push({ sev: "review", area: "Intake", msg: `${x.filename}: could not classify. ${x.reasons[0]}` });
     for (const type of present.filter(t => t !== "greenCard" && classified.filter(x => x.type === t).length > 1))
       result.findings.push({ sev: "review", area: "Intake", msg: `More than one ${DOC_LABELS[type]} dropped. Confirm which is the latest; fields from the first readable copy were kept.` });
+    for (const x of classified)
+      for (const r of (x.repeated || { items: [] }).items.filter(y => !y.agree))
+        result.findings.push({ sev: "review", area: x.label + " repeated detail",
+          msg: `${r.label} appears ${r.count} times within this single document (${x.filename}) with different values (${r.values.join(" vs ")}, via ${r.sources.join(" + ")}). One copy may be edited or OCR misread it — verify against the original or a clearer scan before submission.` });
     for (const c of conflicts.slice(0, 8))
       result.findings.push({ sev: "review", area: "Intake conflict", msg: `${c.field} differs between dropped files ("${redactText(c.kept).text}" vs "${redactText(c.other).text}"). Verify the field below.` });
     result.verdict = verdict(result.findings);
@@ -3647,7 +3784,8 @@
       ...(((result.detailTabs || detailTabs(docs, result, intake)).tabs.length)
         ? (result.detailTabs || detailTabs(docs, result, intake)).tabs.flatMap(tab => [
             `- Tab: ${tab.label}${tab.filename ? " (" + scrubIdentifiers(tab.filename, docs) + ")" : ""} \u2014 ${tab.counts.available}/${tab.counts.total} details available, ${tab.counts.fetchable} can fetch now, ${tab.counts.blocking} not read yet and blocking a fetch`,
-            ...tab.details.map(x => `  - [${x.available ? "AVAILABLE" : "NOT READ"}] ${x.label}${x.value ? ": " + x.value : ""} \u2014 ${x.plain}. Can fetch: ${x.unlocks}.`)])
+            ...tab.details.flatMap(x => [`  - [${x.available ? "AVAILABLE" : "NOT READ"}] ${x.label}${x.value ? ": " + x.value : ""} \u2014 ${x.plain}. Can fetch: ${x.unlocks}.`,
+              ...(x.repeated ? [`    - Repeated in this document: ${x.repeated.plain} (${x.repeated.values.join(" vs ")}, via ${x.repeated.sources.join(" + ")}).`] : [])])])
         : ["- No document given yet \u2014 drop one and its detail tab appears here."]),
       ...(((result.detailTabs || detailTabs(docs, result, intake)).nextRead)
         ? ["- Next detail to read: " + (result.detailTabs || detailTabs(docs, result, intake)).nextRead.label +
@@ -3729,9 +3867,10 @@
         return { counts: dt.counts, nextRead: dt.nextRead,
           tabs: dt.tabs.map(tab => ({ type: tab.type, label: tab.label,
             filename: scrubIdentifiers(oneLine(tab.filename), docs), counts: tab.counts,
+            repeated: tab.repeated,
             details: tab.details.map(x => ({ key: x.key, label: x.label,
               available: x.available, value: x.value, status: x.status,
-              unlocks: x.unlocks })) })),
+              unlocks: x.unlocks, repeated: x.repeated })) })),
           ledger: dt.ledger }; })(),
       relatedFetch: (result.relatedFetch || relatedFetchChain(docs)).items.map(x => ({
         from: x.from, target: x.target, targetLabel: x.targetLabel, via: x.via,
@@ -4085,7 +4224,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, parseGovPaste, batchCsv, batchCounts };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
