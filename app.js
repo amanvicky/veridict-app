@@ -257,6 +257,19 @@
           `<p class="small">${esc(gen.note)}</p>`
         : "";
     } catch {}
+    try { const rf = result.relatedFetch || DocTrust.relatedFetchChain(docs);
+      $("fetchOut").innerHTML = rf.items.length
+        ? "<h3>One document fetches the rest — related documents, in fetch order</h3>" +
+          `<p class='small'>From the document(s) given, Veridict tries every related fetch: <b>${rf.counts.fetchableNow} government fetch(es) open now</b>, ${rf.counts.askNow} to ask for now, ${rf.counts.needsRead} waiting on a clearer read, ${rf.counts.inPack} already in the pack, ${rf.counts.ignored} cannot be fetched lawfully (ignored, not chased).</p>` +
+          rf.items.map(x =>
+            `<div class="finding ${x.status === "fetchable-now" || x.status === "in-pack" ? "ok" : x.status === "ignore" ? "" : "review"}">` +
+            `<b>${esc(x.status)} · ${esc(x.fromLabel)} → ${esc(x.targetLabel)}</b><br>` +
+            `Via ${esc(x.via)}${x.identifier ? " (" + esc(x.identifier) + ")" : ""}. ${esc(x.action)}` +
+            (x.url && x.status === "fetchable-now" ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">Fetch on official site</a>.` : "") +
+            "</div>").join("") +
+          `<p class="small">${esc(rf.note)}</p>`
+        : "";
+    } catch {}
     const bg = result.bgOfficer || { confirmed: [], unconfirmed: [], genuineness: "" };
     const bgList = (title, items, cls) => `<h3>${title}</h3>` + (items.length
       ? items.map(x => `<div class="finding ${cls}">${esc(x)}</div>`).join("")

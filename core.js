@@ -1426,6 +1426,7 @@
     const govFlowNow = govFlow(docs);
     return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), genuineness: documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] }), govFlow: govFlowNow, basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
+      relatedFetch: relatedFetchChain(docs),
       alternatives: verdictNow === "ready" ? []
         : missingAlternatives(docs, docs.presentTypes || []).filter(a => CORE_ALT.has(a.type)) };
   }
@@ -1888,6 +1889,236 @@
         label: st.identifier ? "identifier " + st.identifier : "next check", status: st.status, url: st.url || "" });
     }
     return { nodes, edges };
+  }
+
+
+  // ---- One document fetches the rest ----
+  // Given even ONE document, Veridict tries every lawful route that
+  // document unlocks: identifiers read from it (passport number, receipt,
+  // application ID, class, employer...) generate the related government
+  // records and companion documents to fetch next, in priority order, so
+  // the whole pack is gathered as early as possible. A route whose
+  // identifier was not read yet is "needs-read" (clearer scan / type it),
+  // never a blocker for the other routes. A route with no lawful fetch
+  // (no public lookup exists) is listed once as ignore — tried, closed,
+  // not chased. Fetching stays lawful: guided official-site check or
+  // asking for the copy; no scraping, no login as the candidate.
+  function relatedFetchChain(docs) {
+    docs = docs || {};
+    const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {},
+      i = docs.i94 || {}, fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {},
+      gc = docs.greenCard || {}, uc = docs.usCitizen || {}, gov = docs.gov || {},
+      sid = docs.stateId || {}, res = docs.resume || {};
+    const present = new Set(docs.presentTypes || []);
+    for (const x of docs.classified || []) if (x.type && x.type !== "unknown") present.add(x.type);
+    const TYPES = ["passport","visa","i94","freshI94","i797","ead","resume","stateId",
+      "greenCard","passportCard","citizenDoc", ...CONNECTING];
+    for (const t of TYPES) {
+      const doc = docs[t] || {};
+      if (Object.values(doc).some(x => x !== "" && x != null && x !== false)) present.add(t);
+    }
+    if (uc.docType) present.add("citizenDoc");
+    const label = t => DOC_LABELS[t] || t;
+    const cls = norm(detectedClass(docs));
+    const name = c.name || p.name || i.name || v.name || gc.name || sid.name || res.name || "";
+    const dob = c.dob || p.dob || gc.dob || uc.dob || sid.dob || "";
+    const passportNo = p.number || i.passportNo || fr.passportNo || v.passportNo || "";
+    const items = [], seen = new Set();
+    // status: in-pack | fetchable-now | ask-now | needs-read | ignore
+    const add = (from, target, targetLabel, via, viaValue, source, priority, action, url) => {
+      const key = target + "|" + source;
+      if (seen.has(key)) return; seen.add(key);
+      let status;
+      if (present.has(target) || (target === "freshI94" && fr.admitUntil) ||
+          (target === "uscisStatus" && gov.uscisStatus) ||
+          (target === "ceacStatus" && gov.ceacStatus) ||
+          (target === "greenCardBack" && gc.mrz) ||
+          (target === "stateIdBarcode" && (docs.barcodeText || sid.barcodeText)))
+        status = "in-pack";
+      else if (source === "ignore") status = "ignore";
+      else if (!viaValue) status = "needs-read";
+      else status = source === "government" ? "fetchable-now" : "ask-now";
+      items.push({ from, fromLabel: label(from), target, targetLabel,
+        via, identifier: viaValue ? mask(viaValue) : "", source, status, priority,
+        action: status === "needs-read"
+          ? "Identifier not read from the given document yet — clearer scan or type it, then this fetch opens. Other routes continue meanwhile."
+          : action, url: url || "" });
+    };
+    const cbpVia = passportNo && name && dob ? passportNo : "";
+    const cbp = from => {
+      add(from, "freshI94", "Fresh CBP I-94 (government stay record)",
+        "name + date of birth + passport number", cbpVia, "government", 1,
+        "Fetch on i94.cbp.dhs.gov (Get Most Recent I-94) with the values read from the given document; drop the printout back in — compared automatically.", OFFICIAL.cbpI94);
+      add(from, "travelHistory", "CBP travel history",
+        "name + date of birth + passport number", cbpVia, "government", 3,
+        "Same CBP site: travel history supports the fresh I-94 (latest entry, class).", OFFICIAL.cbpTravel);
+    };
+    const uscis = (from, receipt, what) => add(from, "uscisStatus",
+      "USCIS case status" + (what ? " (" + what + ")" : ""), "receipt number", receipt,
+      "government", 2, "Fetch on egov.uscis.gov from the receipt read on the given document; paste the exact status wording back.", OFFICIAL.uscisStatus);
+    const ceac = (from, appId) => add(from, "ceacStatus", "CEAC visa application status",
+      "application / DS-160 ID", appId, "government", 2,
+      "Fetch on ceac.state.gov from the ID read on the given document; record issued/refused/processing.", OFFICIAL.ceac);
+    const ask = (from, target, via, viaValue, priority, why) =>
+      add(from, target, label(target), via, viaValue, "ask", priority,
+        "Ask for this copy now — " + why, "");
+
+    if (present.has("i94")) {
+      cbp("i94");
+      ask("i94", "passport", "passport number on the I-94", i.passportNo || passportNo, 1,
+        "the I-94 names the passport; its bio page proves name/DOB/expiry and unlocks the CBP fetch.");
+      if (cls !== "TN") ask("i94", "visa", "class of admission", i.class || cls, 2,
+        "the visa foil for this class cross-checks name, class and validity.");
+      if (["H1B","L1","L1A","L1B","O1","O1A","O1B"].includes(cls))
+        ask("i94", "i797", "class of admission", i.class || cls, 1,
+          "this class needs the I-797 approval; its receipt then unlocks the USCIS fetch.");
+      if (cls === "F1" || cls === "H4")
+        ask("i94", "ead", "class of admission", i.class || cls, 1,
+          "work on this class rests on the EAD card; its receipt/category unlock the USCIS fetch.");
+      if (cls === "F1") ask("i94", "i20", "F-1 class", i.class || cls, 2,
+        "the I-20 shows OPT/STEM recommendation behind the stay.");
+    }
+    if (present.has("passport")) {
+      cbp("passport");
+      ask("passport", "i94", "passport number", p.number, 1,
+        "the submitted I-94 is compared against the fresh CBP record this passport unlocks.");
+      if (cls !== "TN") ask("passport", "visa", "passport number", p.number, 2,
+        "the visa foil sits in this passport; class/validity cross-check the stay.");
+      add("passport", "passportGenuinenessLookup", "Passport genuineness lookup",
+        "passport number", p.number, "ignore", 9,
+        "No public government lookup proves a passport genuine — ignored, not chased. MRZ check digits + fresh CBP match carry this instead.", "");
+    }
+    if (present.has("visa")) {
+      ceac("visa", v.applicationId || (docs.ds160 || {}).applicationId);
+      cbp("visa");
+      ask("visa", "passport", "passport number on the visa", v.passportNo || passportNo, 1,
+        "bio page proves the identity the visa was issued to.");
+      ask("visa", "i94", "visa class", v.class, 1,
+        "the I-94, not the visa, controls current stay.");
+      if (["H1B","L1","L1A","L1B","O1","O1A","O1B"].includes(cls))
+        ask("visa", "i797", "visa class / petitioner", v.employer || v.class, 2,
+          "approval notice behind this visa class; receipt unlocks USCIS fetch.");
+    }
+    if (present.has("ead")) {
+      uscis("ead", e.receipt, "I-765");
+      ask("ead", "i765", "EAD category", e.category, 2,
+        "the I-765 receipt notice carries the receipt number for the USCIS fetch.");
+      if (norm(e.category) === "C09") ask("ead", "i485", "category C09", e.category, 1,
+        "a C09 EAD rests on a pending I-485; its receipt unlocks the USCIS fetch.");
+      if (/^C03/.test(norm(e.category))) ask("ead", "i20", "category " + e.category, e.category, 1,
+        "OPT/STEM EAD rests on the I-20 recommendation.");
+      if (norm(e.category) === "C26") { cbp("ead");
+        ask("ead", "i94", "category C26 (H-4)", e.category, 1,
+          "H-4 stay record behind this EAD; fresh CBP comparison follows."); }
+      ask("ead", "passport", "name / A-number on the card", e.aNumber || name, 2,
+        "bio page anchors the identity on the card and unlocks the CBP fetch.");
+      add("ead", "eadGenuinenessLookup", "EAD card genuineness lookup",
+        "card number", e.cardNo || e.aNumber, "ignore", 9,
+        "No public recruiter lookup for EAD cards — ignored. USCIS case status + category/date logic carry this instead.", "");
+    }
+    if (present.has("i797")) {
+      uscis("i797", n.receipt, "petition");
+      ask("i797", "i129", "petitioner", n.employer, 3,
+        "petition copy behind the approval (supporting).");
+      if (cls === "H1B") ask("i797", "lca", "petitioner", n.employer, 3,
+        "certified LCA behind the H-1B petition; its case number is compared with DOL data.");
+      cbp("i797");
+      ask("i797", "i94", "beneficiary / class", n.name || name, 1,
+        "stay record for the approved class; fresh CBP comparison follows.");
+      ask("i797", "passport", "beneficiary name", n.name || name, 2,
+        "bio page anchors beneficiary identity and unlocks the CBP fetch.");
+    }
+    if (present.has("greenCard")) {
+      add("greenCard", "greenCardBack", "Back of the Green Card (MRZ)",
+        "A-number", gc.aNumber, "ask", 1,
+        "Ask for the back now — its MRZ is the second printing of name/DOB/expiry.", "");
+      if (isConditionalCategory(gc.category))
+        ask("greenCard", /C5/.test(norm(gc.category)) ? "i829" : "i751",
+          "conditional category", gc.category, 1,
+          "removal-of-conditions receipt extends this card; receipt unlocks USCIS fetch.");
+      else if (gc.cardExpires && d(gc.cardExpires) && d(gc.cardExpires) < new Date())
+        ask("greenCard", "i90", "expired 10-year card", gc.aNumber, 1,
+          "I-90 receipt extends card validity (status itself does not expire).");
+      uscis("greenCard", gc.receipt, "card case");
+      add("greenCard", "greenCardLookup", "Green Card genuineness lookup",
+        "A-number", gc.aNumber, "ignore", 9,
+        "No public lookup for Form I-551 — ignored. Front/back MRZ agreement carries this; E-Verify is after hire only.", "");
+    }
+    if (present.has("stateId")) {
+      add("stateId", "stateIdBarcode", "State ID barcode (back, PDF417)",
+        "license number", sid.number, "ask", 2,
+        "Scan/paste the back barcode — compared with the printed front fields.", "");
+      ask("stateId", "passport", "name + date of birth on the ID", name && dob ? name : "", 2,
+        "identity anchor: ID name/DOB must agree with the passport, which then unlocks the CBP fetch.");
+      add("stateId", "stateIdLookup", "State ID / DMV record lookup",
+        "license number", sid.number, "ignore", 9,
+        "No lawful recruiter DMV lookup — ignored. Barcode-vs-print agreement carries this instead.", "");
+    }
+    if (present.has("resume")) {
+      const emp = res.employer || c.submittingEmployer || "";
+      ask("resume", "offerLetter", "employer on the resume", emp, 4,
+        "offer letter employer is compared with the petitioner/submitting employer.");
+      ask("resume", "paystub", "employer on the resume", emp, 4,
+        "redacted paystub employer/date support the employment chain (amounts never recorded).");
+      ask("resume", "passport", "candidate name", res.name || name, 2,
+        "identity anchor that unlocks the CBP fetch.");
+    }
+    if (present.has("freshI94")) {
+      ask("freshI94", "i94", "admission number", fr.admissionNo, 1,
+        "the submitted copy is compared field-by-field with this fresh record.");
+      ask("freshI94", "passport", "passport number on the fresh record", fr.passportNo, 1,
+        "bio page must match the passport the government record was fetched with.");
+    }
+    if (present.has("citizenDoc") || present.has("passportCard"))
+      add(present.has("passportCard") ? "passportCard" : "citizenDoc",
+        "citizenLookup", "Citizenship record lookup", "document number",
+        uc.number || uc.certificateNo || p.number, "ignore", 9,
+        "No staffing lookup for citizenship documents — ignored. The document itself, cross-checked, is the evidence; I-9 is after hire.", "");
+    // Connecting documents: each receipt/ID fetches its government status,
+    // and each one points at the document behind it.
+    for (const k of ["i129","i140","i485","i765","i131","i539","i90","i751","i829"]) {
+      if (!present.has(k)) continue;
+      uscis(k, (docs[k] || {}).receipt, CONNECTING_LABELS[k]);
+      if (k === "i129" && cls === "H1B")
+        ask("i129", "lca", "petitioner", (docs.i129 || {}).employer, 3,
+          "certified LCA behind this petition.");
+      if (k === "i485") ask("i485", "ead", "pending I-485", (docs.i485 || {}).receipt, 3,
+        "C09 EAD, if issued, rests on this application.");
+      if (k === "i765") ask("i765", "ead", "I-765 receipt", (docs.i765 || {}).receipt, 2,
+        "the card produced from this application.");
+    }
+    if (present.has("ds160")) ceac("ds160", (docs.ds160 || {}).applicationId);
+    if (present.has("i20")) {
+      ask("i20", "ead", "OPT/STEM recommendation", (docs.i20 || {}).sevisId || name, 2,
+        "EAD card issued from this recommendation.");
+      add("i20", "sevisLookup", "SEVIS record lookup", "SEVIS ID",
+        (docs.i20 || {}).sevisId, "ignore", 9,
+        "SEVIS is not a public lookup — ignored. DSO confirmation document in the pack carries this; never log in as the student.", "");
+    }
+    if (present.has("lca"))
+      add("lca", "lcaDisclosure", "DOL LCA disclosure comparison", "LCA case number",
+        (docs.lca || {}).caseNumber, "government", 3,
+        "Compare employer/worksite/wage level/validity with the petition; DOL disclosure data is public.", OFFICIAL.lca);
+    if (present.has("socialSecurity"))
+      add("socialSecurity", "ssnLookup", "SSN verification lookup", "SSN",
+        (docs.socialSecurity || {}).name, "ignore", 9,
+        "SSN verification is employer-after-hire only (E-Verify/SSNVS) — ignored pre-submission. Legend wording only; the number is never recorded.", "");
+    for (const k of ["offerLetter","paystub","w2"])
+      if (present.has(k))
+        ask(k, "i797", "employer", (docs[k] || {}).employer, 3,
+          "petitioner on the approval must agree with this employer, or the timeline must explain it.");
+    if (present.has("travelHistory")) cbp("travelHistory");
+
+    const rank = { "fetchable-now": 0, "ask-now": 1, "needs-read": 2, "in-pack": 3, "ignore": 4 };
+    items.sort((a, b) => rank[a.status] - rank[b.status] || a.priority - b.priority);
+    const count = s => items.filter(x => x.status === s).length;
+    const fetchOrder = items.filter(x => ["fetchable-now","ask-now","needs-read"].includes(x.status));
+    return { items, fetchOrder,
+      given: [...present].map(t => ({ type: t, label: label(t) })),
+      counts: { fetchableNow: count("fetchable-now"), askNow: count("ask-now"),
+        needsRead: count("needs-read"), inPack: count("in-pack"), ignored: count("ignore") },
+      nextFetch: fetchOrder[0] || null,
+      note: "One given document fetches the rest: every identifier read from it opens its related government record or companion document, fetched in this order as early as possible. Routes that cannot be fetched lawfully are ignored, not chased, and never block the others. Fetching is a guided official-site check or asking for the copy — no scraping, no login as the candidate." };
   }
 
   // ---- Text extraction. Fields are never copied from one document to another:
@@ -2936,6 +3167,12 @@
           ...(a.alternatives.length
             ? a.alternatives.map(x => `  - Alternative: ${x.doc}. Proves: ${x.proves}. Limits: ${x.limits}. Effect: ${x.effect}.${x.url ? " Official: " + x.url : ""}`)
             : ["  - No substitute. This document/evidence is required."])])] : []),
+      "", "## One document fetches the rest (related-document fetch chain)",
+      ...((result.relatedFetch || relatedFetchChain(docs)).items.length
+        ? (result.relatedFetch || relatedFetchChain(docs)).items.map(x =>
+            `- [${x.status.toUpperCase()}] From ${x.fromLabel} via ${x.via}${x.identifier ? " (" + x.identifier + ")" : ""} → ${x.targetLabel}: ${x.action}${x.url ? " Official: " + x.url : ""}`)
+        : ["- No document given yet — drop one document and its related fetches appear here."]),
+      "- " + (result.relatedFetch || relatedFetchChain(docs)).note,
       "", "## Document chain (next official checks, no scraping)",
       ...(result.chain || documentChain(docs, dateStr)).map(st =>
         `- [${st.status.toUpperCase()}] From ${st.from}${st.identifier ? " (" + st.identifier + ")" : ""}: ${st.action}` +
@@ -2978,6 +3215,9 @@
         confidence: x.confidence, sha256: x.sha256 || "" })),
       findings: result.findings.map(f => ({ sev: f.sev, area: f.area,
         msg: scrubIdentifiers(f.msg, docs) })),
+      relatedFetch: (result.relatedFetch || relatedFetchChain(docs)).items.map(x => ({
+        from: x.from, target: x.target, targetLabel: x.targetLabel, via: x.via,
+        identifier: x.identifier, source: x.source, status: x.status, priority: x.priority })),
       missing: (intake.missing || []).map(x => x.label),
       recommended: (intake.recommended || []).map(x => x.label),
       packetSha256: (packet.match(/Packet SHA-256: ([a-f0-9]{64})/) || [])[1] || sha256Hex(packet)
@@ -2990,6 +3230,9 @@
   function missingRequest(docs, intake) {
     intake = intake || {};
     const items = [...(intake.missing || []), ...(intake.recommended || [])].map(x => x.label);
+    for (const x of relatedFetchChain(docs).items)
+      if (x.status === "ask-now" && !items.some(y => y.toLowerCase().includes(x.targetLabel.toLowerCase().split(" (")[0])))
+        items.push(x.targetLabel + " (unlocked by the " + x.fromLabel + " already supplied)");
     const name = oneLine((docs.candidate || {}).name) || "candidate";
     if (!items.length) return `No missing documents for ${name}. Nothing to request.`;
     return [`Hi, for the client submission we still need the following for ${name}:`,
@@ -3324,7 +3567,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, parseGovPaste, batchCsv, batchCounts };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, parseGovPaste, batchCsv, batchCounts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
