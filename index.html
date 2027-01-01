@@ -122,26 +122,26 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .scan-pct{font-weight:800;font-size:24px;color:var(--teal,#0b7a6e);font-variant-numeric:tabular-nums}
 .scan-count{font-size:13px;font-weight:700;color:var(--mut)}
 .scanbar{height:10px;border-radius:99px;background:rgba(120,140,170,.22);overflow:hidden;margin:10px 0}
-.scanbar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--teal,#0b7a6e),#19a58f);transition:width .35s ease}
+.scanbar i{display:block;height:100%;width:0;border-radius:99px;background:var(--teal,#0b7a6e);transition:width .35s ease}
 .scan-stage{display:grid;grid-template-columns:minmax(190px,300px) 1fr;gap:16px;align-items:center;margin:10px 0}
 @media(max-width:640px){.scan-stage{grid-template-columns:1fr}}
-.scandoc{position:relative;height:150px;border:1px solid var(--line,#d7e0ec);border-radius:12px;overflow:hidden;background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(238,244,250,.96));box-shadow:inset 0 0 0 1px rgba(120,140,170,.15),0 8px 20px rgba(10,35,66,.10)}
-@media(prefers-color-scheme:dark){.scandoc{background:linear-gradient(180deg,#122a44,#0c1d33)}}
-.scandoc:before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(11,122,110,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(11,122,110,.07) 1px,transparent 1px);background-size:22px 22px}
+.scandoc{position:relative;height:150px;border:1px solid var(--line,#d7e0ec);border-radius:12px;overflow:hidden;background:#f4f8fc;box-shadow:inset 0 0 0 1px rgba(120,140,170,.15),0 8px 20px rgba(10,35,66,.10)}
+@media(prefers-color-scheme:dark){.scandoc{background:#0c1d33}}
+.scandoc:before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px rgba(11,122,110,.08)}
 .scandoc .corner{position:absolute;width:22px;height:22px;border:3px solid var(--teal,#0b7a6e);z-index:3}
 .scandoc .corner.tl{top:8px;left:8px;border-right:0;border-bottom:0;border-radius:8px 0 0 0}
 .scandoc .corner.tr{top:8px;right:8px;border-left:0;border-bottom:0;border-radius:0 8px 0 0}
 .scandoc .corner.bl{bottom:8px;left:8px;border-right:0;border-top:0;border-radius:0 0 0 8px}
 .scandoc .corner.br{bottom:8px;right:8px;border-left:0;border-top:0;border-radius:0 0 8px 0}
-.scandoc .photo{position:absolute;top:24px;left:24px;width:52px;height:64px;border-radius:8px;background:linear-gradient(160deg,rgba(11,122,110,.30),rgba(199,154,43,.30));border:1px solid rgba(120,140,170,.45)}
+.scandoc .photo{position:absolute;top:24px;left:24px;width:52px;height:64px;border-radius:8px;background:rgba(11,122,110,.22);border:1px solid rgba(120,140,170,.45)}
 .scandoc .photo:after{content:"";position:absolute;left:50%;top:15px;width:20px;height:20px;border-radius:50%;background:rgba(10,35,66,.35);transform:translateX(-50%);box-shadow:0 25px 0 7px rgba(10,35,66,.22)}
 .scandoc .lines{position:absolute;top:28px;left:92px;right:24px;display:grid;gap:10px}
 .scandoc .lines i{display:block;height:8px;border-radius:99px;background:rgba(90,115,145,.38)}
 .scandoc .lines i:nth-child(2){width:78%}.scandoc .lines i:nth-child(3){width:88%}.scandoc .lines i:nth-child(4){width:62%}
 .scandoc .mrz{position:absolute;left:24px;right:24px;bottom:22px;display:grid;gap:6px}
-.scandoc .mrz i{display:block;height:7px;border-radius:99px;background:repeating-linear-gradient(90deg,rgba(10,35,66,.55) 0 7px,transparent 7px 12px)}
+.scandoc .mrz i{display:block;height:7px;border-radius:99px;background:rgba(10,35,66,.45)}
 .scandoc .seal{position:absolute;right:24px;bottom:48px;width:38px;height:38px;border-radius:50%;border:3px double rgba(199,154,43,.75)}
-.scandoc .beam{position:absolute;left:0;right:0;top:-18px;height:18px;z-index:2;background:linear-gradient(180deg,transparent,rgba(11,122,110,.55),#19d3b4,rgba(11,122,110,.55),transparent);box-shadow:0 0 22px 8px rgba(11,122,110,.45)}
+.scandoc .beam{position:absolute;left:0;right:0;top:-18px;height:18px;z-index:2;background:rgba(11,122,110,.55);border-top:2px solid #19d3b4;border-bottom:2px solid #19d3b4;box-shadow:0 0 22px 8px rgba(11,122,110,.45)}
 .scanpanel.running .beam{animation:scanbeam 1.7s ease-in-out infinite alternate}
 @keyframes scanbeam{from{top:-18px}to{top:150px}}
 .scan-stamp{position:absolute;z-index:4;right:18px;top:52px;padding:7px 12px;border:3px solid currentColor;border-radius:8px;font-weight:900;letter-spacing:.06em;transform:rotate(-8deg);background:rgba(255,255,255,.82)}
