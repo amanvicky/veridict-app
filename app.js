@@ -272,6 +272,17 @@
     const who = [docs.candidate.name,
       intake ? intake.detectedClass : (docs.visa.class || docs.i94.class || "")]
       .filter(x => x && x !== "Not detected").join(" · ");
+    // Simple direct answer first: Real / Fake-Wrong / Not proven yet.
+    const SIMPLE = {
+      ready: ["\u2713 REAL \u2014 submit", "Documents agree and required government evidence matches."],
+      hold: ["\u2715 FAKE / WRONG \u2014 do not submit", "Fake signs or a material problem found. Reasons are in the report."],
+      review: ["? NOT PROVEN YET \u2014 do not submit yet", "No fake proof, but proof is incomplete. Finish the item below, then it re-runs itself."]
+    };
+    const sv = $("simpleVerdict");
+    if (sv) { sv.className = "simple-verdict " + result.verdict;
+      sv.innerHTML = "<b>" + esc(SIMPLE[result.verdict][0]) + "</b><small>" +
+        esc((result.conclusion && result.conclusion.detail) || SIMPLE[result.verdict][1]) + "</small>"; }
+    const srb = $("simpleReportBtn"); if (srb) srb.disabled = false;
     v.innerHTML = esc((result.conclusion && result.conclusion.label) || VERDICT_TEXT[result.verdict][0]) +
       (who ? " · " + esc(who) : "") +
       "<small>" + esc((result.conclusion && result.conclusion.detail) || VERDICT_TEXT[result.verdict][1]) + "</small>";
@@ -896,7 +907,7 @@
     // Wipe every rendered candidate trace, not just the form: the gov
     // section sits outside the result card and its copy chips carry
     // passport/receipt values for the previous candidate.
-    for (const id of ["received","verdict","summaryOut","completeOut","orderOut","detailTabsOut",
+    for (const id of ["received","verdict","simpleVerdict","summaryOut","completeOut","orderOut","detailTabsOut",
       "genuinenessOut","fetchOut","bgOut","missingOut","alternativesOut","chainOut","chainGraphOut",
       "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg"]) { const el = $(id); if (el) el.innerHTML = ""; }
     govCopyValues = []; for (const k of Object.keys(govQueue)) delete govQueue[k];
@@ -904,13 +915,15 @@
     try { renderGovFlow(collect()); } catch {}
     try { renderChecklist(); } catch {}
     $("resultCard").hidden = true;
-    for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
+    for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn","simpleReportBtn"]) { const el = $(id); if (el) el.disabled = true; }
     $("packetHint").textContent = "Run a check first. Packet carries the verdict, evidence, and a SHA-256 hash.";
     $("status").textContent = "Candidate cleared from this page. Checker, vendor and options were kept.";
     scanReset();
     $("step1").scrollIntoView({ block: "start" });
   }
   const clearBtn = $("clearBtn"); if (clearBtn) clearBtn.addEventListener("click", clearCandidate);
+  const simpleReportBtn = $("simpleReportBtn");
+  if (simpleReportBtn) simpleReportBtn.addEventListener("click", () => $("packetBtn").click()); // 4 · Report
   $("consent").addEventListener("change", () => {
     if ($("consent").checked && pendingFiles) {
       const files = pendingFiles; pendingFiles = null; processFiles(files);

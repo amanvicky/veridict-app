@@ -268,6 +268,22 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 @media(prefers-color-scheme:dark){.price b{color:#fff}}
 .price span{display:block;color:var(--mut);font-size:14px}
 @media(max-width:640px){.price-row{grid-template-columns:1fr}}
+
+/* simple flow: drop -> live process -> real/fake -> report */
+.simple-hero{padding:22px 0 0}
+.simple-hero h1{font-size:34px}
+.steps.four li{min-width:120px}
+.dropzone{padding:52px 18px}
+.dropzone b{font-size:26px}
+.simple-verdict{border-radius:14px;padding:22px;margin:6px 0 14px;text-align:center;border:2px solid var(--line)}
+.simple-verdict b{display:block;font-size:34px;line-height:1.15;letter-spacing:.01em}
+.simple-verdict small{display:block;margin-top:8px;font-size:15px;color:var(--mut)}
+.simple-verdict.ready{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
+.simple-verdict.hold{background:var(--holdbg);border-color:var(--hold);color:var(--hold)}
+.simple-verdict.review{background:var(--revbg);border-color:var(--rev);color:var(--rev)}
+.simple-actions{justify-content:center;margin:0 0 14px}
+.simple-actions button{font-size:17px;padding:13px 22px}
+@media(max-width:640px){.simple-hero h1{font-size:27px}.simple-verdict b{font-size:26px}}
 </style>
 </head>
 <body>
@@ -289,45 +305,23 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 
 <main class="wrap" id="main">
 
-<section class="hero">
-  <div>
-    <p class="eyebrow">Candidate document check · US staffing</p>
-    <h1>The I-94 said <span class="hl">2028</span>.<br>CBP said <span class="hl">2026</span>.</h1>
-    <p class="sub">One edited date can cost the mandate — and the agency's name. Drop the candidate pack and get one final conclusion: <b>RIGHT, WRONG, or INSUFFICIENT EVIDENCE</b>, with a per-document genuineness score for every given document and every reason, before the client sees it.</p>
-    <div class="cta-row">
-      <a class="cta-main" href="#step1">Drop documents — free to check</a>
-      <a class="cta-ghost" href="#how">See how it works</a>
-    </div>
-    <div class="trust-line">
-      <span><b>Nothing uploads</b> — read on this device</span>
-      <span><b>No account</b></span>
-      <span><b>Free single check</b> · no card</span><span>Work visa · Green Card · US citizen</span>
-    </div>
-  </div>
-  <div class="preview" aria-label="Illustrative verdict">
-    <div class="pv-head"><span>Illustrative verdict</span><span>H-1B pack</span></div>
-    <div class="pv-verdict"><b>FINAL CONCLUSION: WRONG — do not submit</b><small>Submitted I-94 disagrees with fresh CBP record. Get the original, then re-run.</small></div>
-    <div class="pv-counts"><span class="h">2 hold</span><span class="r">4 review</span><span class="o">11 passed</span></div>
-    <div class="pv-reason"><b>!</b> Submitted I-94 admit-until <b>2028</b> — fresh CBP record <b>2026</b>. Dates do not match.</div>
-    <div class="pv-reason"><b>!</b> PDF editor trace found. Ask for the original file.</div>
-    <div class="pv-hash">Client packet · SHA-256 hash matches audit log · checker + vendor + date</div>
-  </div>
+<section class="hero simple-hero">
+  <p class="eyebrow">Veridict it before the client sees it</p>
+  <h1>Drop files. Watch it verify.<br>Get Real, Fake, or Not proven yet.</h1>
+  <p class="sub">The process starts itself — reading, forensics, cross-checks and government evidence, live on this device. Nothing uploads, nothing to fill. Then one answer and one report.</p>
+  <ol class="steps four"><li><b>1 · Drop files</b>Whatever the candidate sent</li><li><b>2 · Live process</b>Watch each stage run</li><li><b>3 · Real or fake</b>One direct answer</li><li><b>4 · Report</b>Download for the client</li></ol>
 </section>
 
-<ol class="steps"><li><b>1 · Drop</b>Whatever the candidate sent</li><li><b>2 · Verify</b>Complete verification, end to end</li><li><b>3 · Conclusion</b>Right, wrong, or insufficient evidence</li></ol>
-
-<div class="proof" aria-label="What Veridict checks">
-  <div><b>28</b><span>document types classified — passport to LCA</span></div>
   <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
   <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>146 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+  <div><b>147 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
 </div>
 
 
 
 <section class="card" id="step1">
-  <p class="step">Step 1 · Documents</p>
-  <h2>Documents</h2>
+  <p class="step">1 · Drop files</p>
+  <h2>Drop the candidate files</h2>
   <div class="attest">
     <label class="consent">
       <input type="checkbox" id="consent">
@@ -336,14 +330,14 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   </div>
   <div class="dropzone" id="drop" tabindex="0" role="button"
        aria-label="Drop all candidate documents here, or press Enter to choose files">
-    <b>Drop documents here</b>
+    <b>Drop files here — process starts itself</b>
     <span class="small">or click · <b>up to 25 files in one go</b> · max 25 MB each · 75 MB total</span>
     <span class="small">PDF, JPG, PNG, WEBP, HEIC, TXT · read on this device · drop anywhere on this page, or paste a screenshot/text</span>
     <input type="file" id="files" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.txt,.md" hidden>
   </div>
   <p class="small" id="status" role="status" aria-live="polite">No files yet.</p>
   <div class="scanpanel" id="scanPanel" hidden>
-    <div class="scan-head"><b>Verifying — live sequence</b><span class="scan-pct" id="scanPct">0%</span></div>
+    <div class="scan-head"><b>2 · Verifying live — watch each stage</b><span class="scan-pct" id="scanPct">0%</span></div>
     <div class="scanbar" role="progressbar" aria-label="Verification progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="scanBar"><i id="scanFill"></i></div>
     <div class="scandoc" aria-hidden="true"><div class="beam"></div></div>
     <p class="scan-now" id="scanNow" role="status" aria-live="polite">Waiting for documents.</p>
@@ -386,11 +380,14 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 </section>
 
 <section class="card" id="resultCard" hidden>
-  <p class="step">Step 2 · Final conclusion</p>
+  <p class="step">3 · Real or fake?</p>
+  <div class="simple-verdict review" id="simpleVerdict" role="status" aria-live="polite"><b>Waiting for files</b><small>Drop files above — the answer appears here.</small></div>
+  <div class="row noprint simple-actions"><button type="button" class="primary" id="simpleReportBtn" disabled>4 · Download report</button><a href="#step3">Government check</a><a href="#detailWrap">Full detail</a></div>
   <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
   <div class="counts" id="summaryOut" aria-live="polite"></div>
 
 
+  <details id="detailWrap"><summary>Full detail — stages, scores, chain, evidence and reasons</summary>
   <div id="completeOut"></div>
   <div id="orderOut"></div>
   <div id="detailTabsOut"></div>
@@ -417,6 +414,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <details>
     <summary>Expiry timeline</summary>
     <div class="scrollx"><table id="timeline"></table></div>
+  </details>
   </details>
 </section>
 
@@ -610,7 +608,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 
 <section class="section" id="how">
   <p class="eyebrow">How it works</p>
-  <h2>Drop. Verdict. Packet.</h2>
+  <h2>Drop files → live process → Real/Fake → report.</h2>
   <p class="lede">No forms at all. Drop the files anywhere, read the verdict, send the packet. Every field fills itself from the documents; typing exists only to correct a misread scan — fields are never guessed.</p>
   <div class="grid3">
     <div class="feat"><div class="num">1</div><h3>Drop the pack</h3><p>Passport, visa, I-94, I-797, EAD, Green Card, state ID, resume — classified and read on this device.</p></div>
@@ -675,7 +673,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 146 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 147 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -696,7 +694,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>146 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>147 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
     <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>
