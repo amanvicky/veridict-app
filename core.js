@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
-// Veridict core v3.2.0 — document verification for one recruiter, before client submission.
+// Veridict core v3.2.0 — document verification for one recruiter, before you rely on them.
 // Trust nobody: assume a document may be fake or unauthorized until independent
 // traces agree. Documents supplied for verification are the consent to verify;
 // the only attestation is the recruiter's, recorded on the packet/audit log.
@@ -878,9 +878,9 @@
     if (!s) return "";
     s = String(s).trim();
     if (/^d\s*\/\s*s$/i.test(s)) return "D/S";
-    let m = s.match(/(\d{4})-(\d{2})-(\d{2})/);
-    if (m) return d(m[0]) ? m[0] : "";
-    m = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    let m = s.match(/(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+    if (m) { const iso = `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`; return d(iso) ? iso : ""; }
+    m = s.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
     if (m) {
       let a = +m[1], b = +m[2];
       if (a > 12 && b <= 12) [a, b] = [b, a];
@@ -903,6 +903,21 @@
     if (m) {
       const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[1].slice(0, 3).toLowerCase()) / 3 + 1;
       const iso = `${m[3]}-${String(mo).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+      return d(iso) ? iso : "";
+    }
+    // Two-digit years only with a month name (unambiguous order):
+    // 30-Sep-28 / Sep 30, 28. Pivot 70: 70-99 = 19xx, 00-69 = 20xx.
+    const yy = y => (+y >= 70 ? 1900 + +y : 2000 + +y);
+    m = s.match(/(\d{1,2})[\s\-](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s\-,]+(\d{2})\b/i);
+    if (m) {
+      const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[2].slice(0, 3).toLowerCase()) / 3 + 1;
+      const iso = `${yy(m[3])}-${String(mo).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+      return d(iso) ? iso : "";
+    }
+    m = s.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(\d{2})\b/i);
+    if (m) {
+      const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[1].slice(0, 3).toLowerCase()) / 3 + 1;
+      const iso = `${yy(m[3])}-${String(mo).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
       return d(iso) ? iso : "";
     }
     return "";
@@ -1082,7 +1097,7 @@
     const weak = (docs.fileFindings || []).filter(f => f.sev === "review" &&
       /editor|incremental|re-?saved|replaced|clone|noise|sharpness|resampl|metadata|font|invisible|layer|annotation/i.test(f.msg));
     if (weak.length >= 3)
-      add("review", "Tamper accuracy", `${weak.length} independent tamper signals in this pack (${weak.slice(0, 3).map(f => f.area).join(", ")}…). One signal is common after scanning; several together need the first-save originals before submission.`);
+      add("review", "Tamper accuracy", `${weak.length} independent tamper signals in this pack (${weak.slice(0, 3).map(f => f.area).join(", ")}…). One signal is common after scanning; several together need the first-save originals before verification can complete.`);
     // Timeline logic across documents.
     const T = (label, s) => ({ label, dt: d(s), s });
     const seq = [T("passport issue", p.issueDate), T("visa issue", v.issueDate),
@@ -1125,7 +1140,7 @@
     // involvement is provoked; the recruiter attests they received the pack
     // for this submission. `consent` is kept as a legacy alias.
     if (!(docs.recruiterAttested ?? docs.consent))
-      F.push({ sev: "hold", area: "Attestation", msg: "Recruiter attestation is not recorded. Tick that these documents were received for verification for this submission." });
+      F.push({ sev: "hold", area: "Attestation", msg: "Recruiter attestation is not recorded. Tick that these documents were received for verification." });
 
     // Completeness: ready must mean the standard set for this basis is present.
     const missing = (label, hint) => F.push({ sev: "review", area: "Missing", msg: `${label} ${hint}` });
@@ -1177,7 +1192,7 @@
       if (clsK === "H4" && !e.validTo)
         missing("H-4 EAD card", "is required before an H-4 candidate can work.");
       if (clsK === "O3")
-        F.push({ sev: "hold", area: "Status class", msg: "! O-3 dependents cannot work in the US. Do not submit for a job." });
+        F.push({ sev: "hold", area: "Status class", msg: "! O-3 dependents cannot work in the US. This class does not authorize work." });
     }
     F.push({ sev: "ok", area: "Work authorization", msg: workAuth.label + "." });
 
@@ -1197,7 +1212,7 @@
         sev: overlap ? "review" : "hold", area: "Name",
         msg: overlap
           ? `Name on ${doc} is "${nm}", candidate name is "${c.name}". Confirm middle name / spelling order with the candidate.`
-          : `Name on ${doc} is "${nm}", which shares no part with candidate name "${c.name}". Do not submit.`
+          : `Name on ${doc} is "${nm}", which shares no part with candidate name "${c.name}". Verification failed.`
       });
     }
     if (names.length > 1 && base.length && names.every(x => {
@@ -1286,7 +1301,7 @@
       }
       if (cardExp && cardExp < today) {
         if (conditional && !gcExtensionEvidence(docs))
-          F.push({ sev: "hold", area: "Green Card", msg: `Conditional Green Card expired ${gc.cardExpires} with no I-751/I-829 extension receipt in the set. Conditional status itself is at risk; do not submit until removal-of-conditions evidence is seen.` });
+          F.push({ sev: "hold", area: "Green Card", msg: `Conditional Green Card expired ${gc.cardExpires} with no I-751/I-829 extension receipt in the set. Conditional status itself is at risk; verification cannot pass until removal-of-conditions evidence is seen.` });
         else if (conditional)
           F.push({ sev: "review", area: "Green Card", msg: `Conditional card date passed ${gc.cardExpires}; extension receipt recorded. Confirm it is unexpired and keep it with the packet.` });
         else if (gcExtensionEvidence(docs))
@@ -1381,15 +1396,15 @@
       F.push({ sev: "hold", area: "EAD", msg: "! EAD valid-from is after valid-to. Internally impossible." });
     // Classes that cannot simply be submitted for a job.
     if (["B1", "B2", "B1B2", "B"].includes(clsK))
-      F.push({ sev: "hold", area: "Status class", msg: `! Class ${cls} is visitor status and does not authorize employment. Do not submit for a job.` });
+      F.push({ sev: "hold", area: "Status class", msg: `! Class ${cls} is visitor status and does not authorize employment. This class does not authorize work.` });
     if (clsK === "F2")
-      F.push({ sev: "hold", area: "Status class", msg: "! F-2 dependents cannot work in the US. Do not submit for a job." });
+      F.push({ sev: "hold", area: "Status class", msg: "! F-2 dependents cannot work in the US. This class does not authorize work." });
     if (clsK === "H4" && !e.validTo)
       F.push({ sev: "review", area: "Status class", msg: "H-4 alone does not authorize work; an H-4 EAD (category C26) is required. Ask for the EAD card." });
     if (clsK === "L2" || clsK === "L2S")
       F.push({ sev: "review", area: "Status class", msg: "L-2 spouse work authorization is incident to status only with an unexpired I-94 showing L-2S. Confirm the class printed on the I-94." });
     if (clsK === "TD")
-      F.push({ sev: "hold", area: "Status class", msg: "! TD dependents cannot work in the US. Do not submit for a job." });
+      F.push({ sev: "hold", area: "Status class", msg: "! TD dependents cannot work in the US. This class does not authorize work." });
     // EAD category must fit the status class.
     const cat = normalizeCategory(e.category);
     if (e.category && !cat)
@@ -1543,11 +1558,11 @@
     } else if (!isGC && !isCitizen && admit && admit < today) {
       F.push(extensionCovers
         ? { sev: "review", area: "Expiry", msg: `I-94 admit-until ${admitStr} has passed, but the I-797 runs to ${n.validTo}. Confirm the extension I-94 attached to the approval notice before submitting.` }
-        : { sev: "hold", area: "Expiry", msg: `Admit-until ${admitStr} is in the past and no covering extension is in the set. Do not submit until status is resolved.` });
+        : { sev: "hold", area: "Expiry", msg: `Admit-until ${admitStr} is in the past and no covering extension is in the set. Verification failed until status is resolved.` });
     } else if (!isGC && !isCitizen && admit && assignEnd && admit < assignEnd) {
       F.push(extensionCovers
         ? { sev: "review", area: "Expiry", msg: `I-94 stay ends ${admitStr}, before assignment end ${c.assignmentEnd}, but the I-797 runs to ${n.validTo}. Attach the extension evidence to the packet.` }
-        : { sev: "hold", area: "Expiry", msg: `Authorized stay ends ${admitStr}, before assignment end ${c.assignmentEnd}. Extension evidence is needed before submission.` });
+        : { sev: "hold", area: "Expiry", msg: `Authorized stay ends ${admitStr}, before assignment end ${c.assignmentEnd}. Extension evidence is needed before verification can complete.` });
     } else if (!isGC && !isCitizen && admit && days(today, admit) < 90) {
       F.push({ sev: "review", area: "Expiry", msg: `Authorized stay ends in ${days(today, admit)} days (${admitStr}). Tell the client the extension timeline now, not later.` });
     }
@@ -1562,7 +1577,7 @@
       F.push({ sev: "review", area: "EAD", msg: `EAD ends ${e.validTo}, before assignment end ${c.assignmentEnd}. Confirm renewal / auto-extension eligibility for category ${cat || "on the card"} and tell the client the timeline.` });
     const passExp = d(p.expiry);
     if (passExp && passExp < today && !isGC && !isCitizen)
-      F.push({ sev: "hold", area: "Passport", msg: `Passport expired ${p.expiry}. A renewed passport is needed before submission.` });
+      F.push({ sev: "hold", area: "Passport", msg: `Passport expired ${p.expiry}. A renewed passport is needed before verification can complete.` });
     else if (passExp && passExp >= today && days(today, passExp) < 180 && !isGC)
       F.push({ sev: "review", area: "Passport", msg: `Passport expires in ${days(today, passExp)} days (${p.expiry}). Short passport validity can shorten admission.` });
     if (v.expiry && admit && d(v.expiry) && d(v.expiry) < admit)
@@ -1574,7 +1589,7 @@
     if (gov.uscisStatus) {
       const s = gov.uscisStatus.toLowerCase();
       if (/denied|revoked|rejected|terminated/.test(s))
-        F.push({ sev: "hold", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}". Do not submit.` });
+        F.push({ sev: "hold", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}". Verification failed.` });
       else if (/request for evidence|rfe|pending|received|in process|review|fingerprint|interview/.test(s))
         F.push({ sev: "review", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}" — not an approval yet. Tell the client it is pending.` });
       else if (/approved|card (was )?(produced|mailed|delivered)|welcome notice/.test(s))
@@ -1588,7 +1603,7 @@
         const foilLive = d(v.expiry) && d(v.expiry) >= today;
         F.push(foilLive
           ? { sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}", but an unexpired visa foil is in the set. Confirm the foil is the later issuance.` }
-          : { sev: "hold", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" and no unexpired visa foil proves a later issuance. Do not submit.` });
+          : { sev: "hold", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" and no unexpired visa foil proves a later issuance. Verification failed.` });
       }
       else if (/issued/.test(s)) F.push({ sev: "ok", area: "CEAC", msg: "CEAC visa status recorded: Issued. This covers the visa application, not current stay." });
       else F.push({ sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" — not an issuance. Verify on the CEAC site.` });
@@ -1635,15 +1650,15 @@
     const F = (result && result.findings) || [];
     const reasons = sev => F.filter(f => f.sev === sev).slice(0, 3).map(f => f.area + ": " + f.msg);
     if (v === "ready") return { code: "right", verdict: v,
-      label: "FINAL CONCLUSION: RIGHT — submit",
+      label: "FINAL CONCLUSION: RIGHT — documents verified",
       detail: "Documents agree with each other and the required government evidence matches. Submit. (Submission conclusion from the evidence checked, not a government guarantee.)",
       reasons: reasons("ok") };
     if (v === "hold") return { code: "wrong", verdict: v,
-      label: "FINAL CONCLUSION: WRONG — do not submit",
-      detail: "A material problem was found: contradiction, expired status, denial, or mismatch against government evidence. Do not submit; get fresh/original copies and re-run.",
+      label: "FINAL CONCLUSION: WRONG — verification failed",
+      detail: "A material problem was found: contradiction, expired status, denial, or mismatch against government evidence. Verification failed; get fresh/original copies and re-run.",
       reasons: reasons("hold") };
     return { code: "insufficient-evidence", verdict: "review",
-      label: "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — do not submit yet",
+      label: "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — verification incomplete",
       detail: "Cannot conclude right or wrong yet. Something is missing, unreadable by OCR, or government evidence (fresh CBP / USCIS / CEAC) is not recorded. Complete the items below, then re-run for a right/wrong conclusion.",
       reasons: reasons("review") };
   }
@@ -1658,7 +1673,7 @@
     return {
       confirmed: pick("ok"),
       unconfirmed: [...pick("hold"), ...pick("review")],
-      genuineness: "Document genuineness is NOT confirmed from copies alone. Confirmed means only: fields agree across documents, no editor/forgery trace was found, and recorded government evidence matches. Unconfirmed items must be resolved before submission."
+      genuineness: "Document genuineness is NOT confirmed from copies alone. Confirmed means only: fields agree across documents, no editor/forgery trace was found, and recorded government evidence matches. Unconfirmed items must be resolved before verification can complete."
     };
   }
 
@@ -1821,7 +1836,7 @@
           state: govState, detail: govDetail }
       ];
       const weakest = [...methods].sort((a, b) => a.score / a.max - b.score / b.max)[0];
-      const nextAction = govState === "fail" ? "Do not submit this document; get a fresh/original copy and re-run."
+      const nextAction = govState === "fail" ? "Verification failed for this document; get a fresh/original copy and re-run."
         : weakest.id === "gov" ? "Record the government check for this document (Step 3) — that is what can lift it."
         : weakest.id === "content" || weakest.id === "internal" ? "Send a clearer scan (front and back for cards) so fields can be read and compared."
         : weakest.id === "file" ? "Ask for the original/first-save file and compare."
@@ -1881,7 +1896,7 @@
       complete: done === stages.length,
       nextAction: !nextStage ? "Complete. Submit with the packet."
         : nextStage.id === "packet" ? "Download the client packet / audit log below."
-        : nextStage.id === "gov" && nextStage.state === "failed" ? "Government evidence is adverse/mismatched — do not submit; resolve it with the original/fresh record, then re-run."
+        : nextStage.id === "gov" && nextStage.state === "failed" ? "Government evidence is adverse/mismatched — verification failed; resolve it with the original/fresh record, then re-run."
         : nextStage.id === "gov" ? "Do the highlighted official-site check in Step 3, paste the result back — Veridict concludes automatically."
         : "Resolve: " + nextStage.label + " — see reasons below, then re-run.",
       humanStep: "Government sites require a human (CAPTCHA, no public CBP/CEAC API), so Veridict cannot log in or scrape them. Everything else — OCR, forensics, cross-checks, chain, comparison, conclusion, packet — is done by Veridict itself." };
@@ -2967,6 +2982,22 @@
     set(out.stateId, "name", grab(/(?:state id name|license name|licence name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "state ID name");
     set(out.stateId, "expiry", dateAfter(["license expiry", "licence expiry", "state id expiry", "4b exp"]), "state ID expiry");
     set(out.stateId, "number", grab(/(?:lic#?|license\s*(?:no\.?|number)|state id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i), "state ID number");
+    // Generic labels in a single-document paste: "Expiry:" beside a
+    // passport number is the passport expiry; "Country of Citizenship"
+    // is the CBP issuing-country value; "Valid from X to Y" is a range.
+    if (!out.passport.expiry && out.passport.number && !/visa|ead|green card|driver|license|licence/i.test(t))
+      set(out.passport, "expiry", dateAfter(["expiry", "expiration", "expires"]), "passport expiry");
+    const country = grab(/(?:country of citizenship|country of issuance|issuing country|nationality)\s*[:\-]\s*([A-Za-z][A-Za-z .'-]{1,50})/i);
+    if (country && /i-?94|admission|admit until/i.test(t)) set(out.i94, "countryIssuance", country, "issuing country");
+    else if (country && out.passport.number) { set(out.passport, "issuing", country, "issuing country"); out.passport.nationality = country; }
+    const range = t.match(/valid(?:ity)?(?:\s+period)?\s*(?:from|:)?\s*([0-9]{1,4}[\/\-. ][0-9A-Za-z]{1,9}[\/\-. ,]+[0-9]{2,4})\s*(?:to|through|-|\u2013)\s*([0-9]{1,4}[\/\-. ][0-9A-Za-z]{1,9}[\/\-. ,]+[0-9]{2,4})/i);
+    if (range) {
+      const target = /ead|employment authorization/i.test(t) ? out.ead : out.i797;
+      if (!target.validFrom) set(target, "validFrom", parseDate(range[1]), "valid from");
+      if (!target.validTo) set(target, "validTo", parseDate(range[2]), "valid to");
+    }
+    for (const doc of [out.visa, out.i94, out.i797])
+      if (doc.class) doc.class = doc.class.replace(/^(H|L|O|E|F|B|J)-?(\d)([AB])?$/, "$1-$2$3");
     // Sectioned pack ("Passport\n...\nI-94\n...\nI-797\n..."): run the
     // per-document extractor on each section so generic labels (Name,
     // Expiry, Class, Valid From) map to the document they sit under.
@@ -3000,7 +3031,7 @@
   }
   function firstDateAfter(text, labels) {
     for (const label of labels) {
-      const re = new RegExp(label + "[^0-9A-Za-z]{0,20}(D\\s*\\/\\s*S|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}[\\s\\-][A-Za-z]{3,9}[\\s\\-,]+[0-9]{1,2}|[0-9]{1,2}[\\/\\-][0-9]{1,2}[\\/\\-][0-9]{4}|[0-9]{1,2}[\\s\\-][A-Za-z]{3,9}[\\s\\-,]+[0-9]{4}|[A-Za-z]{3,9}\\s+[0-9]{1,2},?\\s+[0-9]{4})", "i");
+      const re = new RegExp(label + "[^0-9A-Za-z]{0,20}(D\\s*\\/\\s*S|[0-9]{4}[-\\/.][0-9]{1,2}[-\\/.][0-9]{1,2}|[0-9]{4}[\\s\\-][A-Za-z]{3,9}[\\s\\-,]+[0-9]{1,2}|[0-9]{1,2}[\\/\\-.][0-9]{1,2}[\\/\\-.][0-9]{4}|[0-9]{1,2}[\\s\\-][A-Za-z]{3,9}[\\s\\-,]+[0-9]{2,4}|[A-Za-z]{3,9}\\s+[0-9]{1,2},?\\s+[0-9]{2,4})", "i");
       const m = (text || "").match(re);
       if (m) { const v = parseDate(m[1]); if (v) return v; }
     }
@@ -3395,11 +3426,11 @@
         ], "For employer-specific classes the approval notice is the core evidence; alternatives support, they do not replace it.");
       if (k === "H4" && !present.has("ead"))
         add("H-4 EAD card", [],
-          "No substitute. H-4 status alone does not authorize work; a C26 EAD (or a change to a work class) is required before submission for a job.");
+          "No substitute. H-4 status alone does not authorize work; a C26 EAD (or a change to a work class) is required before verification can complete for a job.");
       if (k === "F1" && !present.has("ead"))
         add("EAD card (OPT/STEM)", [
           alt("I-20 with OPT recommendation + USCIS receipt", "OPT was recommended and applied for",
-            "Work cannot start until the EAD is approved and the start date arrives", "review, do not submit as work-ready")
+            "Work cannot start until the EAD is approved and the start date arrives", "review, verification is incomplete for work readiness")
         ]);
       if ((k === "L2" || k === "L2S") && !present.has("ead"))
         add("EAD card (L-2)", [
@@ -3629,7 +3660,7 @@
     for (const x of classified)
       for (const r of (x.repeated || { items: [] }).items.filter(y => !y.agree))
         result.findings.push({ sev: "review", area: x.label + " repeated detail",
-          msg: `${r.label} appears ${r.count} times within this single document (${x.filename}) with different values (${r.values.join(" vs ")}, via ${r.sources.join(" + ")}). One copy may be edited or OCR misread it — verify against the original or a clearer scan before submission.` });
+          msg: `${r.label} appears ${r.count} times within this single document (${x.filename}) with different values (${r.values.join(" vs ")}, via ${r.sources.join(" + ")}). One copy may be edited or OCR misread it — verify against the original or a clearer scan before verification can complete.` });
     for (const c of conflicts.slice(0, 8))
       result.findings.push({ sev: "review", area: "Intake conflict", msg: `${c.field} differs between dropped files ("${redactText(c.kept).text}" vs "${redactText(c.other).text}"). Verify the field below.` });
     result.verdict = verdict(result.findings);
@@ -3929,7 +3960,7 @@
       nextStep: next ? next.id : "",
       gate: needed.length === 0 ? "No government check is generated yet — drop documents first; checks appear only for identifiers actually in the pack."
         : needed.some(s => s.state === "mismatch") ? "Government record MISMATCHES the submitted copy — conclusion is WRONG until the original/fresh record resolves it."
-        : adverse ? "Government evidence is ADVERSE (denied/refused/withdrawn) — conclusion is WRONG. Do not submit on this record."
+        : adverse ? "Government evidence is ADVERSE (denied/refused/withdrawn) — conclusion is WRONG. Verification failed on this record."
         : done.length === needed.length ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
         : "Conclusion stays INSUFFICIENT EVIDENCE until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it WRONG." };
   }
@@ -4001,10 +4032,10 @@
     else if (intake.classified || intake.missing)
       alts = alts.filter(a => a.type && missingTypes.has(a.type));
     const next = result.verdict === "ready"
-      ? ["Ready for client submission. Keep this packet, the audit log, and the fresh official copies together."]
+      ? ["Verification complete. Keep this report, the audit log, and the fresh official copies together."]
       : result.verdict === "hold"
-        ? ["Do not submit. Resolve every HOLD finding, get fresh/original copies, then re-run."]
-        : ["Resolve the REVIEW items and missing documents, complete the needed chain steps, then re-run before submission."];
+        ? ["Verification failed. Resolve every HOLD finding, get fresh/original copies, then re-run."]
+        : ["Resolve the REVIEW items and missing documents, complete the needed chain steps, then re-run to complete verification."];
     const keyDates = [];
     if (basis === "work-visa") {
       if ((docs.passport || {}).number || (docs.passport || {}).expiry)
@@ -4040,16 +4071,16 @@
     }
     const evidence = mismatchTable(docs);
     const lines = [
-      "# Client submission packet — Veridict", "",
+      "# Verification report — Veridict", "",
       (result.conclusion || conclusion(result)).label,
       (result.conclusion || conclusion(result)).detail,
-      `Verdict: ${result.verdict.toUpperCase()} — submission-readiness, not a legal determination`,
+      `Verdict: ${result.verdict.toUpperCase()} — document verification only, not a legal determination or a decision for you`,
       `Candidate: ${oneLine((docs.candidate || {}).name) || "—"}`,
       `Basis: ${basis}${detectedClass(docs) ? " · " + detectedClass(docs) : ""}`,
       `Work authorization: ${(result.workAuth || workAuthorization(docs, dateStr)).label}`,
       `Checked by: ${meta.checker} · Vendor: ${meta.vendor} · Checked at: ${meta.checkedAt}`,
       `Veridict v${meta.version} · Rules reviewed ${meta.rulesReviewed}`,
-      "Recruiter attestation: documents were received for verification for this submission.", "",
+      "Recruiter attestation: documents were received for verification.", "",
       "## Documents received", ...(received.length ? received : ["- Fields entered manually; no files classified"]),
       "", "## Missing / still needed",
       ...(missingLabels.length ? missingLabels.map(x => "- " + x) : ["- Nothing missing from the standard set for this basis"]),
@@ -4245,7 +4276,7 @@
       "# Veridict — terms, security and retention sheet", "",
       `Veridict v${VERSION} · Rules reviewed ${RULES_REVIEWED}`, "",
       "## What Veridict is",
-      "A local submission-readiness checker for candidate documents supplied for verification.",
+      "A local document-verification checker for candidate documents supplied for verification.",
       "It is not a government determination, Form I-9, E-Verify, background-check report, or legal advice.",
       "Ready, review and hold describe submission readiness from the documents and evidence in the pack.", "",
       "## Security and privacy",
@@ -4262,7 +4293,7 @@
       "- File-format flags are review signals, not proof of forgery. Material disagreement can hold submission.",
       "- Government sites are not scraped; captchas are not solved; nobody logs in as the candidate.",
       "- E-Verify and Form I-9 are after-hire employer processes and must not be used to pre-screen.",
-      "- Apply the same submission check consistently. Do not demand a specific document, or extra documents, because of citizenship, immigration status or national origin; have counsel review the request list.",
+      "- Apply the same verification check consistently. Do not demand a specific document, or extra documents, because of citizenship, immigration status or national origin; have counsel review the request list.",
       "- A hold or review is a reason to resolve evidence, not a finding about the person and not an instruction to reject them.", "",
       "## Retention guidance",
       "- Keep the packet, audit log and fresh official copies together only for the period your company policy and counsel require.",
@@ -4270,7 +4301,7 @@
       "- Do not forward full identity documents when a masked packet answers the client's question.", "",
       "## Limits",
       "Veridict cannot prove a passport, visa, Green Card or citizenship document genuine where no public government lookup exists.",
-      "OCR is a draft and extracted fields must be checked against the documents before submission.",
+      "OCR is a draft and extracted fields must be checked against the documents before verification can complete.",
       "Have immigration counsel review document-request timing, retention and client wording before company-wide use.", ""
     ].join("\n");
   }
@@ -4286,9 +4317,10 @@
     for (const raw of text.split("\n")) {
       let line = raw.replace(/\t/g, "  ");
       if (!line) { wrapped.push(""); continue; }
+      line = line.replace(/^#{1,6}\s+/, "").replace(/\*\*/g, "");
       while (line.length > 92) {
         let cut = line.lastIndexOf(" ", 92);
-        if (cut < 40) cut = 92;
+        if (cut < 40) cut = 88; // hard-wrap long tokens (hash/URL) inside the page
         wrapped.push(line.slice(0, cut).trimEnd());
         line = "  " + line.slice(cut).trimStart();
       }
@@ -4374,7 +4406,8 @@
     // Window scan around text-showing operators instead of a global regex
     // over megabytes of compressed binary, which can backtrack for minutes.
     const pieces = [];
-    const unescape = x => x.replace(/\\([()\\])/g, "$1").replace(/\\n/g, "\n");
+    const unescape = x => x.replace(/\\([0-7]{1,3})/g, (_, o) => String.fromCharCode(parseInt(o, 8) & 255))
+      .replace(/\\([()\\])/g, "$1").replace(/\\n/g, "\n").replace(/\\r/g, " ").replace(/\\t/g, " ");
     let scanned = 0;
     for (let at = raw.indexOf(" Tj"); at >= 0 && scanned < 4000; at = raw.indexOf(" Tj", at + 3), scanned++) {
       const win = raw.slice(Math.max(0, at - 600), at);
@@ -4387,6 +4420,15 @@
       const m = win.match(/\[((?:\((?:\\.|[^\\()])*\)|-?\d+\s*)+)\]\s*$/);
       if (m) pieces.push([...m[1].matchAll(/\((?:\\.|[^\\()])*\)/g)]
         .map(x => unescape(x[0].slice(1, -1))).join(""));
+    }
+    // Hex strings <48656C6C6F> Tj — common in generated PDFs.
+    scanned = 0;
+    for (let at = raw.indexOf(" Tj"); at >= 0 && scanned < 4000; at = raw.indexOf(" Tj", at + 3), scanned++) {
+      const win = raw.slice(Math.max(0, at - 2000), at);
+      const m = win.match(/<([0-9A-Fa-f\s]{4,})>\s*$/);
+      if (m) { const hex = m[1].replace(/\s/g, "");
+        let txt = ""; for (let i = 0; i + 1 < hex.length; i += 2) txt += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
+        if (/[A-Za-z]{2,}/.test(txt)) pieces.push(txt); }
     }
     const joined = pieces.join("\n");
     // Compressed image bytes can contain "(...) Tj" byte patterns by chance.

@@ -9,18 +9,18 @@
 <meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
 <meta name="author" content="Aman Elugam">
 <title>Veridict — H-1B, I-94 & candidate document check for US staffing</title>
-<meta name="description" content="Free local check before client submission: compare passport, visa, I-94, I-797, EAD, Green Card or US citizen documents and get ready, review or hold. Nothing uploads.">
+<meta name="description" content="Free local check before you rely on them: compare passport, visa, I-94, I-797, EAD, Green Card or US citizen documents and get ready, review or hold. Nothing uploads.">
 <link rel="icon" href="logo.svg?v=3.2.0" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest?v=3.2.0">
 <meta name="theme-color" content="#0b2440">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Veridict">
-<meta property="og:title" content="Veridict — check the candidate pack before the client does">
+<meta property="og:title" content="Veridict — verify candidate documents">
 <meta property="og:description" content="Illustrative case: the submitted I-94 said 2028, the fresh CBP record said 2026. Free, local, nothing uploads.">
 <meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Veridict — candidate document check for US staffing">
-<meta name="twitter:description" content="Drop the pack. Get ready, review or hold before client submission. Free and local — nothing uploads.">
+<meta name="twitter:description" content="Drop the pack. Get ready, review or hold before you rely on them. Free and local — nothing uploads.">
 <style>
 :root{
   --navy:#0b2440;--navy2:#123a63;--gold:#c9a227;--gold-d:#9a7b14;--teal:#0e7c7b;
@@ -285,6 +285,26 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 .simple-actions{justify-content:center;margin:0 0 14px}
 .simple-actions button{font-size:17px;padding:13px 22px}
 @media(max-width:640px){.simple-hero h1{font-size:27px}.simple-verdict b{font-size:26px}}
+
+/* every-corner mobile: no horizontal overflow, anchors clear sticky header */
+html,body{overflow-x:hidden}
+section[id],details[id],a[id]{scroll-margin-top:96px}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}
+input,textarea,select,button{max-width:100%;min-width:0}
+button,.gov-copy,.chip,.finding,td,th{overflow-wrap:anywhere}
+.gov-copy{white-space:normal;text-align:left}
+.scrollx{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{min-width:0}
+@media(max-width:640px){
+ .topbar-in{gap:8px;padding:10px}.brand{font-size:19px}.tagline{font-size:12px}
+ .nav{margin-left:0;width:100%}.nav .cta{flex:1;text-align:center}
+ .steps.four li{min-width:calc(50% - 4px)}
+ .simple-actions>*{flex:1 1 100%;text-align:center}
+ .scan-head b{font-size:15px}.scan-steps li{padding:7px}
+ .counts span{flex:1 1 40%;text-align:center}
+ .actions{padding:10px}.actions button{flex:1 1 100%}
+ input[type="date"]{min-height:44px}
+}
 </style>
 </head>
 <body>
@@ -313,9 +333,10 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <ol class="steps four"><li><b>1 · Drop files</b>Whatever the candidate sent</li><li><b>2 · Live process</b>Watch each stage run</li><li><b>3 · Real or fake</b>One direct answer</li><li><b>4 · Report</b>Download for the client</li></ol>
 </section>
 
+<div class="proof">
   <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
   <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>148 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+  <div><b>149 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
 </div>
 
 
@@ -622,7 +643,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 <section class="section" aria-label="Who Veridict is for">
   <div class="fit">
     <div class="yes"><h3>Built for</h3><p>One recruiter checking one candidate pack before sending it to a client — especially H-1B, L-1, TN, O-1, EAD, Green Card and US citizen profiles.</p></div>
-    <div class="no"><h3>Not a substitute for</h3><p>Form I-9, E-Verify, a background check, immigration counsel, or a government authenticity lookup. It is a submission-readiness check.</p></div>
+    <div class="no"><h3>Not a substitute for</h3><p>Form I-9, E-Verify, a background check, immigration counsel, or a government authenticity lookup. It is a document-verification check.</p></div>
   </div>
 </section>
 
@@ -675,7 +696,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 148 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 149 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -696,7 +717,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>148 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>149 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
     <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>
@@ -707,7 +728,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <h2>What Veridict cannot do</h2>
   <div class="grid3">
     <div class="feat"><h3>Cannot prove genuine</h3><p>No public government lookup proves a passport, visa, or Green Card real. Flags are signals, not proof of a fake.</p></div>
-    <div class="feat"><h3>Not a legal determination</h3><p>Submission-readiness only. Not Form I-9, not E-Verify, not legal advice. E-Verify stays after hire.</p></div>
+    <div class="feat"><h3>Not a legal determination</h3><p>Document verification only. Not Form I-9, not E-Verify, not legal advice. E-Verify stays after hire.</p></div>
     <div class="feat"><h3>OCR has limits</h3><p>Scans are read on this device by a bundled OCR engine (loaded from this site on first use, then cached for offline use) — no document is uploaded to read it. OCR can still misread poor scans, so fields are shown for verification and never guessed.</p></div>
   </div>
 </section>
@@ -721,7 +742,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <details><summary>Green Card and US citizen candidates?</summary><p>Different rules, no visa/I-94 demands. An expired 10-year Green Card or citizen passport is review for evidence strength, not a work-authorization hold.</p></details>
   <details><summary>What should I check before submitting an H-1B candidate?</summary><p>Passport copy, visa, submitted I-94, fresh CBP I-94, I-797 petitioner and validity, and whether the stay covers the assignment. A passport number without the copy stays review.</p></details>
   <details><summary>Can it detect an edited I-94?</summary><p>It flags editor and re-save traces, then compares the submitted admit-until, class and numbers with a fresh CBP record in the pack. A mismatch is hold; a file flag alone is review, not proof.</p></details>
-  <details><summary>Is this AI judging the candidate?</summary><p>No. Veridict uses fixed, inspectable rules on this device. It checks document evidence for submission-readiness; it does not score, rank, or judge the person.</p></details>
+  <details><summary>Is this AI judging the candidate?</summary><p>No. Veridict uses fixed, inspectable rules on this device. It checks document evidence for document verification; it does not score, rank, or judge the person.</p></details>
   <details><summary>Why are there no customer logos or testimonials?</summary><p>Because Veridict is new and will not invent them. Judge it by what you can verify: the network tab, the packet/audit hash match, the ready contract, and the stated limits.</p></details>
   <details><summary>How do I verify a client packet later?</summary><p>Compare the SHA-256 hash printed on the packet with the packet hash in the audit log kept by the checking company. Matching hashes mean the packet is unchanged since the check. The hash is integrity evidence, not a signature and not proof a document is genuine.</p></details>
   <details><summary>What does it cost?</summary><p>Single checks and the Markdown packet are free, no account or card. Premium team features (PDF packet, audit log, expiry watchlist, print) are one-time, price is shown only when you reach a premium limit, or here in Pricing if you buy directly. No monthly fee. Try the free check first.</p></details>
@@ -773,7 +794,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 <details class="card" id="termsCard">
   <summary>Terms &amp; limits</summary>
   <ul>
-    <li>Submission-readiness only. Not I-9, E-Verify, or legal advice.</li>
+    <li>Document verification only. Not I-9, E-Verify, legal advice, or a decision for you.</li>
     <li>Read on this device. Nothing uploads or is stored.</li>
     <li>Cannot prove a document genuine. Flags are signals, not proof.</li>
     <li>Passport number without copy stays <b>review</b>.</li>

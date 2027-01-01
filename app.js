@@ -182,7 +182,7 @@
   let fileFindings = [];
   let intake = null;      // last drop: classified files + missing list
   let connectingDocs = {}; // connecting docs from the drop (I-129/LCA/I-140/...), kept across re-runs
-  let lastDocs = null, lastResult = null;
+  let lastDocs = null, lastResult = null, candidateEpoch = 0;
 
   function collect() {
     return {
@@ -269,9 +269,9 @@
   }
 
   const VERDICT_TEXT = {
-    ready: ["FINAL CONCLUSION: RIGHT — submit", "Documents agree and required government evidence matches. Submit."],
-    review: ["FINAL CONCLUSION: INSUFFICIENT EVIDENCE — do not submit yet", "Cannot conclude right or wrong yet: missing, unreadable, or government evidence not recorded. Complete items below, re-run."],
-    hold: ["FINAL CONCLUSION: WRONG — do not submit", "Material problem: contradiction, expired, denied, or government mismatch. Get fresh/original copies, re-run."]
+    ready: ["FINAL CONCLUSION: RIGHT — documents verified", "Documents agree and required government evidence matches. Verification only."],
+    review: ["FINAL CONCLUSION: INSUFFICIENT EVIDENCE — verification incomplete", "Cannot conclude right or wrong yet: missing, unreadable, or government evidence not recorded. Complete items below, re-run."],
+    hold: ["FINAL CONCLUSION: WRONG — verification failed", "Material problem: contradiction, expired, denied, or government mismatch. Verification failed; get fresh/original copies and re-run."]
   };
   function render(docs, result) {
     lastDocs = docs; lastResult = result;
@@ -284,9 +284,9 @@
       .filter(x => x && x !== "Not detected").join(" · ");
     // Simple direct answer first: Real / Fake-Wrong / Not proven yet.
     const SIMPLE = {
-      ready: ["\u2713 REAL \u2014 submit", "Documents agree and required government evidence matches."],
-      hold: ["\u2715 FAKE / WRONG \u2014 do not submit", "Fake signs or a material problem found. Reasons are in the report."],
-      review: ["? NOT PROVEN YET \u2014 do not submit yet", "No fake proof, but proof is incomplete. Finish the item below, then it re-runs itself."]
+      ready: ["\u2713 REAL \u2014 verified", "Documents agree and required government evidence matches."],
+      hold: ["\u2715 FAKE / WRONG \u2014 verification failed", "Fake signs or a material problem found. Reasons are in the report."],
+      review: ["? NOT PROVEN YET \u2014 verification incomplete", "No fake proof, but proof is incomplete. Finish the item below, then it re-runs itself."]
     };
     const sv = $("simpleVerdict");
     if (sv) { sv.className = "simple-verdict " + result.verdict;
@@ -371,7 +371,7 @@
       bgList("Confirmed", bg.confirmed, "ok") + bgList("Unconfirmed", bg.unconfirmed, "review") +
       `<p class="small">${esc(bg.genuineness)}</p>`;
     const miss = intake ? intake.missing.map(m =>
-      `<div class="finding review"><b>missing</b> ${esc(m.label)} — ask for it before submission.</div>`) : [];
+      `<div class="finding review"><b>missing</b> ${esc(m.label)} — ask for it before verification can complete.</div>`) : [];
     const opt = intake && result.verdict !== "ready" ? intake.recommended : [];
     $("missingOut").innerHTML =
       (miss.length ? "<h3>Missing documents</h3>" + miss.join("") : "") +
@@ -439,8 +439,8 @@
       `<h3>Standard set — ${esc(list.class)}</h3><ul>` +
       list.items.map(x => `<li>${esc(x)}</li>`).join("") + "</ul>";
   }
-  $("classPick").addEventListener("change", renderChecklist);
-  $("basisPick").addEventListener("change", renderChecklist);
+  $("classPick").addEventListener("change", () => { renderChecklist(); if (lastDocs && !processing) refresh(); });
+  $("basisPick").addEventListener("change", () => { renderChecklist(); if (lastDocs && !processing) refresh(); });
   renderChecklist();
 
   const scrollToResult = () => $("resultCard").scrollIntoView({
@@ -460,7 +460,7 @@
     let result;
     try { result = DocTrust.check(docs, today()); }
     catch {
-      result = { verdict: "review", conclusion: { code: "insufficient-evidence", label: "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — do not submit yet", detail: "Check fault recovered safely; re-run for a right/wrong conclusion." }, timeline: [], chain: [], alternatives: [],
+      result = { verdict: "review", conclusion: { code: "insufficient-evidence", label: "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — verification incomplete", detail: "Check fault recovered safely; re-run for a right/wrong conclusion." }, timeline: [], chain: [], alternatives: [],
         findings: [{ sev: "review", area: "Check",
           msg: "The check hit a fault and recovered safely. Verdict is REVIEW, never ready, until a clean re-run. Drop the pack again or use Repair under Install & health." }] };
     }
@@ -469,7 +469,7 @@
       lastDocs = docs; lastResult = result;
       $("resultCard").hidden = false;
       $("verdict").className = "verdict review";
-      $("verdict").textContent = "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — re-run the check";
+      $("verdict").textContent = "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — verification incomplete";
       $("status").textContent = "Display recovered. Re-run, or Repair under Install & health.";
     }
     return docs;
@@ -920,6 +920,7 @@
   }
   function clearCandidate() {
     if (processing) { $("status").textContent = "A pack is still being read — wait for its verdict, then Clear candidate."; return; }
+    candidateEpoch++; // async work for the old candidate must never repopulate this page
     intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null; packItems = [];
     const keep = new Set(["meta_checker","meta_vendor","consent","uscis_api_url","lic_buyer","lic_company","lic_key"]);
     document.querySelectorAll("input,textarea,select").forEach(el => {
@@ -927,7 +928,7 @@
       if (el.type === "checkbox") el.checked = false; else el.value = "";
     });
     $("consent").checked = false; // attestation never carries to the next candidate
-    clearTimeout(editTimer); clearTimeout(govTimer); clearTimeout(govPasteTimer);
+    clearTimeout(editTimer); clearTimeout(govTimer); clearTimeout(govPasteTimer); clearTimeout(pasteTimer);
     // Wipe every rendered candidate trace, not just the form: the gov
     // section sits outside the result card and its copy chips carry
     // passport/receipt values for the previous candidate.
@@ -1130,6 +1131,7 @@
     }
   }
   function downloadAudit() {
+    if (!lastDocs || !lastResult) return;
     download("veridict-audit-log.json",
       DocTrust.auditLog(lastDocs, lastResult, intake || {}, today()), "application/json");
   }
@@ -1342,11 +1344,14 @@
     if (m) m.textContent = "Welcome back — checking your clipboard automatically…";
     // If the result was copied on the government site, record it with
     // zero filling; clipboard permission refusal falls back to Ctrl+V.
-    if (navigator.clipboard && navigator.clipboard.readText)
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      const ep = candidateEpoch;
       navigator.clipboard.readText().then(text => {
+        if (ep !== candidateEpoch) return;
         if (text && DocTrust.parseGovPaste(text).found.length) { box.value = text; if (govPasteBtn) govPasteBtn.click(); }
         else if (m) m.textContent = "Welcome back — paste the government result (Ctrl+V), a screenshot, or use Paste from clipboard.";
       }).catch(() => { if (m) m.textContent = "Welcome back — paste the government result (Ctrl+V), a screenshot, or use Paste from clipboard."; });
+    }
   };
   document.addEventListener("visibilitychange", govReturn);
   window.addEventListener("focus", govReturn);
@@ -1416,7 +1421,7 @@
   try { renderGovFlow(collect()); } catch {}
   const shareBtn = $("shareBtn");
   if (shareBtn) shareBtn.addEventListener("click", async () => {
-    const data = { title: "Veridict", text: "Check the candidate pack before the client does — free, local, nothing uploads.", url: location.href.split("#")[0] };
+    const data = { title: "Veridict", text: "Verify candidate documents — free, local, nothing uploads.", url: location.href.split("#")[0] };
     try {
       if (navigator.share) await navigator.share(data);
       else { await navigator.clipboard.writeText(data.text + " " + data.url); $("shareStatus").textContent = "Share text copied."; }
@@ -1450,11 +1455,13 @@
     if(!/^[A-Z]{3}\d{10}$/.test(receipt)){msg.textContent="Enter a valid 13-character receipt number first.";return;}
     if(!/^https:\/\//.test(url)){msg.textContent="Paste your HTTPS backend endpoint, or use egov.uscis.gov above.";return;}
     msg.textContent="Checking USCIS…";
+    const ep = candidateEpoch;
     try{
       const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({receiptNumber:receipt})});
       const d=await r.json();
       const cs=d.case_status||d.caseStatus||d;
       const status=cs.current_case_status_text_en||cs.status||cs.caseStatusText||"";
+      if (ep !== candidateEpoch) return; // candidate was cleared mid-check
       if(!r.ok||!status) throw new Error("no status");
       set("g_uscis",status); msg.textContent="USCIS: "+status+" — conclusion re-run.";
       refresh(); scrollToResult();

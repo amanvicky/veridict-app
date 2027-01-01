@@ -2,7 +2,7 @@
 
 ![Veridict shield logo](logo.svg)
 
-Candidate document check for US staffing, before client submission.
+Candidate document check for US staffing, before you rely on them.
 Drop the pack — passport, visa, I-94, I-797, EAD, Green Card or US
 citizen documents — and get one verdict: ready, review, or hold, with
 every reason. Work visa, Green Card and US citizen bases have different
