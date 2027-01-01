@@ -452,11 +452,12 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <p class="step">Premium · one-time</p>
   <h2>Team features</h2>
   <p class="small">Single checks, the verdict and the Markdown packet stay free. Premium unlocks the PDF client packet, audit log, expiry watchlist and print packet. One-time payment, no monthly fee. Licence is signed, works offline, and is issued to a named buyer and company.</p>
-  <div class="price-row">
+  <button type="button" class="ghost" id="priceReveal">Show premium price</button>
+  <div class="price-row" id="priceRow" hidden>
     <div class="price"><b>₹4,999</b><span>Single recruiter · one-time · 1 seat</span></div>
     <div class="price"><b>₹9,999</b><span>Team · one-time · up to 5 seats</span></div>
   </div>
-  <p class="small">Pay by UPI after emailing <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence">elugam.labs@gmail.com</a> with buyer name, company and plan. You get a signed licence key by email. Never send candidate documents.</p>
+  <p class="small" id="payLine" hidden>Pay by UPI after emailing <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence">elugam.labs@gmail.com</a> with buyer name, company and plan. You get a signed licence key by email. Never send candidate documents.</p>
   <div class="grid">
     <label>Licensed buyer name<input id="lic_buyer" autocomplete="name"></label>
     <label>Licensed company<input id="lic_company" autocomplete="organization"></label>
@@ -687,7 +688,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <details><summary>Is this AI judging the candidate?</summary><p>No. Veridict uses fixed, inspectable rules on this device. It checks document evidence for submission-readiness; it does not score, rank, or judge the person.</p></details>
   <details><summary>Why are there no customer logos or testimonials?</summary><p>Because Veridict is new and will not invent them. Judge it by what you can verify: the network tab, the packet/audit hash match, the ready contract, and the stated limits.</p></details>
   <details><summary>How do I verify a client packet later?</summary><p>Compare the SHA-256 hash printed on the packet with the packet hash in the audit log kept by the checking company. Matching hashes mean the packet is unchanged since the check. The hash is integrity evidence, not a signature and not proof a document is genuine.</p></details>
-  <details><summary>What does it cost?</summary><p>Single checks and the Markdown packet are free, no account or card. Premium team features (PDF packet, audit log, expiry watchlist, print) are one-time: ₹4,999 single recruiter or ₹9,999 team. No monthly fee.</p></details>
+  <details><summary>What does it cost?</summary><p>Single checks and the Markdown packet are free, no account or card. Premium team features (PDF packet, audit log, expiry watchlist, print) are one-time, priced at the premium gate inside the app. No monthly fee.</p></details>
 </section>
 
 <div class="final-cta">

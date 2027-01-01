@@ -92,8 +92,18 @@
     const stored = storedLicence();
     if (!stored || !stored.key) return { ok: false, reason: "Free plan active." };
     try {
-      return await DocTrust.verifyLicence(stored.key,
+      const v = await DocTrust.verifyLicence(stored.key,
         { buyer: stored.buyer || "", company: stored.company || "" });
+      // Tamper lock: edited/forged/revoked stored licence is wiped and
+      // premium stays locked; candidate data is untouched. Buyer/company
+      // mismatch (typo) and no-WebCrypto do not wipe.
+      if (!v.ok && /signature|integrity|revoked|edited or forged/i.test(v.reason || "")) {
+        sessionLicence = null;
+        if (Heal) Heal.safeRemove(LICENCE_KEY);
+        return { ok: false, tampered: true,
+          reason: "Tampered licence removed. Premium is locked and exports are blocked until a valid licence is activated. Your candidate data was not touched." };
+      }
+      return v;
     } catch { return { ok: false, reason: "Licence could not be verified in this browser." }; }
   }
   async function renderLicenceStatus() {
@@ -103,9 +113,17 @@
       : v.reason + " Premium features are locked.";
     return v;
   }
+  function revealPrice() {
+    const row = $("priceRow"), pay = $("payLine"), btn = $("priceReveal");
+    if (row) row.hidden = false;
+    if (pay) pay.hidden = false;
+    if (btn) btn.hidden = true;
+  }
+  if ($("priceReveal")) $("priceReveal").addEventListener("click", revealPrice);
   async function requirePremium(feature) {
     const v = await verifiedLicence(); // fresh signature check on every use
     if (DocTrust.licenceAllows(v, feature)) return true;
+    revealPrice(); // price only at the premium gate, never in FAQ/landing
     await renderLicenceStatus();
     $("licenceCard").scrollIntoView({ block: "center" });
     $("lic_key").focus();
