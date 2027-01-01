@@ -1521,7 +1521,11 @@
       compareField(F, "Fresh I-94", "Admit-until (submitted copy vs fresh CBP record)", i.admitUntil, fr.admitUntil);
       compareField(F, "Fresh I-94", "Class of admission (submitted vs fresh CBP)", i.class, fr.class);
       compareField(F, "Fresh I-94", "Admission number (submitted vs fresh CBP)", i.admissionNo, fr.admissionNo);
-      compareField(F, "Fresh I-94", "Passport number (submitted vs fresh CBP)", i.passportNo, fr.passportNo);
+      compareField(F, "Fresh I-94", "Passport number (submitted vs fresh CBP)", i.passportNo || p.number || v.passportNo, fr.passportNo);
+      // Identity on the fresh record must be this candidate: a matching
+      // class/date for a different person is not a government match.
+      if (fr.name) compareField(F, "Fresh I-94", "Name (submitted vs fresh CBP)", c.name || p.name || i.name, fr.name);
+      if (fr.dob) compareField(F, "Fresh I-94", "Birth date (submitted vs fresh CBP)", c.dob || p.dob || i.dob, fr.dob);
       const ret = d(fr.retrievedOn);
       if (!fr.retrievedOn) F.push({ sev: "review", area: "Fresh I-94", msg: "Record the date the fresh CBP I-94 was retrieved." });
       else if (!ret) F.push({ sev: "review", area: "Fresh I-94", msg: `Retrieved-on date "${fr.retrievedOn}" is not a real calendar date.` });
@@ -1588,7 +1592,7 @@
       F.push({ sev: "review", area: "USCIS", msg: `Receipt ${mask(n.receipt)} supplied but no USCIS case status recorded. Check egov.uscis.gov from the receipt in the pack and record the result.` });
     if (gov.uscisStatus) {
       const s = gov.uscisStatus.toLowerCase();
-      if (/denied|revoked|rejected|terminated/.test(s))
+      if (/denied|revoked|rejected|terminated|withdrawn|dismissed|card was returned|notice was returned|intent to deny/.test(s))
         F.push({ sev: "hold", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}". Verification failed.` });
       else if (/request for evidence|rfe|pending|received|in process|review|fingerprint|interview/.test(s))
         F.push({ sev: "review", area: "USCIS", msg: `USCIS status recorded as "${gov.uscisStatus}" — not an approval yet. Tell the client it is pending.` });
@@ -1624,8 +1628,8 @@
     const verdictNow = verdict(F);
     const CORE_ALT = new Set(["passport","visa","i94","i797","ead","freshI94",
       "greenCardBack","greenCard","citizenDoc","i485","i20"]);
-    const govFlowNow = govFlow(docs);
-    const rfNow = relatedFetchChain(docs);
+    const govFlowNow = govFlow(docs, todayStr);
+    const rfNow = relatedFetchChain(docs, todayStr);
     const genNow = documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] });
     return { findings: F, timeline, accuracy, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), genuineness: genNow, govFlow: govFlowNow, basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
@@ -1864,12 +1868,15 @@
     const anyVal = o => o && Object.values(o).some(v => v !== "" && v != null && v !== false);
     const hasDocs = ["passport","visa","i94","freshI94","i797","ead","greenCard","usCitizen","stateId","ds160"].some(k => anyVal(docs[k]))
       || (docs.fileFindings || []).length > 0;
+    const hasFiles = (docs.classified || []).length > 0 || (docs.fileFindings || []).length > 0;
     const govState = flow.steps.some(s => s.state === "mismatch" || s.outcome === "adverse") ? "failed"
       : flow.complete ? "done"
       : flow.neededCount === 0 && hasDocs ? "done" : "blocked";
     const stages = [
-      { id: "intake", label: "Intake + OCR reading", state: !hasDocs ? "blocked" : bad(/intake|ocr|unread|classif/i),
-        detail: hasDocs ? "Files classified, scans read on-device, fields extracted. Nothing uploads." : "No documents given yet — nothing has been read." },
+      { id: "intake", label: "Intake + OCR reading", state: !hasFiles ? "blocked" : bad(/intake|ocr|unread|classif/i),
+        detail: hasFiles ? "Files classified, scans read on-device, fields extracted. Nothing uploads."
+          : hasDocs ? "Fields were pasted/typed — no file was read, so no OCR or file evidence exists for this check."
+          : "No documents given yet — nothing has been read." },
       { id: "forensics", label: "File + pixel forensics", state: !(docs.fileFindings || []).length ? "blocked" : bad(/file|image|editor|incremental|metadata|font|patch|noise/i),
         detail: (docs.fileFindings || []).length ? "Editor traces, re-saves, pasted patches and metadata checked on every file." : "No file dropped yet — typed fields alone get no file forensics." },
       { id: "identity", label: "Identity cross-check", state: !(docs.candidate || {}).name ? "blocked" : bad(/name|dob|passport|mrz|barcode|mismatch/i),
@@ -1884,8 +1891,11 @@
           : flow.doneCount + "/" + flow.neededCount + " official checks complete (CBP / USCIS / CEAC)." },
       { id: "conclusion", label: "Final conclusion", state: result.verdict === "ready" ? "done" : result.verdict === "hold" ? "failed" : "blocked",
         detail: (result.conclusion || conclusion(result)).label },
-      { id: "packet", label: "Client packet + audit", state: "blocked",
-        detail: "Not generated yet — packet, audit log and watchlist are created when you download them from this check." }
+      { id: "packet", label: "Client packet + audit",
+        state: (docs.packetGenerated || docs.reportDownloaded) ? "done" : "blocked",
+        detail: (docs.packetGenerated || docs.reportDownloaded)
+          ? "Report/packet generated from this check — keep it with the audit log and fresh official copies."
+          : "Not generated yet — packet, audit log and watchlist are created when you download them from this check." }
     ];
     const done = stages.filter(s => s.state === "done").length;
     const nextStage = stages.find(s => s.state !== "done") || null;
@@ -1897,7 +1907,8 @@
       nextAction: (() => {
         const failed = stages.find(x => x.id === "gov" && x.state === "failed")
           || stages.find(x => x.state === "failed" && x.id !== "conclusion");
-        const blocked = stages.find(x => x.state === "blocked" && x.id !== "packet" && x.id !== "conclusion");
+        const blocked = stages.find(x => x.state === "blocked" && x.id !== "packet" && x.id !== "conclusion"
+          && !(result.verdict === "ready" && (x.id === "intake" || x.id === "forensics")));
         if (failed && failed.id === "gov") return "Government evidence is adverse/mismatched — verification failed; resolve it with the original/fresh record, then re-run.";
         if (failed) return "Verification failed at: " + failed.label + " — see reasons below, get fresh/original copies, then re-run.";
         if (result.verdict === "hold") return "Verification failed — resolve the hold reasons below with fresh/original copies, then re-run.";
@@ -1959,7 +1970,7 @@
           gov.uscisStatus ? "done" : "needed");
       if (v.applicationId || v.class)
         step("ceac-visa-status", "Visa application / DS-160 ID", v.applicationId || "",
-          "Record CEAC visa application status for the application ID in the pack. Covers the application, not current stay.",
+          "Record CEAC visa (application )?status for the application ID in the pack. Covers the application, not current stay.",
           OFFICIAL.ceac, ["issued vs refused/processing", "visa class"],
           gov.ceacStatus ? "done" : "needed");
       if (e.receipt)
@@ -2127,7 +2138,7 @@
   // (no public lookup exists) is listed once as ignore — tried, closed,
   // not chased. Fetching stays lawful: guided official-site check or
   // asking for the copy; no scraping, no login as the candidate.
-  function relatedFetchChain(docs) {
+  function relatedFetchChain(docs, dateStr) {
     docs = docs || {};
     const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {},
       i = docs.i94 || {}, fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {},
@@ -2193,7 +2204,7 @@
     const uscis = (from, receipt, what) => add(from, "uscisStatus",
       "USCIS case status" + (what ? " (" + what + ")" : ""), "receipt number", receipt,
       "government", 2, "Fetch on egov.uscis.gov from the receipt read on the given document; paste the exact status wording back.", OFFICIAL.uscisStatus);
-    const ceac = (from, appId) => add(from, "ceacStatus", "CEAC visa application status",
+    const ceac = (from, appId) => add(from, "ceacStatus", "CEAC visa (application )?status",
       "application / DS-160 ID", appId, "government", 2,
       "Fetch on ceac.state.gov from the ID read on the given document; record issued/refused/processing.", OFFICIAL.ceac);
     const ask = (from, target, via, viaValue, priority, why) =>
@@ -2273,7 +2284,7 @@
         ask("greenCard", /C5/.test(norm(gc.category)) ? "i829" : "i751",
           "conditional category", gc.category, 1,
           "removal-of-conditions receipt extends this card; receipt unlocks USCIS fetch.");
-      else if (gc.cardExpires && d(gc.cardExpires) && d(gc.cardExpires) < new Date())
+      else if (gc.cardExpires && d(gc.cardExpires) && d(gc.cardExpires) < (d(dateStr) || new Date()))
         ask("greenCard", "i90", "expired 10-year card", gc.aNumber, 1,
           "I-90 receipt extends card validity (status itself does not expire).");
       uscis("greenCard", gc.receipt, "card case");
@@ -2525,7 +2536,7 @@
     }
 
     // ---- Expiry- and class-driven fetches: dates on given documents ----
-    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const today = d(dateStr) || new Date(); today.setHours(0, 0, 0, 0);
     const within = (dateStr, daysAhead) => { const dt = d(dateStr);
       return dt && dt <= new Date(today.getTime() + daysAhead * 864e5); };
     if (present.has("visa") && within(v.expiry, 0))
@@ -2534,7 +2545,9 @@
     if (present.has("passport") && within(p.expiry, 183))
       add("passport", "passportRenewal", "Passport renewal / new passport",
         "passport expiry " + p.expiry, p.expiry, "ask", 2,
-        "Ask now — passport expires within 6 months; many entries need 6-month validity, and a renewed passport changes the number the CBP fetch uses.", "");
+        (d(p.expiry) && d(p.expiry) < today
+          ? "Ask now — passport is already expired; a renewed passport changes the number the CBP fetch uses."
+          : "Ask now — passport expires within 6 months; many entries need 6-month validity, and a renewed passport changes the number the CBP fetch uses."), "");
     if (present.has("ead") && within(e.validTo, 180))
       ask("ead", "i765", "EAD valid-to " + e.validTo, e.validTo, 1,
         "card expires within 180 days (or already has); renewal receipt + auto-extension notice carry work proof.");
@@ -2793,7 +2806,7 @@
       ["issueDate","Issue date","issueDate","issue-vs-entry date logic",["issue"],0],
       ["employer","Petitioner / employer","employer","I-797 + LCA for this petitioner",["petitioner","employer"],0],
       ["annotation","Annotation (may carry a receipt)","annotation","USCIS case status if a receipt is printed there",["annotation","receipt"],1],
-      ["applicationId","DS-160 / application ID","applicationId","CEAC visa application status",["application","ds-160"],1]],
+      ["applicationId","DS-160 / application ID","applicationId","CEAC visa (application )?status",["application","ds-160"],1]],
     i94: [["name","Name","name","fresh CBP I-94 + travel history (with date of birth + passport number)",["name"],0],
       ["dob","Birth date","dob","fresh CBP I-94 + travel history (with name + passport number)",["birth","dob"],2],
       ["passportNo","Passport number (Document Number)","passportNo","fresh CBP I-94 + travel history + passport bio page",["passport"],1],
@@ -2862,7 +2875,7 @@
     i485: [["aNumber","USCIS / A-number","aNumber","Green Card / EAD agreement",["a-number","uscis"],1]],
     i765: [["category","I-765 category","category","EAD under-document for this category",["category"],0]],
     i131: [["documentType","Travel document type","documentType","advance-parole / reentry-permit companion asks",["document"],0]],
-    ds160: [["applicationId","DS-160 application ID","applicationId","CEAC visa application status",["application","ds-160"],1],
+    ds160: [["applicationId","DS-160 application ID","applicationId","CEAC visa (application )?status",["application","ds-160"],1],
       ["location","Consulate / location","location","CEAC location field",["location","consulate"],0]],
     i20: [["sevisId","SEVIS ID","sevisId","I-20 identity cross-check (no public SEVIS lookup)",["sevis"],1],
       ["school","School","school","program/employer agreement",["school"],0],
@@ -3752,7 +3765,7 @@
     result.bgOfficer = bgOfficer(result);
     docs.classified = classified;
     result.genuineness = documentGenuineness(docs, result, { classified });
-    result.relatedFetch = relatedFetchChain(docs);
+    result.relatedFetch = relatedFetchChain(docs, opts.today);
     result.detailTabs = detailTabs(docs, result, { classified });
     result.verificationOrder = verificationOrder(docs, result, { classified });
     docs.presentTypes = present;
@@ -3948,7 +3961,8 @@
   // masked; status is match / mismatch / not recorded — never guessed.
   function govCompare(docs) {
     docs = docs || {};
-    const i = docs.i94 || {}, fr = docs.freshI94 || {}, gov = docs.gov || {};
+    const i = docs.i94 || {}, fr = docs.freshI94 || {}, gov = docs.gov || {},
+      c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {};
     const row = (field, sub, fresh, masked) => {
       const a = String(sub || "").trim(), b = String(fresh || "").trim();
       const norm = v => v.toUpperCase().replace(/[\s-]/g, "");
@@ -3956,10 +3970,16 @@
         fresh: masked && b ? mask(b) : b || "—",
         status: !a || !b ? "not recorded" : norm(a) === norm(b) ? "match" : "MISMATCH" };
     };
+    const nameRow = row("Name", c.name || p.name || i.name, fr.name);
+    const dobRow = row("Birth date", c.dob || p.dob || i.dob, fr.dob);
+    // Birth date compared in full, shown as year only in this table.
+    if (dobRow.submitted !== "—") dobRow.submitted = dobRow.submitted.slice(0, 4);
+    if (dobRow.fresh !== "—") dobRow.fresh = dobRow.fresh.slice(0, 4);
     return [row("Class of admission", i.class, fr.class),
       row("Admit until", i.admitUntil, fr.admitUntil),
-      row("Passport number", i.passportNo, fr.passportNo, true),
+      row("Passport number", i.passportNo || p.number || v.passportNo, fr.passportNo, true),
       row("Admission number", i.admissionNo, fr.admissionNo, true),
+      nameRow, dobRow,
       { field: "USCIS case status", submitted: "—", fresh: gov.uscisStatus || "—",
         status: gov.uscisStatus ? "recorded" : "not recorded" },
       { field: "CEAC visa status", submitted: "—", fresh: gov.ceacStatus || "—",
@@ -3971,7 +3991,7 @@
   // checks this candidate needs, hands you copy-ready values read from the
   // pack, you check on the government site (human/CAPTCHA, no scraping),
   // paste/drop the result back, and the conclusion updates by itself.
-  function govFlow(docs) {
+  function govFlow(docs, dateStr) {
     docs = docs || {};
     const basis = authBasis(docs);
     const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {},
@@ -3985,9 +4005,13 @@
     const workEvidence = ["WORKVISA","VISA","EAD","NONIMMIGRANT"].includes(norm(docs.basis || c.basis || ""))
       || !!(v.class || i94.class || fr.class || n.class || n.receipt || e.category || e.receipt || ds160);
     const rows = govCompare(docs);
-    const cbpRows = rows.slice(0, 4);
+    const cbpRows = rows.slice(0, 6);
+    // Class + date alone could be another person's record: a government
+    // match also needs one identity field (passport / admission / name)
+    // to match, with no mismatch anywhere.
+    const identityMatch = [rows[2], rows[3], rows[4]].some(r => r.status === "match");
     const cbpState = cbpRows.some(r => r.status === "MISMATCH") ? "mismatch"
-      : (rows[0].status === "match" && rows[1].status === "match") ? "match"
+      : (rows[0].status === "match" && rows[1].status === "match" && identityMatch) ? "match"
       : (fr.class || fr.admitUntil || fr.passportNo || fr.admissionNo) ? "recorded" : "not-recorded";
     const cf = pairs => pairs.filter(([, val]) => val).map(([label, value]) => ({ label, value: String(value) }));
     // Values in the exact order/format each government form asks, so the
@@ -4016,7 +4040,7 @@
         instruction: receipt ? "One click copies the receipt number and opens USCIS Case Status. Paste, solve any CAPTCHA once, check — then copy the status wording and paste it back here (or paste a screenshot). Or use the automatic API option below: no CAPTCHA at all."
           : "No receipt number in this pack, so no USCIS case check is generated.",
         copyFields: cf([["Receipt number", receipt]]) },
-      { id: "ceac", label: "CEAC — visa application status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
+      { id: "ceac", label: "CEAC — visa (application )?status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
         needed: basis === "work-visa" && !!ds160,
         state: !(basis === "work-visa" && ds160) ? "not-needed" : gov.ceacStatus ? "recorded" : "not-recorded",
         instruction: "One click copies the application ID and opens CEAC. Choose the visa location, paste the values in order, type the CAPTCHA code shown, submit — then paste the result back here. CEAC proves the visa application, not current stay.",
@@ -4029,10 +4053,10 @@
     // NOT complete — counting it done made the gate claim finality.
     for (const s of steps) {
       const st = s.id === "uscis" ? (gov.uscisStatus || "") : s.id === "ceac" ? (gov.ceacStatus || "") : "";
-      const foilLive = s.id === "ceac" && /refused/i.test(st) && v.expiry && v.expiry >= new Date().toISOString().slice(0, 10);
+      const foilLive = s.id === "ceac" && /refused/i.test(st) && v.expiry && v.expiry >= (dateStr || new Date().toISOString().slice(0, 10));
       s.outcome = s.state === "mismatch" ? "adverse" : s.state === "match" ? "pass"
         : foilLive ? "pending"
-        : /denied|rejected|withdrawn|refused|intent to deny/i.test(st) ? "adverse"
+        : /denied|rejected|withdrawn|refused|intent to deny|dismissed|card was returned|notice was returned|revoked|terminated/i.test(st) ? "adverse"
         : /approved|issued|card was (?:produced|mailed|delivered)|motion was granted|appeal was sustained/i.test(st) ? "pass"
         : st ? "pending" : "";
     }
@@ -4086,7 +4110,7 @@
     if (uscis) { out.gov.uscisStatus = uscis[0].replace(/\s+/g, " ").trim().replace(/\b\w/g, ch => ch.toUpperCase()); out.found.push("USCIS status"); }
     const ceacAll = [...t.matchAll(/\b(Administrative Processing|Issued|Refused|Ready|No Status)\b/gi)];
     const ceac = ceacAll[ceacAll.length - 1];
-    if (ceac && /ceac|visa|application id|ds-?160|consular|embassy/i.test(t)) {
+    if (ceac && /ceac|application id|ds-?160|consular|embassy|visa (application )?status/i.test(t)) {
       out.gov.ceacStatus = ceac[1].replace(/\s+/g, " ").trim().replace(/\b\w/g, ch => ch.toUpperCase()); out.found.push("CEAC status");
     }
     // CBP result pages also paste as bare field lines ("Class of
@@ -4103,7 +4127,8 @@
   // Premium batch queue: one row per candidate checked this session.
   // In-memory only in the app; CSV is the recruiter's own record.
   function batchCsv(rows) {
-    const esc = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+    const esc = v => { let x = String(v ?? ""); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x;
+      return '"' + x.replace(/"/g, '""') + '"'; };
     const head = "candidate,conclusion,verdict,hold,review,passed,missing,checked_on";
     return [head, ...(rows || []).map(r => [r.candidate, r.conclusion || conclusion(r.verdict).code, r.verdict, r.hold,
       r.review, r.passed, (r.missing || []).map(m => (m && m.label) || m).join("; "), r.checkedOn].map(esc).join(","))].join("\n") + "\n";
@@ -4198,10 +4223,10 @@
       ...(keyDates.length ? keyDates : ["- None recorded"]),
       "", "## Evidence table (both sides read; birth year only)",
       ...(evidence.length ? evidence.map(r => `- ${r.field}: ${r.left} vs ${r.right} — ${r.status}`) : ["- No comparable field pairs were read"]),
-      "", "## Veridict Complete Verification — " + completeVerification(docs, result).percent + "% (" + completeVerification(docs, result).doneCount + "/" + completeVerification(docs, result).totalCount + " stages)",
-      ...completeVerification(docs, result).stages.map(s => "- [" + s.state.toUpperCase() + "] " + s.label + " — " + s.detail),
-      "- Next action: " + completeVerification(docs, result).nextAction,
-      "- " + completeVerification(docs, result).humanStep,
+      "", "## Veridict Complete Verification — " + completeVerification({ ...docs, packetGenerated: true }, result).percent + "% (" + completeVerification({ ...docs, packetGenerated: true }, result).doneCount + "/" + completeVerification({ ...docs, packetGenerated: true }, result).totalCount + " stages)",
+      ...completeVerification({ ...docs, packetGenerated: true }, result).stages.map(s => "- [" + s.state.toUpperCase() + "] " + s.label + " — " + s.detail),
+      "- Next action: " + completeVerification({ ...docs, packetGenerated: true }, result).nextAction,
+      "- " + completeVerification({ ...docs, packetGenerated: true }, result).humanStep,
       "", "## Background-verification officer view",
       "Confirmed from the given documents:",
       ...((result.bgOfficer || bgOfficer(result)).confirmed.length ? (result.bgOfficer || bgOfficer(result)).confirmed.map(x => "- " + scrubIdentifiers(x, docs)) : ["- Nothing confirmed yet"]), 
@@ -4376,7 +4401,10 @@
       .map(r => ({ item: oneLine(r.item), date: r.date }));
     const entry = {
       id: sha256Hex([oneLine((docs.candidate || {}).name), dateStr, result.verdict,
-        (result.conclusion || conclusion(result)).code, expiries.map(x => x.item + x.date).join("|")].join(":")).slice(0, 20),
+        (result.conclusion || conclusion(result)).code, detectedClass(docs) || "",
+        counts.hold || 0, counts.review || 0, counts.passed || 0,
+        (intake.missing || []).map(x => oneLine(x.label || x)).join("|"),
+        expiries.map(x => x.item + x.date).join("|")].join(":")).slice(0, 20),
       checkedOn: dateStr || "", candidate: oneLine((docs.candidate || {}).name) || "Candidate",
       basis: result.basis || authBasis(docs), statusClass: detectedClass(docs) || "",
       verdict: result.verdict, conclusion: (result.conclusion || conclusion(result)).code,
@@ -4422,7 +4450,13 @@
           level: days < 0 ? "expired" : days <= 30 ? "urgent" : days <= 90 ? "soon" : "watch",
           verdict: e.verdict, conclusion: e.conclusion, checkedOn: e.checkedOn });
       }
-    return rows.sort((a, b) => a.date.localeCompare(b.date) || a.candidate.localeCompare(b.candidate));
+    const byKey = new Map();
+    for (const r of rows) {
+      const k = r.candidate.toLowerCase() + "|" + r.item.toLowerCase() + "|" + r.date;
+      const prev = byKey.get(k);
+      if (!prev || (r.checkedOn || "") >= (prev.checkedOn || "")) byKey.set(k, r);
+    }
+    return [...byKey.values()].sort((a, b) => a.date.localeCompare(b.date) || a.candidate.localeCompare(b.candidate));
   }
   const csvCell = v => { let x = String(v ?? ""); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x;
     return '"' + x.replace(/"/g, '""') + '"'; };

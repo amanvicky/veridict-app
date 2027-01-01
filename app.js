@@ -233,12 +233,13 @@
   let fileFindings = [];
   let intake = null;      // last drop: classified files + missing list
   let connectingDocs = {}; // connecting docs from the drop (I-129/LCA/I-140/...), kept across re-runs
-  let lastDocs = null, lastResult = null, candidateEpoch = 0;
+  let lastDocs = null, lastResult = null, candidateEpoch = 0, packetEpoch = -1;
 
   function collect() {
     return {
       ...connectingDocs,
       recruiterAttested: $("consent").checked, consent: $("consent").checked,
+      packetGenerated: packetEpoch === candidateEpoch,
       meta: { checker: val("meta_checker"), vendor: val("meta_vendor"),
         checkedAt: new Date().toISOString() },
       basis: val("basisPick"),
@@ -973,7 +974,9 @@
       scan.stages[s.id] = { state: s.state, detail: s.detail };
     }
     if (!scan.stages.receive || scan.stages.receive.state === "active")
-      scan.stages.receive = { state: "done", detail: "Documents in this pack were received and counted." };
+      scan.stages.receive = (scan.files || []).length
+        ? { state: "done", detail: "Documents in this pack were received and counted." }
+        : { state: "blocked", detail: "No file dropped — fields were pasted/typed, so nothing was received or read as a file." };
     scan.running = false;
     scan.currentFile = (scan.files || []).length;
     const verdict = String(result.verdict || "").toLowerCase();
@@ -1057,8 +1060,8 @@
     }
     processing = true; setBusy(true);
     scanStart("Received " + files.length + " file(s). Verifying in sequence — watch each stage complete.", files.map(f => f.name));
-    scanStage("receive", "done", files.length + " file(s) received; type and size checked.", 8);
-    scanStage("intake", "active", null, 10, "Reading documents on this device…");
+    scanStage("receive", "done", files.length + " file(s) received; type and size checked.", 13);
+    scanStage("intake", "active", null, 13, "Reading documents on this device…");
     await scanTick();
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
     const items = [], failed = [];
@@ -1071,7 +1074,7 @@
       $("status").textContent = `Reading ${f.name} on this device…`;
       scanStage("intake", "active",
         "Reading file " + fileIndex + " of " + files.length + ": " + f.name,
-        10 + 45 * (fileIndex - 1) / files.length,
+        13 + 12 * (fileIndex - 1) / files.length,
         "Stage 2 of 8 · Reading " + f.name + " (" + fileIndex + "/" + files.length + ") — OCR on this device, nothing uploads.");
       await scanTick();
       let buf;
@@ -1120,8 +1123,8 @@
         checkedAt: new Date().toISOString() },
       today: today()
     };
-    scanStage("intake", "done", items.length + " file(s) read; fields extracted where readable.", 58);
-    scanStage("forensics", "active", null, 62, "Stage 3 of 8 · Checking file and pixel traces…");
+    scanStage("intake", "done", items.length + " file(s) read; fields extracted where readable.", 25);
+    scanStage("forensics", "active", null, 25, "Stage 3 of 8 · Checking file and pixel traces…");
     await scanTick();
     try { intake = DocTrust.intakePack(packItems, intakeOpts); }
     catch {
@@ -1155,17 +1158,17 @@
       "Verify names, dates and numbers before submitting.";
     // Reveal the finished stages in sequence with their real counts,
     // so the user sees identity → status → chain → government → conclusion.
-    scanStage("forensics", "done", null, 68, "Stage 4 of 8 · Cross-checking identity across documents…");
+    scanStage("forensics", "done", null, 38, "Stage 4 of 8 · Cross-checking identity across documents…");
     await scanTick();
-    scanStage("identity", "active", null, 74);
+    scanStage("identity", "active", null, 38);
     await scanTick();
-    scanStage("status", "active", null, 80, "Stage 5 of 8 · Judging class, validity and dates…");
+    scanStage("status", "active", null, 50, "Stage 5 of 8 · Judging class, validity and dates…");
     await scanTick();
-    scanStage("chain", "active", null, 86, "Stage 6 of 8 · Mapping every detail to its fetch route…");
+    scanStage("chain", "active", null, 63, "Stage 6 of 8 · Mapping every detail to its fetch route…");
     await scanTick();
-    scanStage("gov", "active", null, 92, "Stage 7 of 8 · Government evidence — what is recorded, what is yours to fetch…");
+    scanStage("gov", "active", null, 75, "Stage 7 of 8 · Government evidence — what is recorded, what is yours to fetch…");
     await scanTick();
-    scanStage("conclusion", "active", null, 97, "Stage 8 of 8 · Concluding…");
+    scanStage("conclusion", "active", null, 88, "Stage 8 of 8 · Concluding…");
     await scanTick();
     render(intake.docs, intake.result);
     scanFinish(intake.docs, intake.result);
@@ -1236,6 +1239,7 @@
     } else
       download("veridict-client-packet.md",
         DocTrust.clientPacket(lastDocs, lastResult, intake || {}, today()), "text/markdown");
+    packetEpoch = candidateEpoch; refresh(); scanFinish(lastDocs, lastResult);
     if (settings.autoAudit && DocTrust.licenceAllows(await verifiedLicence(), "auditLog"))
       setTimeout(downloadAudit, 300);
   });
