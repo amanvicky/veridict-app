@@ -1947,7 +1947,7 @@
           : flow.doneCount + "/" + flow.neededCount + " official checks complete (CBP / USCIS / CEAC)." },
       { id: "conclusion", label: "Final conclusion", state: result.verdict === "ready" ? "done" : result.verdict === "hold" ? "failed" : "blocked",
         detail: (result.conclusion || conclusion(result)).label },
-      { id: "packet", label: "Client packet + audit",
+      { id: "packet", label: "Submission Readiness Packet + audit",
         state: (docs.packetGenerated || docs.reportDownloaded) ? "done" : "blocked",
         detail: (docs.packetGenerated || docs.reportDownloaded)
           ? "Report/packet generated from this check — keep it with the audit log and fresh official copies."
@@ -4315,7 +4315,7 @@
     }
     const evidence = mismatchTable(docs);
     const lines = [
-      "# Verification report — Veridict", "",
+      "# Submission Readiness Packet — Veridict", "",
       (result.conclusion || conclusion(result)).label,
       (result.conclusion || conclusion(result)).detail,
       `Verdict: ${result.verdict.toUpperCase()} — document verification only, not a legal determination or a decision for you`,
@@ -4397,6 +4397,12 @@
       "", "## Form I-9 (after hire, employee chooses)",
       `- ${(result.i9 || i9Guidance(docs, dateStr)).note}`,
       "", "## Next step", ...next.map(x => "- " + x),
+      "", "## Redaction checklist (before this packet leaves your desk)",
+      "- [ ] Identifiers in this packet are masked; full document numbers, birth dates and addresses are not included.",
+      "- [ ] Do not attach full passport, visa, license or Green Card copies unless the client contract requires them.",
+      "- [ ] Redact any Social Security number and wage amounts on paystubs/W-2s before forwarding.",
+      "- [ ] Send only to the named client contact; keep the audit log and fresh official copies with your company.",
+      "- [ ] If the verdict is NOT PROVEN YET or REVIEW, resolve the reasons above before submission — do not forward as ready.",
       "", "## Limits",
       "Trust-nobody verification: documents are assumed possibly fake or unauthorized until independent traces agree.",
       "Local document checks plus official-source copies in the pack. Not a government determination, not Form I-9, not E-Verify, not legal advice. Documents were not uploaded by Veridict."
@@ -4612,7 +4618,7 @@
       "# Veridict — terms, security and retention sheet", "",
       `Veridict v${VERSION} · Rules reviewed ${RULES_REVIEWED}`, "",
       "## What Veridict is",
-      "A local document-verification checker for candidate documents supplied for verification.",
+      "A pre-submission risk and compliance packet for candidate documents supplied for verification: one readiness verdict (ready / review / NOT PROVEN YET) with reasons, missing documents and a redaction checklist, produced locally on the recruiter's device.",
       "It is not a government determination, Form I-9, E-Verify, background-check report, or legal advice.",
       "Ready, review and hold describe submission readiness from the documents and evidence in the pack.", "",
       "## Security and privacy",
@@ -4664,7 +4670,7 @@
     }
     const pages = [];
     for (let i = 0; i < wrapped.length; i += 48) pages.push(wrapped.slice(i, i + 48));
-    if (!pages.length) pages.push(["Veridict client packet"]);
+    if (!pages.length) pages.push(["Veridict Submission Readiness Packet"]);
     const escPdf = s => s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
     const objects = [];
     const add = body => { objects.push(body); return objects.length; };

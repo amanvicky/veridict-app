@@ -363,15 +363,15 @@ table{min-width:0}
 
 <section class="hero simple-hero">
   <p class="eyebrow">Veridict it before the client sees it</p>
-  <h1>Drop files. Watch it verify.<br>Get Real, Fake, or Not proven yet.</h1>
-  <p class="sub">Tick one attestation, drop the files — then the process starts itself: reading, forensics, cross-checks and government evidence, live on this device. Nothing uploads. Then one answer and one report. First 5 candidate checks are free in full — no account, no card.</p>
+  <h1>Drop files. Watch it verify.<br>Get a Submission Readiness Packet.</h1>
+  <p class="sub">Tick one attestation, drop the files — then the process starts itself: reading, forensics, cross-checks and government evidence, live on this device. Nothing uploads. Then one answer — ready, review, or NOT PROVEN YET with reasons — and one Submission Readiness Packet for the client file. First 5 candidate checks are free in full — no account, no card.</p>
   <ol class="steps four"><li><b>1 · Drop files</b>Whatever the candidate sent</li><li><b>2 · Live process</b>Watch each stage run</li><li><b>3 · Real or fake</b>One direct answer</li><li><b>4 · Report</b>Download for the client</li></ol>
 </section>
 
 <div class="proof">
   <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
   <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>161 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+  <div><b>162 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
 </div>
 
 
@@ -492,7 +492,7 @@ table{min-width:0}
   <div id="govFlow"></div>
   <label>Paste the government result here (CBP I-94 page, USCIS status, or CEAC result) — Veridict reads it and updates the conclusion automatically<textarea id="govPaste" rows="4" placeholder="Paste the result page text here…"></textarea></label>
   <div class="row noprint" style="margin-top:10px"><button id="govPasteBtn" type="button" class="primary" hidden>Record result &amp; update conclusion</button><span class="small">Records automatically when pasted.</span><button id="govClipBtn" type="button" class="ghost">Paste from clipboard</button><span id="govPasteMsg" class="small" role="status"></span></div>
-  <p class="small"><b>The CAPTCHA is the only manual step — by law and by design.</b> Government sites require a human to solve it; no lawful tool may solve, bypass, or scrape past it, and any tool claiming to is risking your account and the candidate's record. Veridict makes everything around it one-click: <b>Start</b> copies the first value (in the form's exact order and format) and opens the exact official form, <b>Copy next value</b> queues each next field, and when you come back the paste box is waiting — paste the result text <b>or a screenshot</b> and the conclusion updates automatically. Optional <b>Veridict Gov Helper extension</b> (free, in the <a href="https://github.com/amanvicky/veridict-app/tree/main/extension" target="_blank" rel="noopener">extension folder</a>): click <b>⚡ Autofill packet</b> on a check below and the helper fills every field on the official form for you — you only solve the CAPTCHA and submit. It never solves CAPTCHAs, never submits, and runs only on the three official government sites. Tips so you solve it once: do the check in one sitting (codes expire), don't refresh mid-check, and if a value is rejected check surname/given-name order first.</p>
+  <p class="small"><b>The CAPTCHA is the only manual step — by law and by design.</b> Government sites require a human to solve it; no lawful tool may solve, bypass, or scrape past it, and any tool claiming to is risking your account and the candidate's record. Veridict makes everything around it one-click: <b>Start</b> copies the first value (in the form's exact order and format) and opens the exact official form, <b>Copy next value</b> queues each next field, and when you come back the paste box is waiting — paste the result text <b>or a screenshot</b> and the conclusion updates automatically. Tips so you solve it once: do the check in one sitting (codes expire), don't refresh mid-check, and if a value is rejected check surname/given-name order first.</p>
   <ol class="small" style="line-height:1.7;padding-left:20px">
     <li><b>CBP I-94 (most important):</b> open <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener"><b>i94.cbp.dhs.gov</b></a> → <b>Get Most Recent I-94</b> → enter name, date of birth, passport number and issuing country from the pack → download/print the fresh I-94 → drop it in Step 1, or fill class / admit-until / passport / admission number below.</li>
     <li><b>USCIS case status:</b> open <a href="https://egov.uscis.gov/" target="_blank" rel="noopener"><b>egov.uscis.gov</b></a> → enter the receipt number from the I-797 → copy the exact status wording below (example: “Case Was Approved”).</li>
@@ -528,7 +528,7 @@ table{min-width:0}
 
 <section class="card" id="packetCard">
   <p class="step">Step 4 · Packet</p>
-  <h2>Client packet</h2>
+  <h2>Submission Readiness Packet</h2>
   <div class="grid">
     <label>Checked by (remembered — fill once, optional)
       <input id="meta_checker" placeholder="Your name">
@@ -538,7 +538,7 @@ table{min-width:0}
     </label>
   </div>
   <div class="actions noprint">
-    <button class="primary" id="packetBtn" disabled>Download client packet</button>
+    <button class="primary" id="packetBtn" disabled>Download Submission Readiness Packet</button>
     <button class="ghost" id="missingBtn" disabled>Copy missing list</button>
     <button class="ghost" id="auditBtn" disabled>Audit log</button>
     <button class="ghost" id="watchBtn" disabled>Expiry watchlist</button>
@@ -575,12 +575,11 @@ table{min-width:0}
 <section class="card licence" id="licenceCard"><a id="pricing"></a>
   <p class="step">Pricing · Premium · one-time</p>
   <h2>Unlimited verification</h2>
-  <p class="small">Your first 5 candidate checks are free in full — reading, forensics, cross-checks, government evidence, verdict and report. After that, verification itself locks: premium is unlimited candidate checks, plus the PDF client packet, audit log, expiry watchlist, print packet, batch queue, saved history, expiry alerts and exports. The price stays hidden until you reach the free limit. Want it now? Buy directly from this pricing section. One-time payment, no monthly fee. Licence is signed, works offline, and is issued to a named buyer and company.</p>
+  <p class="small">Your first 5 candidate checks are free in full — reading, forensics, cross-checks, government evidence, verdict and report. After that, verification itself locks: premium is unlimited candidate checks, plus the PDF Submission Readiness Packet, audit log, expiry watchlist, print packet, batch queue, saved history, expiry alerts and exports. The price stays hidden until you reach the free limit. Want it now? Buy directly from this pricing section. One-time payment, no monthly fee. Licence is signed, works offline, and is issued to one named recruiter (single seat). Need seats for more recruiters? Each recruiter gets their own licence — there is no shared team workspace, history stays on each recruiter's device.</p>
   <button type="button" class="ghost" id="priceReveal">Buy premium directly</button>
   <p class="small" id="priceGateNote" hidden></p>
   <div class="price-row" id="priceRow" hidden>
-    <div class="price"><b>₹4,999</b><span>Single recruiter · one-time · 1 seat</span></div>
-    <div class="price"><b>₹9,999</b><span>Team · one-time · up to 5 seats</span></div>
+    <div class="price"><b>₹4,999</b><span>Single recruiter seat · one-time</span></div>
   </div>
   <p class="small" id="payLine" hidden>Pay by UPI after emailing <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence">elugam.labs@gmail.com</a> with buyer name, company and plan. You get a signed licence key by email. Never send candidate documents. <span class="fineprint">Purchase terms apply.</span></p>
   <div class="grid">
@@ -704,7 +703,7 @@ table{min-width:0}
   <div class="grid3">
     <div class="feat"><div class="num">1</div><h3>Drop the pack</h3><p>Passport, visa, I-94, I-797, EAD, Green Card, state ID, resume — classified and read on this device.</p></div>
     <div class="feat"><div class="num">2</div><h3>One final conclusion</h3><p>RIGHT only when documents agree and government evidence matches. WRONG on material contradiction. Otherwise INSUFFICIENT EVIDENCE — never dressed up as right.</p></div>
-    <div class="feat"><div class="num">3</div><h3>Send the packet</h3><p>Masked client packet with checker, vendor, date, and SHA-256 hash. Audit log stays with your company.</p></div>
+    <div class="feat"><div class="num">3</div><h3>Send the packet</h3><p>Masked Submission Readiness Packet with verdict reasons, missing documents, redaction checklist, checker, vendor, date, and SHA-256 hash. Audit log stays with your company.</p></div>
   </div>
 </section>
 
@@ -764,7 +763,7 @@ table{min-width:0}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 161 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 162 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -785,7 +784,7 @@ table{min-width:0}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>161 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>162 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
     <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>
@@ -849,7 +848,7 @@ table{min-width:0}
         <option value="off">Off</option>
       </select>
     </label>
-    <label class="consent"><input type="checkbox" id="opt_pdfPacket"><span>PDF client packet</span></label>
+    <label class="consent"><input type="checkbox" id="opt_pdfPacket"><span>PDF Submission Readiness Packet</span></label>
     <label class="consent"><input type="checkbox" id="opt_autoAudit"><span>Automatic audit log with packet</span></label>
     <label class="consent"><input type="checkbox" id="opt_dropFirst"><span>Drop zone first</span></label>
     <label class="consent"><input type="checkbox" id="opt_requireCheckerVendor"><span>Require checker + vendor</span></label>

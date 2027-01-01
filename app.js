@@ -1544,7 +1544,7 @@
           <div class="row" style="justify-content:space-between"><b>${i + 1}. ${esc(s.label)}</b><span class="gov-pill ${s.state}">${pill(s.state)}</span></div>
           <p class="small">${esc(s.instruction)}</p>
           ${s.captcha && s.needed ? `<p class="small">🔒 ${esc(s.captcha)}</p>` : ""}
-          ${s.needed ? `<div class="row noprint"><button type="button" class="${flow.nextStep === s.id ? "primary" : "ghost"} gov-start" data-step="${s.id}" data-url="${s.url}">▶ Start: copy 1st value + open official site</button> <button type="button" class="ghost gov-copy-next" data-step="${s.id}">Copy next value</button> <button type="button" class="ghost gov-autofill" data-step="${s.id}" data-url="${s.url}" title="Needs the free Veridict Gov Helper extension">⚡ Autofill packet: copy + open site</button> <span class="small gov-queue" data-queue="${s.id}"></span> ${chips}</div>` : ""}
+          ${s.needed ? `<div class="row noprint"><button type="button" class="${flow.nextStep === s.id ? "primary" : "ghost"} gov-start" data-step="${s.id}" data-url="${s.url}">▶ Start: copy 1st value + open official site</button> <button type="button" class="ghost gov-copy-next" data-step="${s.id}">Copy next value</button> <span class="small gov-queue" data-queue="${s.id}"></span> ${chips}</div>` : ""}
         </div>`;
       }).join("");
   }
@@ -1578,20 +1578,6 @@
       return;
     }
 
-    const af = e.target.closest && e.target.closest(".gov-autofill");
-    if (af) {
-      const packet = DocTrust.govAutofillPacket(lastDocs || collect(), af.dataset.step);
-      const q = document.querySelector(`[data-queue="${af.dataset.step}"]`);
-      if (!packet || !Object.keys(packet.fields).length) {
-        if (q) q.textContent = "No values read from the pack yet — drop the documents first.";
-        return;
-      }
-      try { await navigator.clipboard.writeText(packet.marker + " " + JSON.stringify(packet)); } catch {}
-      govAwaitingReturn = true;
-      if (q) q.textContent = "Autofill packet copied — on the official site click the Veridict Helper panel, it fills every field; you solve the CAPTCHA and submit.";
-      window.open(af.dataset.url, "_blank", "noopener");
-      return;
-    }
     const nxt = e.target.closest && e.target.closest(".gov-copy-next");
     if (nxt) { await govCopyNext(nxt.dataset.step, nxt); return; }
     const tabBtn = e.target.closest && e.target.closest(".detail-tab");
