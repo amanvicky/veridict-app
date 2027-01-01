@@ -122,7 +122,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .scan-pct{font-weight:800;font-size:24px;color:var(--teal,#0b7a6e);font-variant-numeric:tabular-nums}
 .scan-count{font-size:13px;font-weight:700;color:var(--mut)}
 .scanbar{height:10px;border-radius:99px;background:rgba(120,140,170,.22);overflow:hidden;margin:10px 0}
-.scanbar i{display:block;height:100%;width:0;border-radius:99px;background:var(--teal,#0b7a6e);transition:width .35s ease}
+.scanbar.error i{background:#b3261e}.scanbar i{display:block;height:100%;width:0;border-radius:99px;background:var(--teal,#0b7a6e);transition:width 180ms ease-out}
 .scan-stage{display:grid;grid-template-columns:minmax(190px,300px) 1fr;gap:16px;align-items:center;margin:10px 0}
 @media(max-width:640px){.scan-stage{grid-template-columns:1fr}}
 .scandoc{position:relative;height:150px;border:1px solid var(--line,#d7e0ec);border-radius:12px;overflow:hidden;background:#f4f8fc;box-shadow:inset 0 0 0 1px rgba(120,140,170,.15),0 8px 20px rgba(10,35,66,.10)}
@@ -151,7 +151,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .scan-files span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 9px;border:1px solid var(--line);border-radius:99px;font-size:12px;font-weight:700;color:var(--mut)}
 .scan-files span.current{border-color:var(--teal,#0b7a6e);color:var(--teal,#0b7a6e);background:rgba(11,122,110,.08)}
 .scan-files span.done{color:var(--ok,#177245);border-color:var(--ok,#177245)}
-@media(prefers-reduced-motion:reduce){.scanpanel.running .beam,.scanpanel.running .scan-live i,.scan-steps li.active .dot{animation:none}.scanpanel.running .beam{top:66px}.scanbar i{transition:none}}
+.orient-pills{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.orient-pills .pill{opacity:.45}.orient-pills .pill.checking{opacity:1;outline:2px solid currentColor}.orient-pills .pill.done{opacity:.85}.orient-pills .pill.winner{opacity:1;font-weight:700}
+@media(prefers-reduced-motion:reduce){.orient-pills .pill{transition:none}.scanpanel.running .beam,.scanpanel.running .scan-live i,.scan-steps li.active .dot{animation:none}.scanpanel.running .beam{top:66px}.scanbar i{transition:none}}
 .scan-now{font-weight:700;margin:8px 0}
 .scan-steps{list-style:none;margin:8px 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:6px}
 @media(max-width:760px){.scan-steps{grid-template-columns:1fr}}
@@ -397,7 +398,7 @@ table{min-width:0}
 <div class="proof">
   <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
   <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>189 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+  <div><b>198 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
 </div>
 
 
@@ -442,6 +443,7 @@ table{min-width:0}
       <div>
         <p class="scan-now" id="scanNow" role="status" aria-live="polite">Waiting for documents.</p>
         <div class="scan-files" id="scanFiles" aria-label="Files being verified"></div>
+        <div class="orient-pills" id="orientPills" aria-label="Orientation passes"></div>
       </div>
     </div>
     <ol class="scan-steps" id="scanSteps"></ol>
@@ -829,7 +831,7 @@ table{min-width:0}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v4.1.1</b> · rules reviewed <b>2026-12-31</b> · 189 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v4.1.1</b> · rules reviewed <b>2026-12-31</b> · 198 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -850,7 +852,7 @@ table{min-width:0}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>189 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>198 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
     <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>

@@ -249,6 +249,7 @@
   let sandboxRun = false, sandboxActive = false, sandboxOpts = null;
   let uscisViaApi = false, stageDoc = 0;
   const lastFiles = new Map(), rotateDeg = new Map();
+  let lastOrientation = 0; // chosen OCR angle for the file just read
 
   function collect() {
     return {
@@ -849,6 +850,8 @@
         preprocess(bmp, glareShare > 0.35 ? "glare" : "raw"),
         Math.min(settings.ocrMode === "standard" ? 30000 : 45000, budget));
       add(first && first.data && first.data.text);
+      emitStage("local-ocr", "Local OCR \u00b7 checking 0\u00b0 pass\u2026");
+      emitStage("rotation-done-0", "Local OCR \u00b7 0\u00b0 pass complete");
       // Original cards/IDs often read only a few hundred chars on the first
       // pass (glare, small print, white-on-colour text). Keep trying other
       // passes until enough text is read — stopping early was leaving
@@ -860,15 +863,32 @@
         "Reading the scan on this device… OCR pass " + n + " (nothing uploads).";
         const left = hardDeadline - Date.now(); if (left < 3000) return;
         try { const r = await recognizeTimed(worker, makeSrc(), Math.min(25000, left));
-          add(r && r.data && r.data.text); } catch { /* keep partial lines */ } };
+          const t = (r && r.data && r.data.text) || ""; add(t); return t;
+        } catch { return ""; /* keep partial lines */ } };
       // Rotated page: first pass reads gibberish with zero anchors.
       // Try sideways/upside-down NOW, before spending the budget on
       // contrast/glare/threshold passes of a sideways image.
+      lastOrientation = 0;
       if (DocTrust.anchorScore(lines.join("\n")) === 0 && Date.now() < deadline) {
+        // Deterministic 0 -> 90 -> 180 -> 270; pick highest-scoring
+        // valid pass and keep only its text (gibberish never merged in).
+        const passes = [{ angle: 0, text: lines.join("\n") }];
         let rn = 2;
-        for (const deg of [90, 270, 180]) {
-          if (enough() || DocTrust.anchorScore(lines.join("\n")) > 0) break;
-          await pass(() => preprocess(rotatedCanvas(bmp, deg), "contrast"), rn++);
+        for (const deg of [90, 180, 270]) {
+          if (Date.now() > deadline) break;
+          emitStage("rotation-checking-" + deg, "Rotation sweep \u00b7 checking " + deg + "\u00b0 pass\u2026");
+          const t = await pass(() => preprocess(rotatedCanvas(bmp, deg), "contrast"), rn++);
+          emitStage("rotation-done-" + deg, "Rotation sweep \u00b7 " + deg + "\u00b0 pass complete");
+          passes.push({ angle: deg, text: t || "" });
+          if (DocTrust.orientationPick(passes, hintType).anchors >= 3) break;
+        }
+        const best = DocTrust.orientationPick(passes, hintType);
+        if (best.anchors > 0) {
+          lastOrientation = best.angle;
+          lines.length = 0; seen.clear(); add(best.text);
+          emitStage("orientation-locked", "Orientation " + best.angle + "\u00b0 locked");
+          $("status").textContent = "Orientation " + best.angle +
+            "\u00b0 chosen \u2014 document words read. Verifying\u2026";
         }
       }
       if (!enough()) await pass(() => contentCrop(bmp) || preprocess(bmp, "contrast"), 2);
@@ -884,7 +904,7 @@
       // scan in Chrome/Firefox read 0 fields). Budget-guarded by pass().
       if (!enough() && DocTrust.anchorScore(lines.join("\n")) === 0) {
         let n = 6;
-        for (const deg of [90, 270, 180]) {
+        for (const deg of [90, 180, 270]) {
           if (enough()) break;
           await pass(() => preprocess(rotatedCanvas(bmp, deg), "contrast"), n++);
         }
@@ -907,7 +927,7 @@
     }
     if ("TextDetector" in window && lines.join(" ").length < 40) {
       // Sideways/upside-down phone photo: rotated passes before giving up.
-      for (const deg of [90, 270, 180]) {
+      for (const deg of [90, 180, 270]) {
         const c = document.createElement("canvas");
         c.width = bmp.height; c.height = bmp.width;
         const x = c.getContext("2d");
@@ -1082,7 +1102,48 @@
     ["packet", "Report / packet", "Download the report with reasons and hash."]
   ];
   let scan = null;
-  const scanTick = () => new Promise(r => setTimeout(r, 40));
+  const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches
+    || navigator.webdriver; // headless/test runs bypass animation
+  const scanTick = () => new Promise(r => setTimeout(r, reducedMotion() ? 0 : 40));
+  // Stage-driven live layer: emitted from real pipeline events only,
+  // never artificial timers. Pills highlight as each pass completes.
+  const stageEvents = [];
+  let runToken = 0, runAbort = null;
+  const STAGE_WEIGHTS = { "local-ocr": 15, "orientation-locked": 55,
+    "mask-check": 75, "gov-diff": 90, "verdict-lock": 100 };
+  function setBar(pct, error) {
+    const fill = $("scanFill"), bar = $("scanBar");
+    if (fill) fill.style.width = pct + "%";
+    if (bar) { bar.setAttribute("aria-valuenow", String(pct));
+      bar.classList.toggle("error", !!error); }
+    if ($("scanPct")) $("scanPct").textContent = pct + "%";
+    if (scan) scan.percent = pct;
+  }
+  function emitStage(stage, detail, token) {
+    if (token != null && token !== runToken) return; // stale run: no frame
+    stageEvents.push({ stage, detail: detail || "", at: Date.now() });
+    window.__veridictStages = stageEvents;
+    const now = $("scanNow"); if (now && detail) now.textContent = detail;
+    // Deterministic weights, real completions only. Rotation segment
+    // 15->55 divides across executed passes; sweep completion (locked
+    // or intake done) jumps to 55 even on early-exit 0-degree pass.
+    if (stage === "failed") setBar(scan ? scan.percent : 0, true);
+    else if (stage.startsWith("rotation-done-")) {
+      const done = new Set(stageEvents.filter(e =>
+        e.stage.startsWith("rotation-done-")).map(e => e.stage)).size;
+      setBar(Math.round(15 + Math.min(4, done) / 4 * 40));
+    } else if (STAGE_WEIGHTS[stage] != null) setBar(STAGE_WEIGHTS[stage]);
+    const pills = $("orientPills");
+    if (pills && /rotation|orientation/i.test(stage)) {
+      const angles = [0, 90, 180, 270];
+      pills.innerHTML = angles.map(a => {
+        const done = stageEvents.some(e => e.stage === "rotation-done-" + a);
+        const checking = stage === "rotation-checking-" + a;
+        const winner = stage === "orientation-locked" && detail.includes(a + "\u00b0");
+        return `<span class="pill ${winner ? "winner" : checking ? "checking" : done ? "done" : ""}">${a}\u00b0${winner ? " \u2713" : ""}</span>`;
+      }).join("");
+    }
+  }
   function renderScan() {
     const panel = $("scanPanel"); if (!panel || !scan) return;
     panel.hidden = false;
@@ -1120,7 +1181,11 @@
     scan = { running: true, percent: 2, now: now || "Starting verification…", stages: {}, yours: "",
       files: files || [], currentFile: -1, stamp: "", finishKind: "" };
     scan.stages.intake = { state: "active" };
-    renderScan();
+    stageEvents.length = 0; window.__veridictStages = stageEvents;
+    runToken++; if (runAbort) runAbort.abort();
+    runAbort = ("AbortController" in window) ? new AbortController() : null;
+    const pills = $("orientPills"); if (pills) pills.innerHTML = "";
+    renderScan(); setBar(0);
   }
   function scanStage(id, state, detail, percent, now) {
     if (!scan) scanStart();
@@ -1153,12 +1218,14 @@
     scan.percent = cv ? cv.percent : Math.round(SCAN_STAGES.filter(([id]) =>
       (scan.stages[id] || {}).state === "done").length / SCAN_STAGES.length * 100);
     const label = (result.conclusion || {}).label || result.verdict || "";
+    emitStage("verdict-lock", "Verdict lock \u00b7 " + label);
     scan.now = "Verification sequence finished — " + label + ".";
     scan.yours = cv ? ("Your part next: " + cv.nextAction) : "";
     renderScan();
   }
   function scanReset() {
-    scan = null;
+    scan = null; stageEvents.length = 0; window.__veridictStages = stageEvents;
+    const pills = $("orientPills"); if (pills) pills.innerHTML = "";
     const panel = $("scanPanel");
     if (panel) { panel.hidden = true; panel.classList.remove("running", "finished-ok", "finished-bad", "finished-wait"); }
   }
@@ -1285,6 +1352,7 @@
       items.push({ name: f.name, text, sha256, size: f.size, meta: inspected.meta,
         source: /\.txt$/i.test(f.name) && sandboxRun ? "text" : "", fallbackText: !!f.__fallbackText,
         width: imgW, decodeFailed: isImage && !bmp, ocrFailed: bundledOcrFailed,
+        orientation: isImage ? lastOrientation : 0,
         kind: isImage ? "image" : /\.pdf$/i.test(f.name) ? "pdf" : "text",
         viewUrl: (isImage || /\.pdf$/i.test(f.name)) ? URL.createObjectURL(f) : "",
         fileFindings: [...inspected.findings, ...pixels] });
@@ -1311,7 +1379,8 @@
         checkedAt: new Date().toISOString() },
       today: today()
     };
-    scanStage("intake", "done", items.length + " file(s) read; fields extracted where readable.", 13);
+    emitStage("orientation-locked", "Rotation sweep complete");
+    scanStage("intake", "done", items.length + " file(s) read; fields extracted where readable.", 55);
     scanStage("forensics", "active", null, 13, "Stage 2 of 8 · Checking file and pixel traces…");
     await scanTick();
     try { intake = DocTrust.intakePack(packItems, intakeOpts); }
@@ -1355,6 +1424,8 @@
     await scanTick();
     scanStage("chain", "active", null, 50, "Stage 5 of 8 · Mapping every detail to its fetch route…");
     await scanTick();
+    emitStage("mask-check", intake.maskedFields && intake.maskedFields.length ? "Mask check \u00b7 masked field found" : "Mask check \u00b7 no masked fields");
+    emitStage("gov-diff", "UTC .gov diff \u00b7 comparing government evidence");
     scanStage("gov", "active", null, 63, "Stage 6 of 8 · Government evidence — what is recorded, what is yours to fetch…");
     await scanTick();
     scanStage("conclusion", "active", null, 75, "Stage 7 of 8 · Concluding…");
@@ -1865,7 +1936,8 @@
     const el = $("diagOut"); if (!el) return;
     const all = intakeNow.classified || [];
     const statusHtml = all.length ? "<h3>File status</h3>" + all.map(x =>
-      `<div class="finding ${/^FAILED/.test(x.status || "") ? "review" : x.status === "PARSED" ? "ok" : ""}"><b>${esc(x.status || DocTrust.fileStatus(x))}</b> · ${esc(x.filename)} · ${x.found.length} field(s) read</div>`).join("") : "";
+      `<div class="finding ${/^FAILED/.test(x.status || "") ? "review" : x.status === "PARSED" ? "ok" : ""}"><b>${esc(x.status || DocTrust.fileStatus(x))}</b> · ${esc(x.filename)} · ${x.found.length} field(s) read${x.orientation ? " · orientation " + x.orientation + "\u00b0" : ""}</div>`).join("") : "";
+    if (all.some(x => /^FAILED/.test(x.status || ""))) emitStage("failed", "Halted \u2014 a file failed; no free check used.");
     const bad = all.filter(x => !x.found.length);
     if (!bad.length) { el.innerHTML = statusHtml; return; }
     el.innerHTML = statusHtml + "<h3>Could not read — why, and the fix</h3>" + bad.map(x => {

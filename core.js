@@ -3923,7 +3923,7 @@
       classified.push({ filename: f.name || f.filename || "unnamed", type: c.type,
         label: c.label, confidence: c.confidence, reasons: c.reasons, found: fields.found,
         textChars: (f.text || "").length, ocrConfidence: f.ocrConfidence,
-        nameParts: surnameGiven(f.text || ""),
+        nameParts: surnameGiven(f.text || ""), orientation: f.orientation || 0,
         repeated: repeatedDetails(c.type, f.text || ""), template: templateScore(c.type, f.text || ""),
         fileFindings: f.fileFindings || [], meta: f.meta || {},
         size: f.size, source: f.source || "", fallbackText: !!f.fallbackText,
@@ -5116,7 +5116,29 @@
   function rotationPlan(text, confidence) {
     const low = anchorScore(text) === 0 ||
       (typeof confidence === "number" && confidence < 55);
-    return low ? [0, 90, 270, 180] : [0];
+    return low ? [0, 90, 180, 270] : [0];
+  }
+  // Deterministic orientation pick: highest anchor score wins, then
+  // most readable chars; a pass with zero anchors is never "valid".
+  function orientationPick(passes, type) {
+    let best = null;
+    for (const p of passes || []) {
+      const text = String((p && p.text) || "");
+      let fields = 0;
+      if (type && type !== "unknown") {
+        try { fields = extractDocumentFields(type, text).found.length; } catch {}
+      }
+      const confidence = anchorScore(text) * 1000 +
+        Math.min(999, text.replace(/\s/g, "").length);
+      // Rank: field_count, then confidence, then -angle_penalty.
+      const rank = [fields, confidence, -(((p && p.angle) || 0) / 90)];
+      if (!best || rank[0] > best.rank[0] ||
+          (rank[0] === best.rank[0] && (rank[1] > best.rank[1] ||
+           (rank[1] === best.rank[1] && rank[2] > best.rank[2]))))
+        best = { angle: (p && p.angle) || 0, text, score: confidence,
+          fields, rank, anchors: anchorScore(text) };
+    }
+    return best || { angle: 0, text: "", score: 0, fields: 0, anchors: 0 };
   }
   // Explicit diagnostic instead of a silent "0 fields read": why, plus the
   // two recovery actions (rotate/re-OCR, paste raw text into same engine).
@@ -5522,7 +5544,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
