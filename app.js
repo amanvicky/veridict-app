@@ -1538,7 +1538,7 @@
     const flow = DocTrust.govFlow(docs || collect());
     govCopyValues = [];
     const pill = s => s === "match" ? "✓ MATCH" : s === "mismatch" ? "✗ MISMATCH"
-      : s === "stale" ? "⚠ STALE — re-check" : s === "recorded" ? "✓ RECORDED" : s === "not-needed" ? "NOT NEEDED" : "○ NOT RECORDED";
+      : s === "stale" ? "⚠ STALE — re-check" : s === "recorded" ? "✓ RECORDED" : s === "needs-read" ? "◐ NEEDS READ" : s === "not-needed" ? "NOT NEEDED" : "○ NOT RECORDED";
     el.innerHTML = `<p class="small"><b>Government verification: ${flow.doneCount}/${flow.neededCount} complete.</b> ${esc(flow.gate)}</p>` +
       flow.steps.map((s, i) => {
         const chips = s.copyFields.map(f => {
@@ -1550,7 +1550,7 @@
           <div class="row" style="justify-content:space-between"><b>${i + 1}. ${esc(s.label)}</b><span class="gov-pill ${s.state}">${pill(s.state)}</span></div>
           <p class="small">${esc(s.instruction)}</p>
           ${s.captcha && s.needed ? `<p class="small">🔒 ${esc(s.captcha)}</p>` : ""}
-          ${s.needed ? `<div class="row noprint"><button type="button" class="${flow.nextStep === s.id ? "primary" : "ghost"} gov-start" data-step="${s.id}" data-url="${s.url}">▶ Start: copy 1st value + open official site</button> <button type="button" class="ghost gov-copy-next" data-step="${s.id}">Copy next value</button> <span class="small gov-queue" data-queue="${s.id}"></span> ${chips}</div>` : ""}
+          ${s.needed && s.state !== "needs-read" ? `<div class="row noprint"><button type="button" class="${flow.nextStep === s.id ? "primary" : "ghost"} gov-start" data-step="${s.id}" data-url="${s.url}">▶ Start: copy 1st value + open official site</button> <button type="button" class="ghost gov-copy-next" data-step="${s.id}">Copy next value</button> <span class="small gov-queue" data-queue="${s.id}"></span> ${chips}</div>` : ""}
         </div>`;
       }).join("");
   }

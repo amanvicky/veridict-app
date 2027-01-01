@@ -198,6 +198,10 @@
     if (e.validTo && ["C09", "C08", "A03", "A05", "A10", "A12", "C19", "C33"].includes(normalizeCategory(e.category)))
       return { basis, unrestricted: true, employerSpecific: false, expires: e.validTo,
         label: `EAD category ${normalizeCategory(e.category)} (${EAD_CATEGORIES[normalizeCategory(e.category)] || "see card"}) — any employer until the card date` };
+    const cls = (docs.visa || {}).class || i.class || n.class || (docs.freshI94 || {}).class || "";
+    if (!cls && !n.receipt && !e.category && !i.admitUntil)
+      return { basis, unrestricted: false, employerSpecific: false, undetected: true, expires: "",
+        label: "Work authorization not detected yet — no status class or approval was read from the documents" };
     return { basis, unrestricted: false, employerSpecific: true,
       expires: (docs.freshI94 || {}).admitUntil || i.admitUntil || n.validTo || e.validTo || "",
       label: "Employer-specific status — authorized only for the petitioner/employer on the approval, until the admit-until / petition date" };
@@ -905,6 +909,9 @@
     if (!s) return "";
     s = String(s).trim();
     if (/^d\s*\/\s*s$/i.test(s)) return "D/S";
+    let cm = s.match(/\b(\d{1,2})(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(\d{4})\b/i);
+    if (cm) { const mo = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(cm[2].toLowerCase()) / 3 + 1;
+      const iso = `${cm[3]}-${String(mo).padStart(2, "0")}-${cm[1].padStart(2, "0")}`; return d(iso) ? iso : ""; }
     let m = s.match(/(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
     if (m) { const iso = `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`; return d(iso) ? iso : ""; }
     m = s.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
@@ -1234,7 +1241,7 @@
       if (clsK === "O3")
         F.push({ sev: "hold", area: "Status class", msg: "! O-3 dependents cannot work in the US. This class does not authorize work." });
     }
-    F.push({ sev: "ok", area: "Work authorization", msg: workAuth.label + "." });
+    F.push({ sev: workAuth.undetected ? "review" : "ok", area: "Work authorization", msg: workAuth.label + "." });
 
     // Names: same tokens in any order is the same name (surname-first is normal
     // on visas and MRZ). A subset is a middle-name question. No overlap is hold.
@@ -1925,27 +1932,32 @@
     const hasDocs = ["passport","visa","i94","freshI94","i797","ead","greenCard","usCitizen","stateId","ds160"].some(k => anyVal(docs[k]))
       || (docs.fileFindings || []).length > 0;
     const hasFiles = (docs.classified || []).length > 0 || (docs.fileFindings || []).length > 0;
+    const fieldsRead = ["candidate","passport","visa","i94","i797","ead","greenCard","stateId","ds160"]
+      .some(k => anyVal(docs[k])) || (docs.classified || []).some(x => (x.found || []).length);
     const govState = flow.steps.some(s => s.state === "mismatch" || s.outcome === "adverse") ? "failed"
       : flow.complete ? "done"
-      : flow.neededCount === 0 && hasDocs ? "done" : "blocked";
+      : flow.neededCount === 0 && !flow.pendingCount && hasDocs
+          && ["us-citizen","green-card"].includes(flow.basis) ? "done" : "blocked";
     const stages = [
-      { id: "intake", label: "Intake + OCR reading", state: !hasFiles ? "blocked" : bad(/intake|ocr|unread|classif/i),
-        detail: hasFiles ? "Files classified, scans read on-device, fields extracted. Nothing uploads."
+      { id: "intake", label: "Intake + OCR reading", state: !hasFiles || !fieldsRead ? "blocked" : "done",
+        detail: hasFiles && !fieldsRead ? "Files received, but no fields could be read from them yet — clearer copies are needed before checks can run."
+          : hasFiles ? "Files classified, scans read on-device, fields extracted. Nothing uploads."
           : hasDocs ? "Fields were pasted/typed — no file was read, so no OCR or file evidence exists for this check."
           : "No documents given yet — nothing has been read." },
-      { id: "forensics", label: "File + pixel forensics", state: !(docs.fileFindings || []).length ? "blocked" : bad(/file|image|editor|incremental|metadata|font|patch|noise/i),
+      { id: "forensics", label: "File + pixel forensics", state: !(docs.fileFindings || []).length ? "blocked" : has("hold", /file|image|editor|incremental|metadata|font|patch|noise/i) ? "failed" : "done",
         detail: (docs.fileFindings || []).length ? "Editor traces, re-saves, pasted patches and metadata checked on every file." : "No file dropped yet — typed fields alone get no file forensics." },
-      { id: "identity", label: "Identity cross-check", state: !(docs.candidate || {}).name ? "blocked" : bad(/name|dob|passport|mrz|barcode|mismatch/i),
+      { id: "identity", label: "Identity cross-check", state: !(docs.candidate || {}).name ? "blocked" : has("hold", /name|dob|passport|mrz|barcode|mismatch/i) ? "failed" : "done",
         detail: "Name, birth date, passport, MRZ and barcode compared across documents." },
       { id: "status", label: "Status, class + dates",
-        state: ![(docs.visa||{}).class,(docs.i94||{}).class,(docs.i797||{}).validTo,(docs.ead||{}).validTo,(docs.greenCard||{}).cardExpires,(docs.usCitizen||{}).expiry].some(Boolean) ? "blocked" : bad(/expir|admit|class|valid|assignment|work auth/i),
+        state: ![(docs.visa||{}).class,(docs.i94||{}).class,(docs.i797||{}).validTo,(docs.ead||{}).validTo,(docs.greenCard||{}).cardExpires,(docs.usCitizen||{}).expiry].some(Boolean) ? "blocked" : has("hold", /expir|admit|class|valid|assignment|work auth/i) ? "failed" : "done",
         detail: "Class, validity, admit-until and assignment coverage judged against today." },
-      { id: "chain", label: "Document chain + missing", state: !hasDocs || (result.alternatives || []).length ? "blocked" : bad(/missing|chain|receipt/i),
+      { id: "chain", label: "Document chain + missing", state: !hasDocs && !hasFiles ? "blocked" : "done",
         detail: "Every identifier generates its next check; missing documents get alternatives." },
       { id: "gov", label: "Government evidence", state: govState,
-        detail: flow.neededCount === 0 ? "No government check generated for this basis."
+        detail: flow.pendingCount ? "Government checks waiting on a clearer read — identifiers not extracted yet."
+          : flow.neededCount === 0 ? "No government check generated for this basis."
           : flow.doneCount + "/" + flow.neededCount + " official checks complete (CBP / USCIS / CEAC)." },
-      { id: "conclusion", label: "Final conclusion", state: result.verdict === "ready" ? "done" : result.verdict === "hold" ? "failed" : "blocked",
+      { id: "conclusion", label: "Final conclusion", state: !hasDocs && !hasFiles ? "blocked" : result.verdict === "hold" ? "failed" : "done",
         detail: (result.conclusion || conclusion(result)).label },
       { id: "packet", label: "Submission Readiness Packet + audit",
         state: (docs.packetGenerated || docs.reportDownloaded) ? "done" : "blocked",
@@ -2262,7 +2274,7 @@
     const uscis = (from, receipt, what) => add(from, "uscisStatus",
       "USCIS case status" + (what ? " (" + what + ")" : ""), "receipt number", receipt,
       "government", 2, "Fetch on egov.uscis.gov from the receipt read on the given document; paste the exact status wording back.", OFFICIAL.uscisStatus);
-    const ceac = (from, appId) => add(from, "ceacStatus", "CEAC visa (application )?status",
+    const ceac = (from, appId) => add(from, "ceacStatus", "CEAC visa application status",
       "application / DS-160 ID", appId, "government", 2,
       "Fetch on ceac.state.gov from the ID read on the given document; record issued/refused/processing.", OFFICIAL.ceac);
     const ask = (from, target, via, viaValue, priority, why) =>
@@ -2864,7 +2876,7 @@
       ["issueDate","Issue date","issueDate","issue-vs-entry date logic",["issue"],0],
       ["employer","Petitioner / employer","employer","I-797 + LCA for this petitioner",["petitioner","employer"],0],
       ["annotation","Annotation (may carry a receipt)","annotation","USCIS case status if a receipt is printed there",["annotation","receipt"],1],
-      ["applicationId","DS-160 / application ID","applicationId","CEAC visa (application )?status",["application","ds-160"],1]],
+      ["applicationId","DS-160 / application ID","applicationId","CEAC visa application status",["application","ds-160"],1]],
     i94: [["name","Name","name","fresh CBP I-94 + travel history (with date of birth + passport number)",["name"],0],
       ["dob","Birth date","dob","fresh CBP I-94 + travel history (with name + passport number)",["birth","dob"],2],
       ["passportNo","Passport number (Document Number)","passportNo","fresh CBP I-94 + travel history + passport bio page",["passport"],1],
@@ -2933,7 +2945,7 @@
     i485: [["aNumber","USCIS / A-number","aNumber","Green Card / EAD agreement",["a-number","uscis"],1]],
     i765: [["category","I-765 category","category","EAD under-document for this category",["category"],0]],
     i131: [["documentType","Travel document type","documentType","advance-parole / reentry-permit companion asks",["document"],0]],
-    ds160: [["applicationId","DS-160 application ID","applicationId","CEAC visa (application )?status",["application","ds-160"],1],
+    ds160: [["applicationId","DS-160 application ID","applicationId","CEAC visa application status",["application","ds-160"],1],
       ["location","Consulate / location","location","CEAC location field",["location","consulate"],0]],
     i20: [["sevisId","SEVIS ID","sevisId","I-20 identity cross-check (no public SEVIS lookup)",["sevis"],1],
       ["school","School","school","program/employer agreement",["school"],0],
@@ -3050,6 +3062,23 @@
 
   // ---- Text extraction. Fields are never copied from one document to another:
   // a value only lands on the document it was read from, so cross-checks stay real.
+  // Single-line pastes/OCR merge labels into values ("Priya Sharma DOB",
+  // "Example LLC Valid From"). Cut a captured name/employer at the first
+  // following field label so cross-checks compare the real value.
+  const LABEL_TAIL = /\s+(?:DOB|Date of Birth|Birth Date|Passport\s*(?:No\.?|Number|Expiry)|Visa\s*(?:Class|Expiry|Type)|Given Names?|Surname|Last Name|First Name|Class(?: of Admission)?|Expiry|Expiration(?: Date)?|Valid\s*(?:From|To|Until)|Receipt(?: Number)?|Petitioner|Beneficiary|Admission(?: Number)?|Admit Until|Nationality|Country of \w+|Issue Date|Date of Issue|Employer|Assignment End)\b.*$/i;
+  const trimLabelTail = v => String(v || "").replace(LABEL_TAIL, "").replace(/[\s,\-]+$/, "").trim();
+  // Surname/given in colon form, bare form ("Surname SHARMA"), or label
+  // line with the value on the next line (visa foil / CBP printout).
+  function surnameGiven(t) {
+    const grab = re => { const m = (t || "").match(re); return m ? trimLabelTail(m[1]) : ""; };
+    const sur = grab(/(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i)
+      || grab(/(?:surname|last name)\s*\n\s*([A-Za-z][A-Za-z .,'-]{1,50})/i)
+      || grab(/\b[Ss]urname\s+([A-Z][A-Z .'-]{1,40}?)(?=\s+(?:[Gg]iven|[Ff]irst)\b|\n|$)/);
+    const giv = grab(/(?:first\s*\(given\)\s*name|given names?|first name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i)
+      || grab(/(?:given names?|first name)\s*\n\s*([A-Za-z][A-Za-z .,'-]{1,50})/i)
+      || grab(/\bgiven names?\s+([A-Z][A-Z .'-]{1,40}?)(?=\s+(?:visa|passport|class|expir|birth|nationality)\b|\n|$)/i);
+    return { sur, giv };
+  }
   function extractPaste(text, _inSection) {
     const t = text || "";
     const out = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {},
@@ -3114,8 +3143,7 @@
     if (mrz) set(out.passport, "mrz", mrz[0].replace(/\s*\n\s*/, "\n"), "MRZ");
     // Surname + given names: "Last Name: TESTER / First Name: JOHN" must
     // not collapse to the surname alone.
-    const sur = grab(/(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
-    const giv = grab(/(?:first\s*\(given\)\s*name|given names?|first name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+    const { sur, giv } = surnameGiven(t);
     if (sur && giv) set(out.candidate, "name", (giv + " " + sur).replace(/\s+/g, " ").trim(), "name (given + surname)");
     // Labelled fields land on their own document, not only the candidate:
     // a pasted pack stating passport/visa/I-94/I-797 fields must fill
@@ -3148,6 +3176,7 @@
     set(out.stateId, "number", grab(/(?:lic#?|license\s*(?:no\.?|number)|state id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i), "state ID number");
     for (const [doc, label] of [[out.passport, "passport"], [out.visa, "visa"], [out.i94, "i-?94"], [out.i797, "i-?797[a-z]?"]]) {
       if (!doc.name) set(doc, "name", grab(new RegExp("name on (?:the )?" + label + "\\s*[:\\-]\\s*([A-Za-z][A-Za-z .,'-]{2,60})", "i")), label.replace("?", "") + " name");
+      if (doc.name) doc.name = trimLabelTail(doc.name);
       if (doc.name && doc.name.includes(","))
         doc.name = doc.name.split(",").slice(1).join(" ").trim() + " " + doc.name.split(",")[0].trim();
     }
@@ -3170,6 +3199,21 @@
     }
     for (const doc of [out.visa, out.i94, out.i797])
       if (doc.class) doc.class = doc.class.replace(/^(H|L|O|E|F|B|J)-?(\d)([AB])?$/, "$1-$2$3");
+    // Visa foil wording: "Visa Type/Class H-1B", "Visa: H-1B",
+    // "Expiration Date: 30SEP2028" (compact date included).
+    if (/visa/i.test(t)) {
+      if (!out.visa.class) set(out.visa, "class",
+        (grab(/(?:visa\s*type\s*\/\s*class|type\s*\/\s*class|visa)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|F-?[12]|B-?[12])\b/i) || "").toUpperCase()
+          .replace(/^(H|L|O|E|F|B)-?(\d)([AB])?$/, "$1-$2$3"), "visa class");
+      if (!out.visa.expiry) set(out.visa, "expiry",
+        dateAfter(["visa expiration date", "expiration date", "visa expiry", "expiry date"])
+        || parseDate(grab(/expir\w*(?:\s*date)?\s*[:\-]?\s*(\d{1,2}[A-Za-z]{3}\d{4})/i)), "visa expiry");
+      if (!out.visa.name && sur && giv) set(out.visa, "name", (giv + " " + sur).trim(), "visa name");
+    }
+    for (const doc of [out.candidate, out.passport, out.visa, out.i94, out.i797, out.ead, out.stateId])
+      if (doc.name) doc.name = trimLabelTail(doc.name);
+    if (out.i797.employer) out.i797.employer = trimLabelTail(out.i797.employer);
+    if (out.candidate.submittingEmployer) out.candidate.submittingEmployer = trimLabelTail(out.candidate.submittingEmployer);
     // Sectioned pack ("Passport\n...\nI-94\n...\nI-797\n..."): run the
     // per-document extractor on each section so generic labels (Name,
     // Expiry, Class, Valid From) map to the document they sit under.
@@ -3216,13 +3260,12 @@
   function extractDocumentFields(type, text) {
     const t = text || "", base = extractPaste(t, true);
     const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
-    const sur0 = grab(/\b(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
-    const giv0 = grab(/\b(?:first\s*\(given\)\s*name|given names?|first name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+    const { sur: sur0, giv: giv0 } = surnameGiven(t);
     // "Surname: X / Given Names: Y" is the full name — the old bare "name"
     // label matched inside "Surname:" and kept the surname alone.
-    const name = (sur0 && giv0 ? (giv0 + " " + sur0).replace(/\s+/g, " ").trim() : "")
+    const name = trimLabelTail((sur0 && giv0 ? (giv0 + " " + sur0).replace(/\s+/g, " ").trim() : "")
       || grab(/\b(?:beneficiary|applicant|full name|name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i)
-      || base.candidate.name || "";
+      || base.candidate.name || "");
     const cls = (grab(/(?:class of admission|visa class|status class|class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase();
     const passNo = (() => { const v = grab(/passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i); return v && /\d/.test(v) ? v.toUpperCase() : ""; })();
     const out = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {},
@@ -3277,8 +3320,7 @@
       // Entry, Class of Admission, Admit Until Date, Last/Surname,
       // First (Given) Name, Birth Date, Document Number (= passport
       // number), Country of Issuance.
-      const sur = grab(/(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
-      const giv = grab(/(?:first\s*\(given\)\s*name|first name|given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+      const { sur, giv } = surnameGiven(t);
       const i94Dob = base.i94.dob || firstDateAfter(t, ["birth date", "date of birth"]);
       const i94Admit = base.i94.admitUntil || firstDateAfter(t, ["admit until date", "admit until", "valid until", "stay until"]);
       // Entry label is often OCR-merged/garbled; if it does not read, the
@@ -3307,7 +3349,7 @@
       found(doc.entryDate && "entry date"); found(doc.countryIssuance && "country of citizenship/issuance");
     } else if (type === "i797") {
       out.i797 = { name, class: cls,
-        employer: grab(/(?:petitioner|employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i),
+        employer: trimLabelTail(grab(/(?:petitioner|employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i)),
         receipt: base.i797.receipt || (grab(/\b([A-Z]{3}[0-9]{10})\b/) || "").toUpperCase(),
         validFrom: firstDateAfter(t, ["valid from", "validity period from"]),
         validTo: firstDateAfter(t, ["valid to", "valid until", "validity period to"]) };
@@ -3371,8 +3413,7 @@
       if (out.stateId.name && !out.candidate.name) out.candidate.name = out.stateId.name;
       found(out.stateId.name && "state ID name"); found(out.stateId.dob && "state ID DOB"); found(out.stateId.expiry && "state ID expiry");
     } else if (type === "greenCard") {
-      const sur = grab(/(?:surname|last name)\s*[:\-]?\s*([A-Za-z][A-Za-z' -]{1,40})/i);
-      const giv = grab(/(?:given names?|first name)\s*[:\-]?\s*([A-Za-z][A-Za-z' -]{1,40})/i);
+      const { sur, giv } = surnameGiven(t);
       out.greenCard = {
         name: (giv && sur ? giv + " " + sur : name).replace(/\s+/g, " ").trim(),
         dob: base.candidate.dob || firstDateAfter(t, ["date of birth", "birth"]),
@@ -4151,6 +4192,14 @@
     // alone cannot run CEAC, so counting it inflates the total.
     const workEvidence = ["WORKVISA","VISA","EAD","NONIMMIGRANT"].includes(norm(docs.basis || c.basis || ""))
       || !!(v.class || i94.class || fr.class || n.class || n.receipt || e.category || e.receipt || ds160);
+    // A classified visa/I-94/I-797/EAD file whose fields OCR could not
+    // read still generates its government check — as NEEDS-READ, never
+    // "NOT NEEDED" (that closed the gov stage as done on unread packs).
+    const present = new Set(docs.presentTypes || []);
+    for (const x of docs.classified || []) if (x && x.type) present.add(x.type);
+    const cbpDocPresent = ["visa","i94","i797","ead","ds160"].some(k => present.has(k));
+    const cbpRunnable = !!(fullNameReady(docs) && (p.number || v.passportNo || i94.passportNo));
+    function fullNameReady(d) { return !!((d.candidate||{}).name || (d.passport||{}).name || (d.i94||{}).name); }
     const rows = govCompare(docs);
     const cbpRows = rows.slice(0, 6);
     // Class + date alone could be another person's record: a government
@@ -4188,7 +4237,11 @@
     const dobUS = dobM ? dobM[2] + "/" + dobM[3] + "/" + dobM[1] : dobRaw;
     const steps = [
       { id: "cbp", label: "CBP I-94 — fresh stay record", url: "https://i94.cbp.dhs.gov/search/recent-search",
-        needed: basis === "work-visa" && workEvidence, state: basis === "work-visa" && workEvidence ? cbpState : "not-needed",
+        needed: basis === "work-visa" && (workEvidence || cbpDocPresent),
+        state: basis !== "work-visa" ? "not-needed"
+          : cbpState !== "not-recorded" ? cbpState
+          : (workEvidence || cbpDocPresent) && !cbpRunnable ? "needs-read"
+          : (workEvidence || cbpDocPresent) ? cbpState : "not-needed",
         instruction: "One click below copies the first value and opens the exact CBP form. Paste each value in order (Copy next value), accept the terms, solve the CAPTCHA once, submit — then copy the result page and paste it back here (or paste a screenshot).",
         captcha: "CBP shows a CAPTCHA only a human may solve — Veridict never solves or bypasses it. Everything before and after it is one-click here.",
         copyFields: cf([["First (given) name", given], ["Last (surname) name", surname],
@@ -4197,14 +4250,18 @@
           ["Document type", (p.number || v.passportNo || i94.passportNo) ? "Passport" : ""],
           ["Document number", p.number || v.passportNo || i94.passportNo]]) },
       { id: "uscis", label: "USCIS — case status", url: "https://www.uscis.gov/casestatus",
-        needed: !!receipt, state: !receipt ? "not-needed" : govBinding(docs).uscisStale ? "stale" : govBinding(docs).uscisStatus ? "recorded" : "not-recorded",
+        needed: !!receipt || present.has("i797") || present.has("ead"),
+        state: receipt ? (govBinding(docs).uscisStale ? "stale" : govBinding(docs).uscisStatus ? "recorded" : "not-recorded")
+          : (present.has("i797") || present.has("ead")) ? "needs-read" : "not-needed",
         captcha: "If USCIS shows a CAPTCHA, only a human may solve it — Veridict never solves or bypasses it. The automatic API option below avoids this check entirely.",
         instruction: receipt ? "One click copies the receipt number and opens USCIS Case Status. Paste, solve any CAPTCHA once, check — then copy the status wording and paste it back here (or paste a screenshot). Or use the automatic API option below: no CAPTCHA at all."
+          : (present.has("i797") || present.has("ead")) ? "An approval/EAD file is in the pack but its receipt number was not read yet — this check unlocks when the receipt is read or typed."
           : "No receipt number in this pack, so no USCIS case check is generated.",
         copyFields: cf([["Receipt number", receipt]]) },
       { id: "ceac", label: "CEAC — visa application status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
         needed: basis === "work-visa" && !!ds160,
-        state: !(basis === "work-visa" && ds160) ? "not-needed" : govBinding(docs).ceacStale ? "stale" : govBinding(docs).ceacStatus ? "recorded" : "not-recorded",
+        state: basis === "work-visa" && ds160 ? (govBinding(docs).ceacStale ? "stale" : govBinding(docs).ceacStatus ? "recorded" : "not-recorded")
+          : basis === "work-visa" && (present.has("visa") || present.has("ds160")) ? "needs-read" : "not-needed",
         instruction: "One click copies the application ID and opens CEAC. Choose the visa location, paste the values in order, type the CAPTCHA code shown, submit — then paste the result back here. CEAC proves the visa application, not current stay.",
         captcha: "CEAC's image code must be typed by a human — Veridict never reads or bypasses it. Do it in one sitting; the code expires if the page sits idle.",
         copyFields: cf([["Visa location", (docs.ds160 || {}).location || v.location], ["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo || i94.passportNo], ["Surname (first 5 letters)", surname ? surname.slice(0, 5) : ""]]) }
@@ -4227,10 +4284,12 @@
     const adverse = needed.some(s => s.outcome === "adverse");
     // Partial CBP (recorded, not match) is still the next step.
     const next = needed.find(s => s.outcome !== "pass" && s.outcome !== "adverse") || null;
-    return { basis, steps, neededCount: needed.length, doneCount: done.length,
+    const pendingCount = steps.filter(x => x.state === "needs-read").length;
+    return { basis, steps, neededCount: needed.length, doneCount: done.length, pendingCount,
       complete: needed.length > 0 && done.length === needed.length && !adverse, adverse,
       nextStep: next ? next.id : "",
-      gate: needed.length === 0 ? "No government check is generated yet — drop documents first; checks appear only for identifiers actually in the pack."
+      gate: pendingCount && done.length < needed.length ? "Government checks are waiting on a clearer read — identifiers were not extracted from the documents yet, so no official check can run. Re-drop clearer copies or type the missing values; the checks unlock automatically."
+        : needed.length === 0 ? "No government check is generated yet — drop documents first; checks appear only for identifiers actually in the pack."
         : needed.some(s => s.state === "mismatch") ? "Government record MISMATCHES the submitted copy — conclusion is WRONG until the original/fresh record resolves it."
         : adverse ? "Government evidence is ADVERSE (denied/refused/withdrawn) — conclusion is WRONG. Verification failed on this record."
         : done.length === needed.length ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
