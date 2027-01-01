@@ -1061,11 +1061,37 @@
         return `<div class="gov-step ${s.state}${flow.nextStep === s.id ? " next" : ""}">
           <div class="row" style="justify-content:space-between"><b>${i + 1}. ${esc(s.label)}</b><span class="gov-pill ${s.state}">${pill(s.state)}</span></div>
           <p class="small">${esc(s.instruction)}</p>
-          ${s.needed ? `<div class="row noprint"><a href="${s.url}" target="_blank" rel="noopener"><button type="button" class="${flow.nextStep === s.id ? "primary" : "ghost"}">Open official site</button></a> ${chips}</div>` : ""}
+          ${s.captcha && s.needed ? `<p class="small">🔒 ${esc(s.captcha)}</p>` : ""}
+          ${s.needed ? `<div class="row noprint"><button type="button" class="${flow.nextStep === s.id ? "primary" : "ghost"} gov-start" data-step="${s.id}" data-url="${s.url}">▶ Start: copy 1st value + open official site</button> <button type="button" class="ghost gov-copy-next" data-step="${s.id}">Copy next value</button> <span class="small gov-queue" data-queue="${s.id}"></span> ${chips}</div>` : ""}
         </div>`;
       }).join("");
   }
+  // CAPTCHA flow, easiest lawful way: Veridict queues every value in the
+  // form's own order; the human pastes and solves the CAPTCHA once.
+  const govQueue = {}; let govAwaitingReturn = false;
+  async function govCopyNext(stepId, btn) {
+    const flow = DocTrust.govFlow(lastDocs || collect());
+    const step = flow.steps.find(x => x.id === stepId);
+    if (!step || !step.copyFields.length) return null;
+    const i = Math.min(govQueue[stepId] || 0, step.copyFields.length - 1);
+    const f = step.copyFields[i];
+    try { await navigator.clipboard.writeText(f.value); } catch {}
+    govQueue[stepId] = i + 1 >= step.copyFields.length ? 0 : i + 1;
+    const q = document.querySelector(`[data-queue="${stepId}"]`);
+    if (q) q.textContent = `Value ${i + 1}/${step.copyFields.length} copied: ${f.label} — paste it, then ${i + 1 < step.copyFields.length ? "Copy next value" : "solve the CAPTCHA + submit, copy the result, come back and paste"}.`;
+    return f;
+  }
   document.addEventListener("click", async e => {
+    const start = e.target.closest && e.target.closest(".gov-start");
+    if (start) {
+      govQueue[start.dataset.step] = 0;
+      await govCopyNext(start.dataset.step, start);
+      govAwaitingReturn = true;
+      window.open(start.dataset.url, "_blank", "noopener");
+      return;
+    }
+    const nxt = e.target.closest && e.target.closest(".gov-copy-next");
+    if (nxt) { await govCopyNext(nxt.dataset.step, nxt); return; }
     const tabBtn = e.target.closest && e.target.closest(".detail-tab");
     if (tabBtn) {
       const wrap = $("detailTabsOut"), idx = tabBtn.dataset.tab;
@@ -1101,8 +1127,41 @@
   // Paste anywhere on the page: if the clipboard text looks like a
   // government result, route it into the gov box and record it — the
   // recruiter never hunts for the right box after copying from CBP/USCIS.
-  document.addEventListener("paste", e => {
+  // Back from the government site: land straight on the paste box.
+  const govReturn = () => {
+    if (!govAwaitingReturn || document.hidden) return;
+    govAwaitingReturn = false;
+    const box = $("govPaste"); if (!box) return;
+    box.scrollIntoView({ behavior: "smooth", block: "center" }); box.focus();
+    const m = $("govPasteMsg");
+    if (m) m.textContent = "Welcome back — paste the government result (Ctrl+V), a screenshot, or use Paste from clipboard.";
+  };
+  document.addEventListener("visibilitychange", govReturn);
+  window.addEventListener("focus", govReturn);
+  const govClipBtn = $("govClipBtn");
+  if (govClipBtn) govClipBtn.addEventListener("click", async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) { $("govPaste").value = text; if (govPasteBtn) govPasteBtn.click(); }
+      else $("govPasteMsg").textContent = "Clipboard is empty — copy the result page first, or paste a screenshot here.";
+    } catch { $("govPasteMsg").textContent = "Browser blocked clipboard read — press Ctrl+V in the box instead."; }
+  });
+  document.addEventListener("paste", async e => {
     const t = e.target;
+    // Screenshot of the government result: OCR on-device, then record.
+    const img = [...((e.clipboardData || {}).items || [])].find(x => x.type && x.type.startsWith("image/"));
+    if (img && !(t && t.tagName === "INPUT")) {
+      e.preventDefault();
+      const m = $("govPasteMsg"); if (m) m.textContent = "Reading screenshot on-device…";
+      try {
+        const bmp = await createImageBitmap(img.getAsFile());
+        const text = await ocrTextRaw(bmp);
+        if (text && DocTrust.parseGovPaste(text).found.length) {
+          $("govPaste").value = text; if (govPasteBtn) govPasteBtn.click();
+        } else if (m) m.textContent = "Screenshot unreadable — paste the result page text instead.";
+      } catch { if (m) m.textContent = "Screenshot unreadable — paste the result page text instead."; }
+      return;
+    }
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
     const text = (e.clipboardData || window.clipboardData || {}).getData
       ? e.clipboardData.getData("text") : "";

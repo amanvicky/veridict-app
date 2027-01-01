@@ -3617,22 +3617,37 @@
       : (rows[0].status === "match" && rows[1].status === "match") ? "match"
       : (fr.class || fr.admitUntil || fr.passportNo || fr.admissionNo) ? "recorded" : "not-recorded";
     const cf = pairs => pairs.filter(([, val]) => val).map(([label, value]) => ({ label, value: String(value) }));
+    // Values in the exact order/format each government form asks, so the
+    // human only pastes + solves the CAPTCHA — wrong format/order is the
+    // usual cause of failed attempts and repeat CAPTCHAs.
+    const fullName = String(c.name || p.name || i94.name || "").trim();
+    const surname = fullName.includes(",") ? fullName.split(",")[0].trim()
+      : fullName.split(/\s+/).slice(-1)[0] || "";
+    const given = fullName.includes(",") ? fullName.split(",").slice(1).join(" ").trim()
+      : fullName.split(/\s+/).slice(0, -1).join(" ");
+    const dobRaw = c.dob || p.dob || i94.dob || "";
+    const dobM = String(dobRaw).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const dobUS = dobM ? dobM[2] + "/" + dobM[3] + "/" + dobM[1] : dobRaw;
     const steps = [
-      { id: "cbp", label: "CBP I-94 — fresh stay record", url: "https://i94.cbp.dhs.gov/",
+      { id: "cbp", label: "CBP I-94 — fresh stay record", url: "https://i94.cbp.dhs.gov/search/recent-search",
         needed: basis === "work-visa", state: basis === "work-visa" ? cbpState : "not-needed",
-        instruction: "Open CBP, choose Get Most Recent I-94, paste the copied values, then drop the fresh printout in Step 1 or paste its text below.",
-        copyFields: cf([["Name", c.name || p.name || i94.name], ["Date of birth", c.dob || p.dob || i94.dob],
-          ["Passport number", p.number || v.passportNo || i94.passportNo],
-          ["Issuing country", p.issuing || i94.countryIssuance]]) },
-      { id: "uscis", label: "USCIS — case status", url: "https://egov.uscis.gov/",
+        instruction: "One click below copies the first value and opens the exact CBP form. Paste each value in order (Copy next value), accept the terms, solve the CAPTCHA once, submit — then copy the result page and paste it back here (or paste a screenshot).",
+        captcha: "CBP shows a CAPTCHA only a human may solve — Veridict never solves or bypasses it. Everything before and after it is one-click here.",
+        copyFields: cf([["Last (surname) name", surname], ["First (given) name", given],
+          ["Date of birth (MM/DD/YYYY)", dobUS],
+          ["Document / passport number", p.number || v.passportNo || i94.passportNo],
+          ["Country of citizenship", p.issuing || i94.countryIssuance]]) },
+      { id: "uscis", label: "USCIS — case status", url: "https://www.uscis.gov/casestatus",
         needed: !!receipt, state: !receipt ? "not-needed" : gov.uscisStatus ? "recorded" : "not-recorded",
-        instruction: receipt ? "Open USCIS, paste the receipt number, then paste the exact status wording below (or use the automatic API option)."
+        captcha: "If USCIS shows a CAPTCHA, only a human may solve it — Veridict never solves or bypasses it. The automatic API option below avoids this check entirely.",
+        instruction: receipt ? "One click copies the receipt number and opens USCIS Case Status. Paste, solve any CAPTCHA once, check — then copy the status wording and paste it back here (or paste a screenshot). Or use the automatic API option below: no CAPTCHA at all."
           : "No receipt number in this pack, so no USCIS case check is generated.",
         copyFields: cf([["Receipt number", receipt]]) },
       { id: "ceac", label: "CEAC — visa application status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
         needed: basis === "work-visa" && !!(v.class || ds160),
         state: !(basis === "work-visa" && (v.class || ds160)) ? "not-needed" : gov.ceacStatus ? "recorded" : "not-recorded",
-        instruction: "Open CEAC, choose the visa location, enter the application ID, then paste the result below. CEAC proves the visa application, not current stay.",
+        instruction: "One click copies the application ID and opens CEAC. Choose the visa location, paste the values in order, type the CAPTCHA code shown, submit — then paste the result back here. CEAC proves the visa application, not current stay.",
+        captcha: "CEAC's image code must be typed by a human — Veridict never reads or bypasses it. Do it in one sitting; the code expires if the page sits idle.",
         copyFields: cf([["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo || i94.passportNo]]) }
     ];
     const needed = steps.filter(s => s.needed);
