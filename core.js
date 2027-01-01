@@ -1928,7 +1928,7 @@
     const label = t => DOC_LABELS[t] || t;
     const cls = norm(detectedClass(docs));
     const name = c.name || p.name || i.name || v.name || gc.name || sid.name || res.name || "";
-    const dob = c.dob || p.dob || gc.dob || uc.dob || sid.dob || "";
+    const dob = c.dob || p.dob || i.dob || fr.dob || gc.dob || uc.dob || sid.dob || "";
     const passportNo = p.number || i.passportNo || fr.passportNo || v.passportNo || "";
     const items = [], seen = new Set();
     // status: in-pack | fetchable-now | ask-now | needs-read | ignore
@@ -2183,7 +2183,14 @@
     if (passNo && /\d/.test(passNo)) { set(out.passport, "number", passNo.toUpperCase(), "passport number (number only, no copy)"); out.passport.numberOnly = true; }
     set(out.visa, "class", (grab(/(?:visa\s*class|class of admission|status class|visa type)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase(), "status class");
     set(out.i94, "admitUntil", parseDate(grab(/(?:admit until|admit-until)\s*[:\-]?\s*(D\s*\/\s*S|[0-9\/\-]{8,12}|[0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})/i)), "admit until");
-    set(out.i94, "admissionNo", grab(/admission\s*(?:no\.?|number|#)\s*[:\-]?\s*([0-9]{9,13})/i), "admission number");
+    set(out.i94, "admissionNo", grab(/(?:admission\s*(?:\(i-?94\)\s*)?(?:record\s*)?(?:no\.?|number|#)|i-?94\s*(?:record\s*)?(?:no\.?|number|#))\s*[:\-]?\s*([0-9]{9,13})/i), "admission number");
+    // CBP I-94 printout labels the passport number "Document Number"
+    // (with Country of Issuance) — that IS the passport number.
+    if (/i-?94|admission|admit until|class of admission/i.test(t)) {
+      const dn = grab(/document\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i);
+      if (dn && /\d/.test(dn)) set(out.i94, "passportNo", dn.toUpperCase(), "passport number (I-94 Document Number)");
+      set(out.i94, "dob", parseDate(grab(/(?:birth date|date of birth|dob)\s*[:\-]?\s*([0-9\/\-]{8,12}|[0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})/i)), "I-94 birth date");
+    }
     set(out.i797, "receipt", (grab(/(?:receipt|uscis receipt)\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Z]{3}[0-9]{10})/i) || "").toUpperCase(), "USCIS receipt");
     set(out.ead, "category", normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)), "EAD category");
     set(out.candidate, "submittingEmployer", grab(/(?:submitting employer|employer|client employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i), "submitting employer");
@@ -2250,11 +2257,24 @@
         issueDate: firstDateAfter(t, ["issue date", "date of issue", "issued"]) };
       found(cls && "visa class"); found(out.visa.expiry && "visa expiry");
     } else if (type === "i94" || type === "freshI94") {
-      const doc = { name, class: cls, passportNo: passNo,
-        admitUntil: base.i94.admitUntil || firstDateAfter(t, ["admit until", "valid until", "stay until"]),
-        admissionNo: base.i94.admissionNo || grab(/admission\s*(?:no\.?|number|#)\s*[:\-]?\s*([0-9]{9,13})/i) };
+      // CBP labels: Admission (I-94) Record Number, Most Recent Date of
+      // Entry, Class of Admission, Admit Until Date, Last/Surname,
+      // First (Given) Name, Birth Date, Document Number (= passport
+      // number), Country of Issuance.
+      const sur = grab(/(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+      const giv = grab(/(?:first\s*\(given\)\s*name|first name|given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+      const doc = { name: (giv && sur ? giv + " " + sur : name).replace(/\s+/g, " ").trim(),
+        class: cls, passportNo: passNo || base.i94.passportNo || "",
+        dob: base.i94.dob || firstDateAfter(t, ["birth date", "date of birth"]),
+        countryIssuance: grab(/country of issuance\s*[:\-]\s*([A-Za-z][A-Za-z .'-]{1,50})/i),
+        entryDate: firstDateAfter(t, ["most recent date of entry", "date of entry"]),
+        admitUntil: base.i94.admitUntil || firstDateAfter(t, ["admit until date", "admit until", "valid until", "stay until"]),
+        admissionNo: base.i94.admissionNo || "" };
       if (type === "freshI94") doc.retrievedOn = firstDateAfter(t, ["retrieved on", "retrieved", "checked on"]);
       out[type] = doc;
+      if (doc.name && !out.candidate.name) out.candidate.name = doc.name;
+      found(doc.passportNo && "passport number (I-94 Document Number)");
+      found(doc.dob && "I-94 birth date");
       found(doc.admitUntil && "admit until"); found(doc.admissionNo && "admission number"); found(cls && "class");
     } else if (type === "i797") {
       out.i797 = { name, class: cls,
@@ -3033,7 +3053,7 @@
     docs = docs || {};
     const basis = authBasis(docs);
     const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {},
-      fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {}, gov = docs.gov || {};
+      i94 = docs.i94 || {}, fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {}, gov = docs.gov || {};
     const receipt = n.receipt || e.receipt || "";
     const ds160 = (docs.ds160 || {}).applicationId || "";
     const rows = govCompare(docs);
@@ -3046,8 +3066,9 @@
       { id: "cbp", label: "CBP I-94 — fresh stay record", url: "https://i94.cbp.dhs.gov/",
         needed: basis === "work-visa", state: basis === "work-visa" ? cbpState : "not-needed",
         instruction: "Open CBP, choose Get Most Recent I-94, paste the copied values, then drop the fresh printout in Step 1 or paste its text below.",
-        copyFields: cf([["Name", c.name || p.name], ["Date of birth", c.dob || p.dob],
-          ["Passport number", p.number || v.passportNo], ["Issuing country", p.issuing]]) },
+        copyFields: cf([["Name", c.name || p.name || i94.name], ["Date of birth", c.dob || p.dob || i94.dob],
+          ["Passport number", p.number || v.passportNo || i94.passportNo],
+          ["Issuing country", p.issuing || i94.countryIssuance]]) },
       { id: "uscis", label: "USCIS — case status", url: "https://egov.uscis.gov/",
         needed: !!receipt, state: !receipt ? "not-needed" : gov.uscisStatus ? "recorded" : "not-recorded",
         instruction: receipt ? "Open USCIS, paste the receipt number, then paste the exact status wording below (or use the automatic API option)."
@@ -3057,7 +3078,7 @@
         needed: basis === "work-visa" && !!(v.class || ds160),
         state: !(basis === "work-visa" && (v.class || ds160)) ? "not-needed" : gov.ceacStatus ? "recorded" : "not-recorded",
         instruction: "Open CEAC, choose the visa location, enter the application ID, then paste the result below. CEAC proves the visa application, not current stay.",
-        copyFields: cf([["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo]]) }
+        copyFields: cf([["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo || i94.passportNo]]) }
     ];
     const needed = steps.filter(s => s.needed);
     const done = needed.filter(s => ["match", "recorded"].includes(s.state));
@@ -3082,7 +3103,7 @@
     }
     if (/i-?94|admit until|class of admission|admission number/i.test(t)) {
       const f = extractDocumentFields("freshI94", t).freshI94 || {};
-      for (const k of ["class", "admitUntil", "passportNo", "admissionNo", "retrievedOn"])
+      for (const k of ["class", "admitUntil", "passportNo", "admissionNo", "retrievedOn", "dob", "countryIssuance", "name"])
         if (f[k]) out.freshI94[k] = f[k];
       if (Object.keys(out.freshI94).length) out.found.push("fresh CBP I-94 fields");
     }
