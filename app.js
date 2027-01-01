@@ -239,6 +239,12 @@
       (nMiss ? `<span class="c-review">${nMiss} missing</span>` : "");
 
     try { renderGovFlow(docs); } catch {}
+    try { const cv = DocTrust.completeVerification(docs, result);
+      $("completeOut").innerHTML = "<h3>Veridict Complete Verification — " + cv.percent + "% (" + cv.doneCount + "/" + cv.totalCount + " stages)</h3>" +
+        "<p class='small'><b>" + esc(cv.tagline) + "</b> " + esc(cv.humanStep) + "</p>" +
+        cv.stages.map(s => `<div class="finding ${s.state === "done" ? "ok" : s.state === "failed" ? "hold" : "review"}"><b>${esc(s.state)} · ${esc(s.label)}</b><br>${esc(s.detail)}</div>`).join("") +
+        "<p class='small'><b>Next action:</b> " + esc(cv.nextAction) + "</p>";
+    } catch {}
     const bg = result.bgOfficer || { confirmed: [], unconfirmed: [], genuineness: "" };
     const bgList = (title, items, cls) => `<h3>${title}</h3>` + (items.length
       ? items.map(x => `<div class="finding ${cls}">${esc(x)}</div>`).join("")

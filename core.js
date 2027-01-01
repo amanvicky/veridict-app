@@ -1470,6 +1470,52 @@
     };
   }
 
+  // ---- Veridict Complete Verification ----
+  // End to end, from our end: every stage Veridict can lawfully run itself
+  // is run and tracked; the only human step left is the official-site check
+  // government sites reserve for a person (CAPTCHA / no public API), and
+  // Veridict guides it, reads the result back, and concludes automatically.
+  function completeVerification(docs, result) {
+    docs = docs || {}; result = result || check(docs);
+    const F = result.findings || [];
+    const has = (sev, re) => F.some(f => f.sev === sev && re.test(f.area + " " + f.msg));
+    const bad = re => has("hold", re) ? "failed" : has("review", re) ? "blocked" : "done";
+    const flow = result.govFlow || govFlow(docs);
+    const govState = flow.neededCount === 0 ? "done"
+      : flow.steps.some(s => s.state === "mismatch") ? "failed"
+      : flow.complete ? "done" : "blocked";
+    const stages = [
+      { id: "intake", label: "Intake + OCR reading", state: bad(/intake|ocr|unread|classif/i),
+        detail: "Files classified, scans read on-device, fields extracted. Nothing uploads." },
+      { id: "forensics", label: "File + pixel forensics", state: bad(/file|image|editor|incremental|metadata|font|patch|noise/i),
+        detail: "Editor traces, re-saves, pasted patches and metadata checked on every file." },
+      { id: "identity", label: "Identity cross-check", state: bad(/name|dob|passport|mrz|barcode|mismatch/i),
+        detail: "Name, birth date, passport, MRZ and barcode compared across documents." },
+      { id: "status", label: "Status, class + dates", state: bad(/expir|admit|class|valid|assignment|work auth/i),
+        detail: "Class, validity, admit-until and assignment coverage judged against today." },
+      { id: "chain", label: "Document chain + missing", state: (result.alternatives || []).length ? "blocked" : bad(/missing|chain|receipt/i),
+        detail: "Every identifier generates its next check; missing documents get alternatives." },
+      { id: "gov", label: "Government evidence", state: govState,
+        detail: flow.neededCount === 0 ? "No government check generated for this basis."
+          : flow.doneCount + "/" + flow.neededCount + " official checks recorded (CBP / USCIS / CEAC)." },
+      { id: "conclusion", label: "Final conclusion", state: result.verdict === "ready" ? "done" : result.verdict === "hold" ? "failed" : "blocked",
+        detail: (result.conclusion || conclusion(result)).label },
+      { id: "packet", label: "Client packet + audit", state: "done",
+        detail: "Packet, audit log, expiry watchlist and batch row generated from this check." }
+    ];
+    const done = stages.filter(s => s.state === "done").length;
+    const nextStage = stages.find(s => s.state !== "done") || null;
+    return { brand: "Veridict Complete Verification",
+      tagline: "Veridict it before the client sees it.",
+      stages, doneCount: done, totalCount: stages.length,
+      percent: Math.round(done / stages.length * 100),
+      complete: done === stages.length,
+      nextAction: !nextStage ? "Complete. Submit with the packet."
+        : nextStage.id === "gov" ? "Do the highlighted official-site check in Step 3, paste the result back — Veridict concludes automatically."
+        : "Resolve: " + nextStage.label + " — see reasons below, then re-run.",
+      humanStep: "Government sites require a human (CAPTCHA, no public CBP/CEAC API), so Veridict cannot log in or scrape them. Everything else — OCR, forensics, cross-checks, chain, comparison, conclusion, packet — is done by Veridict itself." };
+  }
+
   // ---- Document chain ----
   // One document extracts identifiers; each identifier generates the next
   // official check or document to ask for, with a link to the
@@ -2686,6 +2732,10 @@
       ...(keyDates.length ? keyDates : ["- None recorded"]),
       "", "## Evidence table (both sides read; birth year only)",
       ...(evidence.length ? evidence.map(r => `- ${r.field}: ${r.left} vs ${r.right} — ${r.status}`) : ["- No comparable field pairs were read"]),
+      "", "## Veridict Complete Verification — " + completeVerification(docs, result).percent + "% (" + completeVerification(docs, result).doneCount + "/" + completeVerification(docs, result).totalCount + " stages)",
+      ...completeVerification(docs, result).stages.map(s => "- [" + s.state.toUpperCase() + "] " + s.label + " — " + s.detail),
+      "- Next action: " + completeVerification(docs, result).nextAction,
+      "- " + completeVerification(docs, result).humanStep,
       "", "## Background-verification officer view",
       "Confirmed from the given documents:",
       ...((result.bgOfficer || bgOfficer(result)).confirmed.length ? (result.bgOfficer || bgOfficer(result)).confirmed.map(x => "- " + scrubIdentifiers(x, docs)) : ["- Nothing confirmed yet"]), 
@@ -3087,7 +3137,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, parseGovPaste, batchCsv, batchCounts };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, parseGovPaste, batchCsv, batchCounts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
