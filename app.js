@@ -636,6 +636,7 @@
     canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
+    if (mode === "raw") return canvas; // untouched pixels read best on clean scans
     const img = ctx.getImageData(0, 0, w, h), px = img.data;
     if (mode === "glare" || mode === "adaptive") {
       // Glare tackle: specular glare adds white to every channel, so the
@@ -713,6 +714,7 @@
   // cached by the service worker for offline use. Documents never upload.
   let bundledOcrPromise = null, bundledOcrFailed = false;
   function loadBundledOcr() {
+    if (bundledOcrFailed) return Promise.reject(new Error("OCR engine unavailable"));
     if (bundledOcrPromise) return bundledOcrPromise;
     bundledOcrPromise = (async () => {
       const base = new URL("ocr/", location.href).href;
@@ -726,16 +728,19 @@
       for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
       $("status").textContent = "Loading the on-device OCR engine…";
       let lastPct = -1;
+      let rejectCreate;
+      const createFailed = new Promise((_, reject) => { rejectCreate = reject; });
       const created = window.Tesseract.createWorker([{ code: "eng", data }], 1, {
         workerPath: base + "worker.min.js", corePath: base.replace(/\/$/, ""),
         cacheMethod: "none", gzip: true, workerBlobURL: false,
         logger: m => { const pct = Math.round((m.progress || 0) * 100);
           if (pct !== lastPct && m.status) { lastPct = pct;
             $("status").textContent = "OCR engine: " + m.status + " " + pct + "% (on this device)…"; } },
-        errorHandler: () => { bundledOcrFailed = true; }
+        errorHandler: e => { bundledOcrFailed = true;
+          rejectCreate(new Error("OCR engine failed: " + (e && e.message || e))); }
       });
-      return Promise.race([created, new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("OCR engine load timed out")), 60000))]);
+      return Promise.race([created, createFailed, new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("OCR engine load timed out")), 30000))]);
     })().catch(e => { bundledOcrFailed = true; bundledOcrPromise = null; throw e; });
     return bundledOcrPromise;
   }
@@ -803,7 +808,7 @@
       const budget = budgetMs || (settings.ocrMode === "standard" ? 45000 : 90000);
       const hardDeadline = Date.now() + budget;
       const first = await recognizeTimed(worker,
-        preprocess(bmp, glareShare > 0.35 ? "glare" : "contrast"),
+        preprocess(bmp, glareShare > 0.35 ? "glare" : "raw"),
         Math.min(settings.ocrMode === "standard" ? 30000 : 45000, budget));
       add(first && first.data && first.data.text);
       // Original cards/IDs often read only a few hundred chars on the first
@@ -819,11 +824,12 @@
         try { const r = await recognizeTimed(worker, makeSrc(), Math.min(25000, left));
           add(r && r.data && r.data.text); } catch { /* keep partial lines */ } };
       if (!enough()) await pass(() => contentCrop(bmp) || preprocess(bmp, "contrast"), 2);
+      if (!enough()) await pass(() => preprocess(bmp, "contrast"), 3);
       // Standard (low-end default) stops after two passes; enhanced
       // continues only until fields read or the deadline — never a stall.
       if (settings.ocrMode !== "standard") {
-        if (!enough()) await pass(() => preprocess(bmp, "glare"), 3);
-        if (!enough()) await pass(() => preprocess(bmp, "threshold"), 4);
+        if (!enough()) await pass(() => preprocess(bmp, "glare"), 4);
+        if (!enough()) await pass(() => preprocess(bmp, "threshold"), 5);
       }
       return lines.join("\n");
     } catch { bundledOcrFailed = true; return ""; }

@@ -3245,10 +3245,33 @@
       }
       found(passNo && "passport number"); found(out.passport.expiry && "passport expiry"); found(out.passport.mrz && "MRZ");
     } else if (type === "visa") {
-      out.visa = { name, class: cls, passportNo: passNo,
-        expiry: firstDateAfter(t, ["expiration date", "visa expiry", "expiry", "expires"]),
-        issueDate: firstDateAfter(t, ["issue date", "date of issue", "issued"]) };
-      found(cls && "visa class"); found(out.visa.expiry && "visa expiry");
+      // Foil layout: labels on one line, values on the next, columns merged
+      // by OCR. Bare class token, passport token under its label, and
+      // issue/expiry by date order when labels are garbled.
+      const bareCls = cls || (grab(/\b(H-1B|H-4|L-1[AB]|L-2S|O-1[AB]?|TN|E-3|F-1|B-1|B-2)\b/i) || "").toUpperCase();
+      const lines = t.split(/\r?\n/).map(x => x.trim());
+      const lineAfter = re => { const i = lines.findIndex(x => re.test(x));
+        return i >= 0 && lines[i + 1] ? lines[i + 1] : ""; };
+      let foilPass = passNo;
+      if (!foilPass) {
+        const tok = (lineAfter(/passport\s*number/i).match(/\b[A-Z0-9]{6,12}\b/i) || [])[0] || "";
+        if (tok && /\d/.test(tok) && /[A-Z]/i.test(tok)) foilPass = tok.toUpperCase();
+      }
+      const allDates = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/g)]
+        .map(m => parseDate(m[0])).filter(Boolean))].sort();
+      const recent = allDates.filter(x => x >= "2010-01-01");
+      let expiry = firstDateAfter(t, ["expiration date", "visa expiry", "expiry", "expires"]);
+      let issue = firstDateAfter(t, ["issue date", "date of issue", "issued"]);
+      if (!expiry && recent.length) expiry = recent[recent.length - 1];
+      if (!issue && recent.length > 1) issue = recent[recent.length - 2];
+      if (issue && expiry && issue >= expiry) issue = "";
+      const dobLine = lineAfter(/birth\s*date/i);
+      const dob = (dobLine.match(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/) || [])[0];
+      out.visa = { name, class: bareCls, passportNo: foilPass, expiry, issueDate: issue,
+        dob: dob ? parseDate(dob) : "" };
+      if (out.visa.dob && !out.candidate.dob) out.candidate.dob = out.visa.dob;
+      found(bareCls && "visa class"); found(expiry && "visa expiry");
+      found(foilPass && "passport number (visa)"); found(out.visa.dob && "visa birth date");
     } else if (type === "i94" || type === "freshI94") {
       // CBP labels: Admission (I-94) Record Number, Most Recent Date of
       // Entry, Class of Admission, Admit Until Date, Last/Surname,
@@ -3300,6 +3323,16 @@
         validTo: firstDateAfter(t, ["card expires", "valid to", "expires", "expiry"]),
         cardNo: grab(/(?:card\s*(?:no\.?|number|#))\s*[:\-]?\s*([A-Z0-9-]{8,16})/i),
         aNumber: (grab(/(?:uscis\s*#|a-?number)\s*[:\-]?\s*(A?\d{8,9})/i) || "").toUpperCase() };
+      if (!out.ead.category)
+        out.ead.category = normalizeCategory(grab(/\(([A-Z])\)\s*\((\d{1,2})\)/) ?
+          "(" + grab(/\(([A-Z])\)\s*\(\d{1,2}\)/) + ")(" +
+          (t.match(/\([A-Z]\)\s*\((\d{1,2})\)/) || [])[1] + ")" : "");
+      if (!out.ead.validTo || !out.ead.validFrom) {
+        const ds = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/g)]
+          .map(m => parseDate(m[0])).filter(x => x && x >= "2015-01-01"))].sort();
+        if (!out.ead.validTo && ds.length) out.ead.validTo = ds[ds.length - 1];
+        if (!out.ead.validFrom && ds.length > 1) out.ead.validFrom = ds[ds.length - 2];
+      }
       found(out.ead.category && "category"); found(out.ead.validTo && "card expiry");
     } else if (type === "stateId") {
       // AAMVA-style card OCR: "1 SURNAME 2 GIVEN NAMES 3 DOB .. 4b EXP .. 4d LIC# .."
@@ -3309,6 +3342,22 @@
         expiry: firstDateAfter(t, ["4b exp", "exp", "expires", "expiration"]),
         issueDate: firstDateAfter(t, ["4a iss", "iss", "issue date", "issued"]),
         number: grab(/(?:lic#?|license\s*(?:no\.?|number)|id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i) };
+      // Card OCR often merges the 3/4a/4b labels into the values; when
+      // labelled dates miss, order the printed dates: birth earliest,
+      // expiry latest, issue in between.
+      if (!out.stateId.dob || !out.stateId.expiry) {
+        const ds = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/g)]
+          .map(m => parseDate(m[0])).filter(Boolean))].sort();
+        if (!out.stateId.dob) out.stateId.dob = ds.find(x => x < "2010-01-01") || "";
+        if (!out.stateId.expiry) {
+          const fut = ds.filter(x => x >= "2024-01-01");
+          if (fut.length) out.stateId.expiry = fut[fut.length - 1];
+        }
+        if (!out.stateId.issueDate) {
+          const mid = ds.filter(x => x !== out.stateId.dob && x !== out.stateId.expiry);
+          if (mid.length) out.stateId.issueDate = mid[mid.length - 1];
+        }
+      }
       const bc = parseBarcode(t);
       if (bc.kind === "AAMVA") {
         out.barcodeText = t;
@@ -3475,7 +3524,7 @@
     if (/EMPLOYMENT AUTHORIZATION|I-?766|CARD EXPIRES/.test(t)) add("ead", 5, "EAD fields in text");
     if (/resume|\bcv\b/.test(fn)) add("resume", 5, "filename says resume/CV");
     if (/state ?id|driver|licen[cs]e|\bid\b/.test(fn)) add("stateId", 5, "filename says ID/license");
-    if (/^(california|washington|texas|new york|florida|illinois|georgia|arizona|virginia|colorado|ohio|michigan|pennsylvania|north carolina|new jersey|massachusetts)( \(\d+\))?(\.[a-z0-9]+)?$/.test(fn.trim()))
+    if (/\b(california|washington|texas|new york|florida|illinois|georgia|arizona|virginia|colorado|ohio|michigan|pennsylvania|north carolina|new jersey|massachusetts)\b/.test(fn))
       add("stateId", 4, "filename is a US state name (state ID scan)");
     if (/IDENTIFICATION CARD|DRIVER LICEN[CS]E|FEDERAL LIMITS APPLY|REAL ID/.test(t)) add("stateId", 6, "state ID wording in text");
     if (/ANSI|AAMVA|PDF417/.test(t) || /\nDCS[^\n]*\nDAC/.test(t)) add("stateId", 8, "AAMVA barcode payload in text");
@@ -4011,6 +4060,11 @@
     // CBP I-94 printout dates: 2026 JAN 10 (entry / birth).
     t = t.replace(/\b(\d{4})[\s\-](JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*[\s\-,]+(\d{1,2})\b/gi,
       (m, y, mon, d) => md(mon, d, y));
+    // Merged visa-foil dates with no spaces: 30SEP2028, SEP302028.
+    t = t.replace(/\b(\d{1,2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)(\d{4})\b/gi,
+      (m, d, mon, y) => md(mon, d, y));
+    t = t.replace(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)(\d{1,2})(\d{4})\b/gi,
+      (m, mon, d, y) => md(mon, d, y));
     // O/l/I inside date-shaped tokens, then spaced dates.
     t = t.replace(/\b[\dOIl]{1,2}\s*[\/\-.]\s*[\dOIl]{1,2}\s*[\/\-.]\s*[\dOIl]{4}\b/g,
       m => m.replace(/O/g, "0").replace(/[Il]/g, "1"));
