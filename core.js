@@ -888,8 +888,11 @@
     if (k === "OPT" || k === "STEMOPT" || k === "F1") return "F1";
     return k;
   };
-  const detectedClass = docs =>
-    (docs.visa || {}).class || (docs.i94 || {}).class || (docs.freshI94 || {}).class || (docs.i797 || {}).class || "";
+  // Latest status controls: fresh CBP > submitted I-94 > I-797 > visa foil.
+    // The visa is the oldest document; preferring it masked a later B2/F-2
+    // I-94 (no work authorization) behind an old H-1B foil.
+    const detectedClass = docs =>
+    (docs.freshI94 || {}).class || (docs.i94 || {}).class || (docs.i797 || {}).class || (docs.visa || {}).class || "";
 
   // ---- Barcode payloads (AAMVA PDF417 on state IDs, MRZ, labelled text) ----
   // The barcode is a second printing of the same fields. An editor who changes
@@ -1278,6 +1281,30 @@
     }
     if (p.number && /^(.)\1+$/.test(norm(p.number)))
       F.push({ sev: "review", area: "Passport", msg: "! Passport number is one repeated character — a placeholder, not a document number." });
+    // Placeholder / test data must never pass as a real candidate: wrong
+    // details typed as a test were reaching READY (TEST PERSON, X0000000).
+    const placeholderName = nm => {
+      const t = nameTokens(nm || "");
+      return t.length && (t.every(x => ["TEST","PERSON","SAMPLE","EXAMPLE","DUMMY","FAKE","XXX","XXXX","UNKNOWN","NA","NONE"].includes(x))
+        || (t.length === 2 && ["JOHN","JANE"].includes(t[0]) && t[1] === "DOE"));
+    };
+    if (placeholderName(c.name) || placeholderName(p.name))
+      F.push({ sev: "hold", area: "Identity", msg: "! Candidate name reads as placeholder/test data, not a real person. Replace it with the name printed on the documents." });
+    else if (c.name && !/[A-Za-z]/.test(c.name))
+      F.push({ sev: "hold", area: "Identity", msg: "! Candidate name contains no letters. A field was misread or filled with test data." });
+    const passNorm = norm(p.number);
+    if (passNorm && (/^[A-Z]0+$/.test(passNorm) || /^0+$/.test(passNorm) || passNorm.length < 5))
+      F.push({ sev: "review", area: "Passport", msg: `! Passport number ${mask(p.number)} reads as a placeholder or is too short for a passport number. Re-read it from the bio page.` });
+    if (n.receipt && /1234567890|0123456789|0000000000/.test(norm(n.receipt)))
+      F.push({ sev: "review", area: "I-797", msg: `! Receipt number ${mask(n.receipt)} contains a sequential/placeholder pattern. Re-read it from the notice.` });
+    // Future-dated issue/validity starts: document not yet in force.
+    for (const [area, label, dt] of [["Visa","Visa issue date",v.issueDate],["Passport","Passport issue date",p.issueDate],
+        ["State ID","State ID issue date",sid.issueDate],["EAD","EAD valid-from",e.validFrom],["I-797","I-797 valid-from",n.validFrom]])
+      if (dt && d(dt) && d(dt) > today)
+        F.push({ sev: "review", area, msg: `! ${label} ${dt} is in the future — the document is not in force yet, or a date was edited/misread.` });
+    if (d(p.expiry) && days(today, d(p.expiry)) > 11 * 366)
+      F.push({ sev: "review", area: "Passport", msg: `! Passport expiry ${p.expiry} is more than 11 years away. Passports are not issued that long; verify the expiry year.` });
+
     // Barcode vs printed fields: disagreement is a hold.
     const barcodeText = docs.barcodeText || sid.barcodeText || p.barcodeText || e.barcodeText || "";
     if (barcodeText) {
@@ -1380,8 +1407,6 @@
     } else if (!isGC && !isCitizen && admit && days(today, admit) < 90) {
       F.push({ sev: "review", area: "Expiry", msg: `Authorized stay ends in ${days(today, admit)} days (${admitStr}). Tell the client the extension timeline now, not later.` });
     }
-    if (n.validFrom && n.validTo && d(n.validFrom) && d(n.validTo) && d(n.validFrom) > d(n.validTo))
-      F.push({ sev: "review", area: "I-797", msg: `I-797 valid-from ${n.validFrom} is after valid-to ${n.validTo}. A date was misread.` });
     const eadTo = d(e.validTo);
     if (eadTo && eadTo < today && !isGC && !isCitizen)
       F.push({ sev: "hold", area: "EAD", msg: `EAD expired ${e.validTo}. A timely renewal receipt auto-extends only some categories; verify the category rule and receipt before submitting.` });
@@ -1415,7 +1440,12 @@
     }
     if (gov.ceacStatus) {
       const s = gov.ceacStatus.toLowerCase();
-      if (/refused/.test(s)) F.push({ sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}". Confirm a later issuance before submitting.` });
+      if (/refused/.test(s)) {
+        const foilLive = d(v.expiry) && d(v.expiry) >= today;
+        F.push(foilLive
+          ? { sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}", but an unexpired visa foil is in the set. Confirm the foil is the later issuance.` }
+          : { sev: "hold", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" and no unexpired visa foil proves a later issuance. Do not submit.` });
+      }
       else if (/issued/.test(s)) F.push({ sev: "ok", area: "CEAC", msg: "CEAC visa status recorded: Issued. This covers the visa application, not current stay." });
       else F.push({ sev: "review", area: "CEAC", msg: `CEAC visa status recorded as "${gov.ceacStatus}" — not an issuance. Verify on the CEAC site.` });
     }
@@ -1426,6 +1456,10 @@
         ? `On the documents seen, the employee could present ${i9.listA.length ? "List A: " + i9.listA.join(", ") : "List B: " + i9.listB.join(", ") + " + List C: " + i9.listC.join(", ")}. `
         : "No complete List A or List B + List C combination is visible in this set yet; that is settled by the employee's choice after hire, not by demanding documents now. ") +
       i9.note });
+    // De-duplicate identical findings (same check reached via two routes).
+    { const seen = new Set(); for (let k = F.length - 1; k >= 0; k--) {
+        const key = F[k].sev + "|" + F[k].area + "|" + F[k].msg;
+        if (seen.has(key)) F.splice(k, 1); else seen.add(key); } }
     const verdictNow = verdict(F);
     const CORE_ALT = new Set(["passport","visa","i94","i797","ead","freshI94",
       "greenCardBack","greenCard","citizenDoc","i485","i20"]);
@@ -2710,7 +2744,7 @@
     set(out.candidate, "dob", parseDate(grab(/(?:dob|date of birth)\s*[:\-]?\s*([0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "date of birth");
     const passNo = grab(/passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i);
     if (passNo && /\d/.test(passNo)) { set(out.passport, "number", passNo.toUpperCase(), "passport number (number only, no copy)"); out.passport.numberOnly = true; }
-    set(out.visa, "class", (grab(/(?:visa\s*class|class of admission|status class|visa type)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase(), "status class");
+    set(out.visa, "class", (grab(/(?:visa\s*class|class of admission|status class|visa type|class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase(), "status class");
     set(out.i94, "admitUntil", parseDate(grab(/(?:admit until|admit-until)(?:\s+date)?\s*[:\-]?\s*(D\s*\/\s*S|[0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "admit until");
     // Admission number is 11 digits; OCR swaps O/0, I/1, Z/2, S/5, G/6, B/8.
     // A letter inside an 11-char token after the label is a misread digit,

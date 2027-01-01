@@ -441,6 +441,10 @@
 
   // Paste extraction fills only fields the pasted text actually states.
   $("pasteBtn").addEventListener("click", () => {
+    if (!$("consent").checked) {
+      $("pasteOut").textContent = "Tick the attestation above first — nothing is read until then.";
+      $("consent").focus(); return;
+    }
     const x = DocTrust.extractPaste($("pasteBox").value);
     const put = (id, v) => { if (v) set(id, v); };
     put("c_name", x.candidate.name); put("c_dob", x.candidate.dob);
@@ -1084,7 +1088,11 @@
   async function govCopyNext(stepId, btn) {
     const flow = DocTrust.govFlow(lastDocs || collect());
     const step = flow.steps.find(x => x.id === stepId);
-    if (!step || !step.copyFields.length) return null;
+    if (!step || !step.copyFields.length) {
+      const q0 = document.querySelector(`[data-queue="${stepId}"]`);
+      if (q0) q0.textContent = "No values read from the pack yet — drop the documents first, then start this check.";
+      return null;
+    }
     const i = Math.min(govQueue[stepId] || 0, step.copyFields.length - 1);
     const f = step.copyFields[i];
     try { await navigator.clipboard.writeText(f.value); } catch {}
@@ -1097,7 +1105,8 @@
     const start = e.target.closest && e.target.closest(".gov-start");
     if (start) {
       govQueue[start.dataset.step] = 0;
-      await govCopyNext(start.dataset.step, start);
+      const copied = await govCopyNext(start.dataset.step, start);
+      if (!copied) return; // nothing to paste on the gov form; stay here
       govAwaitingReturn = true;
       window.open(start.dataset.url, "_blank", "noopener");
       return;
