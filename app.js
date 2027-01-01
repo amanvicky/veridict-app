@@ -924,7 +924,7 @@
     intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null; packItems = [];
     const keep = new Set(["meta_checker","meta_vendor","consent","uscis_api_url","lic_buyer","lic_company","lic_key"]);
     document.querySelectorAll("input,textarea,select").forEach(el => {
-      if (keep.has(el.id) || el.id.startsWith("opt_")) return;
+      if (keep.has(el.id) || el.id.startsWith("opt_") || el.id.startsWith("lic_")) return; // licence survives Clear candidate
       if (el.type === "checkbox") el.checked = false; else el.value = "";
     });
     $("consent").checked = false; // attestation never carries to the next candidate

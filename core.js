@@ -1651,7 +1651,7 @@
     const reasons = sev => F.filter(f => f.sev === sev).slice(0, 3).map(f => f.area + ": " + f.msg);
     if (v === "ready") return { code: "right", verdict: v,
       label: "FINAL CONCLUSION: RIGHT — documents verified",
-      detail: "Documents agree with each other and the required government evidence matches. Submit. (Submission conclusion from the evidence checked, not a government guarantee.)",
+      detail: "Documents agree with each other and the required government evidence matches. (Verification conclusion from the evidence checked, not a government guarantee.)",
       reasons: reasons("ok") };
     if (v === "hold") return { code: "wrong", verdict: v,
       label: "FINAL CONCLUSION: WRONG — verification failed",
@@ -1862,7 +1862,7 @@
     const bad = re => has("hold", re) ? "failed" : has("review", re) ? "blocked" : "done";
     const flow = result.govFlow || govFlow(docs);
     const anyVal = o => o && Object.values(o).some(v => v !== "" && v != null && v !== false);
-    const hasDocs = ["candidate","passport","visa","i94","freshI94","i797","ead","greenCard","usCitizen","stateId"].some(k => anyVal(docs[k]))
+    const hasDocs = ["passport","visa","i94","freshI94","i797","ead","greenCard","usCitizen","stateId","ds160"].some(k => anyVal(docs[k]))
       || (docs.fileFindings || []).length > 0;
     const govState = flow.steps.some(s => s.state === "mismatch" || s.outcome === "adverse") ? "failed"
       : flow.complete ? "done"
@@ -1894,11 +1894,17 @@
       stages, doneCount: done, totalCount: stages.length,
       percent: Math.round(done / stages.length * 100),
       complete: done === stages.length,
-      nextAction: !nextStage ? "Complete. Submit with the packet."
-        : nextStage.id === "packet" ? "Download the client packet / audit log below."
-        : nextStage.id === "gov" && nextStage.state === "failed" ? "Government evidence is adverse/mismatched — verification failed; resolve it with the original/fresh record, then re-run."
-        : nextStage.id === "gov" ? "Do the highlighted official-site check in Step 3, paste the result back — Veridict concludes automatically."
-        : "Resolve: " + nextStage.label + " — see reasons below, then re-run.",
+      nextAction: (() => {
+        const failed = stages.find(x => x.id === "gov" && x.state === "failed")
+          || stages.find(x => x.state === "failed" && x.id !== "conclusion");
+        const blocked = stages.find(x => x.state === "blocked" && x.id !== "packet" && x.id !== "conclusion");
+        if (failed && failed.id === "gov") return "Government evidence is adverse/mismatched — verification failed; resolve it with the original/fresh record, then re-run.";
+        if (failed) return "Verification failed at: " + failed.label + " — see reasons below, get fresh/original copies, then re-run.";
+        if (result.verdict === "hold") return "Verification failed — resolve the hold reasons below with fresh/original copies, then re-run.";
+        if (blocked && blocked.id === "gov") return "Do the highlighted official-site check in Step 3, paste the result back — Veridict concludes automatically.";
+        if (blocked) return "Resolve: " + blocked.label + " — see reasons below, then re-run.";
+        return "Verification complete. Download the report / audit log below.";
+      })(),
       humanStep: "Government sites require a human (CAPTCHA, no public CBP/CEAC API), so Veridict cannot log in or scrape them. Everything else — OCR, forensics, cross-checks, chain, comparison, conclusion, packet — is done by Veridict itself." };
   }
 
@@ -3893,7 +3899,7 @@
     const c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {},
       i94 = docs.i94 || {}, fr = docs.freshI94 || {}, n = docs.i797 || {}, e = docs.ead || {}, gov = docs.gov || {};
     const receipt = n.receipt || e.receipt || "";
-    const ds160 = (docs.ds160 || {}).applicationId || "";
+    const ds160 = (docs.ds160 || {}).applicationId || v.applicationId || "";
     // No invented checks: CBP is generated only when work-visa evidence is
     // actually in the pack (or the basis was picked explicitly), and CEAC
     // only when a DS-160/application ID exists to check — a visa class
@@ -3937,7 +3943,7 @@
         state: !(basis === "work-visa" && ds160) ? "not-needed" : gov.ceacStatus ? "recorded" : "not-recorded",
         instruction: "One click copies the application ID and opens CEAC. Choose the visa location, paste the values in order, type the CAPTCHA code shown, submit — then paste the result back here. CEAC proves the visa application, not current stay.",
         captcha: "CEAC's image code must be typed by a human — Veridict never reads or bypasses it. Do it in one sitting; the code expires if the page sits idle.",
-        copyFields: cf([["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo || i94.passportNo]]) }
+        copyFields: cf([["Visa location", (docs.ds160 || {}).location || v.location], ["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo || i94.passportNo], ["Surname (first 5 letters)", surname ? surname.slice(0, 5) : ""]]) }
     ];
     // Outcome, not mere recording: a Denied/Refused status is evidence
     // recorded but adverse (conclusion WRONG, stage failed); a pending
@@ -3945,7 +3951,9 @@
     // NOT complete — counting it done made the gate claim finality.
     for (const s of steps) {
       const st = s.id === "uscis" ? (gov.uscisStatus || "") : s.id === "ceac" ? (gov.ceacStatus || "") : "";
+      const foilLive = s.id === "ceac" && /refused/i.test(st) && v.expiry && v.expiry >= new Date().toISOString().slice(0, 10);
       s.outcome = s.state === "mismatch" ? "adverse" : s.state === "match" ? "pass"
+        : foilLive ? "pending"
         : /denied|rejected|withdrawn|refused|intent to deny/i.test(st) ? "adverse"
         : /approved|issued|card was (?:produced|mailed|delivered)|motion was granted|appeal was sustained/i.test(st) ? "pass"
         : st ? "pending" : "";
@@ -4463,13 +4471,61 @@
     }
     return {ok:false,kind:"unknown",reason:"unsupported file type"};
   }
+
+  // ---- Signed licence (public key only; issuer stays private) ----
+  // Key format VRD1.<base64url canonical payload>.<base64url ECDSA sig>.
+  // Every gated action re-verifies; premium is never a stored boolean.
+  const LICENCE_PUBLIC_JWK = { kty: "EC", crv: "P-256",
+    x: "Aq5NeParHYzEbXdp6fBjPB9D_hb80Hs5jIT8ECBeKlo",
+    y: "nbYZDqlPglSxffejSynB1vGj272wBDO8ELEwsV9yeMk" };
+  const REVOKED_LICENCES = new Set([]);
+  const b64urlBytes = t => {
+    t = String(t).replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    const bin = atob(t), out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  };
+  async function verifyLicence(key, who) {
+    who = who || {};
+    const parts = String(key || "").trim().split(".");
+    if (parts.length !== 3 || parts[0] !== "VRD1")
+      return { ok: false, reason: "Licence key format not recognized. Paste the full VRD1 key from your email." };
+    let payload;
+    try { payload = JSON.parse(new TextDecoder().decode(b64urlBytes(parts[1]))); }
+    catch { return { ok: false, reason: "Licence integrity check failed — key is edited or forged." }; }
+    if (!payload || payload.product !== "veridict" || !["single", "team"].includes(payload.plan)
+        || !Array.isArray(payload.features) || !payload.licenceId)
+      return { ok: false, reason: "Licence integrity check failed — key is edited or forged." };
+    if (REVOKED_LICENCES.has(payload.licenceId))
+      return { ok: false, reason: "This licence has been revoked." };
+    const subtle = (typeof crypto !== "undefined" && crypto.subtle) || null;
+    if (!subtle) return { ok: false, reason: "Licence could not be verified in this browser (no WebCrypto)." };
+    let valid = false;
+    try {
+      const pub = await subtle.importKey("jwk", LICENCE_PUBLIC_JWK,
+        { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      valid = await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub,
+        b64urlBytes(parts[2]), new TextEncoder().encode("VRD1." + parts[1]));
+    } catch { valid = false; }
+    if (!valid)
+      return { ok: false, reason: "Licence signature check failed — key is edited or forged." };
+    const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+    if (!same(payload.buyer, who.buyer) || !same(payload.company, who.company))
+      return { ok: false, reason: "Licence is issued to a different buyer/company. Enter the licensed buyer and company exactly as in the licence email." };
+    return { ok: true, plan: payload.plan, seats: payload.seats || 1, payload };
+  }
+  function licenceAllows(v, feature) {
+    return !!(v && v.ok && v.payload && Array.isArray(v.payload.features)
+      && v.payload.features.includes(feature));
+  }
   const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, conclusion, bgOfficer, parseDate, extractPaste,
     extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
     redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
