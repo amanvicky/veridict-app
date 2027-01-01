@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
-// Veridict core v3.2.0 — document verification for one recruiter, before you rely on them.
+// Veridict core v4.0.0 — document verification for one recruiter, before you rely on them.
 // Trust nobody: assume a document may be fake or unauthorized until independent
 // traces agree. A drop creates no consent and no attestation: the recruiter
 // must explicitly tick that the documents were received for verification,
@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "3.2.0";
+  const VERSION = "4.0.0";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -4244,7 +4244,7 @@
           : (workEvidence || cbpDocPresent) ? cbpState : "not-needed",
         instruction: "One click below copies the first value and opens the exact CBP form. Paste each value in order (Copy next value), accept the terms, solve the CAPTCHA once, submit — then copy the result page and paste it back here (or paste a screenshot).",
         captcha: "CBP shows a CAPTCHA only a human may solve — Veridict never solves or bypasses it. Everything before and after it is one-click here.",
-        copyFields: cf([["First (given) name", given], ["Last (surname) name", surname],
+        copyFields: cf([["Last (surname) name", surname], ["First (given) name", given],
           ["Date of birth (MM/DD/YYYY)", dobUS],
           ["Country of citizenship", cbpCountry(p.issuing || i94.countryIssuance || p.nationality)],
           ["Document type", (p.number || v.passportNo || i94.passportNo) ? "Passport" : ""],
@@ -5039,13 +5039,157 @@
   function freeCheckCountable(classified) {
     return (classified || []).some(x => x && Array.isArray(x.found) && x.found.length > 0);
   }
+
+  // ---- v4.0 Gate 1: zero dead-end intake ----
+  // Anchor keywords prove a text layer / OCR pass actually read a document,
+  // not just page furniture. A PDF whose embedded text has no anchors (or
+  // no extracted fields for its type) is treated as a scan and OCR'd —
+  // previously >=40 chars of anything skipped OCR, leaving scanned packs
+  // with a header/footer text layer at 0 fields.
+  const ANCHORS = ["PASSPORT","VISA","ADMIT UNTIL","CLASS OF ADMISSION","I-94","I94",
+    "I-797","RECEIPT","PETITIONER","DATE OF BIRTH","EXPIR","MRZ","EMPLOYMENT AUTHORIZATION",
+    "PERMANENT RESIDENT","ADMISSION NUMBER","BENEFICIARY","SURNAME","GIVEN NAME"];
+  function anchorScore(text) {
+    const t = String(text || "").toUpperCase();
+    return ANCHORS.filter(a => t.includes(a)).length;
+  }
+  function pdfTextNeedsOcr(text, hintType) {
+    const chars = String(text || "").replace(/\s/g, "").length;
+    if (chars < 40) return true;               // image-only scan
+    if (anchorScore(text) === 0) return true;  // furniture-only text layer
+    if (hintType && hintType !== "unknown") {
+      try { if (!extractDocumentFields(hintType, text).found.length) return true; }
+      catch { return true; }
+    }
+    return false; // real text layer with fields: never rasterize/OCR
+  }
+  // Rotation fallback order when anchors/confidence are low. 0 first (EXIF
+  // already applied), then the two sideways cases, then upside-down.
+  function rotationPlan(text, confidence) {
+    const low = anchorScore(text) === 0 ||
+      (typeof confidence === "number" && confidence < 55);
+    return low ? [0, 90, 270, 180] : [0];
+  }
+  // Explicit diagnostic instead of a silent "0 fields read": why, plus the
+  // two recovery actions (rotate/re-OCR, paste raw text into same engine).
+  function intakeDiagnostic(x) {
+    x = x || {};
+    const name = x.filename || "file";
+    const chars = String(x.text || "").replace(/\s/g, "").length;
+    const base = { filename: name, actions: ["rotate-reocr", "paste-raw-text"] };
+    if (x.decodeFailed) return { ...base, code: "decode-failure",
+      msg: name + ": this browser could not decode the photo (often HEIC). Share/export it as JPG, or paste the document text below." };
+    if (x.ocrFailed) return { ...base, code: "ocr-engine",
+      msg: name + ": the on-device OCR engine could not load, so the scan was not read. Reload once online to cache it, or paste the document text below." };
+    if ((x.found || []).length) return { ...base, code: "read", actions: [],
+      msg: name + ": " + x.found.length + " field(s) read." };
+    if (x.width && x.width < 800) return { ...base, code: "low-dpi",
+      msg: name + ": image is small (" + x.width + "px wide — WhatsApp-compressed photos often are), so OCR could not read fields. Send the original photo/document, Rotate / Re-OCR, or paste the text below." };
+    if (chars < 20) return { ...base, code: "blank-or-image-only",
+      msg: name + ": no readable text (blank page, image-only scan, or photo too faint). Rotate / Re-OCR, or paste the document text below." };
+    if (anchorScore(x.text) === 0) return { ...base, code: "missing-anchors",
+      msg: name + ": text was read but no document anchor words (passport / admit until / receipt…) matched — the page may be rotated or the wrong page. Rotate / Re-OCR, or paste the document text below." };
+    return { ...base, code: "no-fields",
+      msg: name + ": document words matched but no fields could be extracted. Rotate / Re-OCR for a clearer read, or paste the document text below." };
+  }
+  // Surname/given-name swap (CBP prints surname first): same tokens, order
+  // flipped = same person, flagged so it is never read as a mismatch.
+  function nameOrderSwap(a, b) {
+    const x = nameTokens(a), y = nameTokens(b);
+    if (x.length < 2 || x.length !== y.length) return false;
+    if (x.join(" ") === y.join(" ")) return false;
+    return x.every(t => y.includes(t));
+  }
+  // ---- v4.0 gov evidence source tags (lawful & explicit) ----
+  function govSourceTags(docs) {
+    docs = docs || {};
+    const fr = docs.freshI94 || {}, gov = docs.gov || {};
+    const cbp = (fr.class || fr.admitUntil || fr.passportNo || fr.admissionNo)
+      ? "Fresh Import (CBP/CEAC)" : "Missing";
+    const uscis = gov.uscisViaApi && gov.uscisStatus ? "API-Verified (USCIS backend)"
+      : gov.uscisStatus ? "Fresh Import (CBP/CEAC)" : "Missing";
+    const ceac = gov.ceacStatus ? "Fresh Import (CBP/CEAC)" : "Missing";
+    return [
+      { id: "cbp", label: "CBP I-94 fresh record", tag: cbp, url: "https://i94.cbp.dhs.gov/" },
+      { id: "uscis", label: "USCIS case status", tag: uscis, url: "https://egov.uscis.gov/casestatus/" },
+      { id: "ceac", label: "CEAC visa status", tag: ceac, url: "https://ceac.state.gov/ceacstattracker/status.aspx" }];
+  }
+  // ---- v4.0 evidence chain rail + honest region mapping ----
+  // Regions are zones (MRZ strip, header, field body, whole page), never
+  // fake pixel-precise boxes: OCR here does not return trusted boxes.
+  function regionForFinding(f) {
+    const a = String((f && f.area) || ""), m = String((f && f.msg) || "");
+    if (/MRZ|barcode/i.test(a + m)) return "mrz";
+    if (/^File|editor|re-save|metadata|pixel|trace/i.test(a + m)) return "page";
+    if (/Fresh I-94|government|USCIS|CEAC|CBP/i.test(a)) return "gov";
+    if (/name|identity/i.test(a)) return "header";
+    return "fields";
+  }
+  function evidenceChain(docs, result, classified) {
+    const F = (result && result.findings) || [];
+    const item = f => ({ sev: f.sev, area: f.area, msg: f.msg, region: regionForFinding(f) });
+    const stages = [
+      { id: "ocr", label: "OCR / Forensics",
+        items: F.filter(f => /Intake|File|OCR|scan|read/i.test(f.area + f.msg)).map(item) },
+      { id: "barcode", label: "Barcode / MRZ",
+        items: F.filter(f => /MRZ|barcode/i.test(f.area + f.msg)).map(item) },
+      { id: "crossdoc", label: "Cross-Doc",
+        items: F.filter(f => !/Intake|File|MRZ|barcode|Fresh I-94|government|USCIS|CEAC/i.test(f.area)).map(item) },
+      { id: "gov", label: "Gov Record",
+        items: F.filter(f => /Fresh I-94|government|USCIS|CEAC/i.test(f.area)).map(item) },
+      { id: "verdict", label: "Verdict", items: [] }];
+    const v = (result && result.verdict) || "review";
+    stages[4].items = [{ sev: v === "ready" ? "ok" : v,
+      area: "Verdict",
+      msg: v === "ready" ? "READY — consistent documents + fresh government record."
+        : v === "hold" ? "HOLD — material contradiction found. See red items."
+        : "REVIEW / NOT PROVEN YET — gaps or missing government check. See amber items.",
+      region: "page" }];
+    for (const st of stages) if (!st.items.length && st.id !== "verdict")
+      st.items = [{ sev: "review", area: st.label, region: "fields",
+        msg: "Nothing recorded at this stage yet." }];
+    return { stages, verdict: v,
+      govTags: govSourceTags(docs),
+      diffs: govCompare(docs).filter(r => r.status === "MISMATCH") };
+  }
+  // ---- v4.0 synthetic sandbox packs (zero real PII, ICAO specimen) ----
+  // Run through the exact intakePack engine. Clean reaches READY only
+  // because it carries a labelled synthetic fresh CBP record; the hard
+  // lock (no fresh gov check = REVIEW) is unchanged for real packs.
+  function sandboxPacks(todayStr) {
+    const pp = "PASSPORT\nSurname ERIKSSON Given Names ANNA MARIA\nDate of Birth 12 AUG 1974 Nationality UTO\nPassport No L898902C3 Date of Expiry 15 APR 2032\nP<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<\nL898902C36UTO7408122F3204153ZE184226B<<<<<16";
+    const visa = "UNITED STATES OF AMERICA VISA\nSurname ERIKSSON Given Name ANNA MARIA\nVisa Type/Class H-1B Expiration Date 30SEP2028\nPassport Number L898902C3 Control Number 20261234567890";
+    const i94 = admit => "ARRIVAL/DEPARTURE RECORD I-94\nName: Anna Maria Eriksson\nClass of Admission: H1B\nAdmit Until Date: " + admit + "\nPassport Number: L898902C3\nAdmission Number: 73482910561";
+    const now = todayStr ? new Date(todayStr + "T12:00:00") : new Date();
+    const retrieved = String(now.getMonth() + 1).padStart(2, "0") + "/" +
+      String(now.getDate()).padStart(2, "0") + "/" + now.getFullYear();
+    const fresh = "MOST RECENT I-94 (synthetic sample record) i94.cbp.dhs.gov\nName: Anna Maria Eriksson\nRetrieved On: " + retrieved + "\nClass of Admission: H1B\nAdmit Until Date: 09/30/2028\nPassport Number: L898902C3\nAdmission Number: 73482910561";
+    const n = "I-797A NOTICE OF ACTION APPROVAL NOTICE\nBeneficiary: Anna Maria Eriksson\nClass: H-1B\nPetitioner: Acme Systems Inc\nReceipt Number: IOE2598765432\nValid From: 10/01/2025 Valid To: 09/30/2028";
+    const opts = { recruiterAttested: true, assignmentEnd: "2027-06-30",
+      submittingEmployer: "Acme Systems Inc",
+      gov: { uscisStatus: "Case Was Approved", ceacStatus: "Issued" } };
+    const F = (name, text, extra) => ({ name, text, ...(extra || {}) });
+    return [
+      { id: "clean", label: "Clean H-1B Pack", expect: "ready", opts,
+        files: [F("passport.txt", pp), F("visa.txt", visa), F("i94.txt", i94("09/30/2028")),
+          F("fresh-cbp-i94.txt", fresh), F("i797.txt", n)] },
+      { id: "altered", label: "Altered I-94 Admit-Until", expect: "hold", opts,
+        files: [F("passport.txt", pp), F("visa.txt", visa),
+          F("i94.txt", i94("09/30/2030"),
+            { fileFindings: [{ sev: "review", area: "File",
+              msg: "i94.txt: editor trace in the file data (synthetic sample). Ask for the original file." }] }),
+          F("fresh-cbp-i94.txt", fresh), F("i797.txt", n)] },
+      { id: "badmrz", label: "Bad MRZ / Passport-Number-Only", expect: "review", opts,
+        files: [F("email.txt",
+          "Candidate email: my passport number is L898902C3. MRZ: P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<< L898902C30UTO7408122F3204153ZE184226B<<<<<16 (check digit altered in this synthetic sample)")] }];
+  }
   const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, conclusion, bgOfficer, parseDate, extractPaste,
     extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
     redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

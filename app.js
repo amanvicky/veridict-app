@@ -245,11 +245,15 @@
   let intake = null;      // last drop: classified files + missing list
   let connectingDocs = {}; // connecting docs from the drop (I-129/LCA/I-140/...), kept across re-runs
   let lastDocs = null, lastResult = null, candidateEpoch = 0, packetEpoch = -1;
+  // v4.0: sandbox (synthetic, never counts), forensic stage, diagnostics.
+  let sandboxRun = false, sandboxActive = false, sandboxOpts = null;
+  let uscisViaApi = false, stageDoc = 0;
+  const lastFiles = new Map(), rotateDeg = new Map();
 
   function collect() {
     return {
       ...connectingDocs,
-      recruiterAttested: $("consent").checked, consent: $("consent").checked,
+      recruiterAttested: $("consent").checked || sandboxActive, consent: $("consent").checked || sandboxActive,
       packetGenerated: packetEpoch === candidateEpoch,
       meta: { checker: val("meta_checker"), vendor: val("meta_vendor"),
         checkedAt: new Date().toISOString() },
@@ -275,7 +279,7 @@
         number: val("uc_number"), expiry: val("uc_expiry"), placeOfBirth: val("uc_place"),
         certificateNo: val("uc_cert"), naturalizationDate: val("uc_natdate") },
       stateId: { name: val("s_name"), dob: val("s_dob"), expiry: val("s_expiry"), number: val("s_number") },
-      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac"),
+      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac"), uscisViaApi,
         uscisReceipt: val("g_uscis_receipt"), ceacId: val("g_ceac_id") },
       barcodeText: val("barcode_text"),
       fileFindings,
@@ -375,6 +379,7 @@
       (nMiss ? `<span class="c-review">${nMiss} missing</span>` : "");
 
     try { renderGovFlow(docs); } catch {}
+    try { renderStage(docs, result); } catch {}
     try { const cv = DocTrust.completeVerification(docs, result);
       $("completeOut").innerHTML = "<h3>Veridict Complete Verification — " + cv.percent + "% (" + cv.doneCount + "/" + cv.totalCount + " stages)</h3>" +
         "<p class='small'><b>" + esc(cv.tagline) + "</b> " + esc(cv.humanStep) + "</p>" +
@@ -619,6 +624,16 @@
   // Passes: original, upscaled grayscale contrast, threshold. Lines from all
   // passes are merged and de-duplicated; core cleanup fixes number/date
   // confusions. BarcodeDetector reads PDF417/QR payloads the same way.
+  function rotatedCanvas(bmp, deg) {
+    const c = document.createElement("canvas");
+    const swap = deg === 90 || deg === 270;
+    c.width = swap ? bmp.height : bmp.width;
+    c.height = swap ? bmp.width : bmp.height;
+    const x = c.getContext("2d");
+    x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180);
+    x.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+    return c;
+  }
   async function ocrOnce(source) {
     if (!("TextDetector" in window) || !source) return "";
     try {
@@ -831,6 +846,16 @@
         if (!enough()) await pass(() => preprocess(bmp, "glare"), 4);
         if (!enough()) await pass(() => preprocess(bmp, "threshold"), 5);
       }
+      // v4.0 rotation fallback in the bundled engine too (previously only
+      // the browser TextDetector path tried sideways photos, so a rotated
+      // scan in Chrome/Firefox read 0 fields). Budget-guarded by pass().
+      if (!enough() && DocTrust.anchorScore(lines.join("\n")) === 0) {
+        let n = 6;
+        for (const deg of [90, 270, 180]) {
+          if (enough()) break;
+          await pass(() => preprocess(rotatedCanvas(bmp, deg), "contrast"), n++);
+        }
+      }
       return lines.join("\n");
     } catch { bundledOcrFailed = true; return ""; }
   }
@@ -847,9 +872,9 @@
       }
       if (lines.join(" ").length > 900) break; // enough text; skip extra passes
     }
-    if ("TextDetector" in window && settings.ocrMode === "enhanced" && lines.join(" ").length < 40) {
-      // Sideways phone photo: try rotated passes before giving up.
-      for (const deg of [90, 270]) {
+    if ("TextDetector" in window && lines.join(" ").length < 40) {
+      // Sideways/upside-down phone photo: rotated passes before giving up.
+      for (const deg of [90, 270, 180]) {
         const c = document.createElement("canvas");
         c.width = bmp.height; c.height = bmp.width;
         const x = c.getContext("2d");
@@ -1107,7 +1132,10 @@
   function clearCandidate() {
     if (processing) { $("status").textContent = "A pack is still being read — wait for its verdict, then Clear candidate."; return; }
     candidateEpoch++; // async work for the old candidate must never repopulate this page
-    intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null; packItems = [];
+    intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null;
+    for (const x of packItems) if (x.viewUrl) try { URL.revokeObjectURL(x.viewUrl); } catch {}
+    packItems = []; sandboxRun = false; sandboxActive = false; sandboxOpts = null;
+    uscisViaApi = false; stageDoc = 0; lastFiles.clear(); rotateDeg.clear();
     const keep = new Set(["meta_checker","meta_vendor","consent","uscis_api_url","lic_buyer","lic_company","lic_key"]);
     document.querySelectorAll("input,textarea,select").forEach(el => {
       if (keep.has(el.id) || el.id.startsWith("opt_") || el.id.startsWith("lic_")) return; // licence survives Clear candidate
@@ -1120,7 +1148,7 @@
     // passport/receipt values for the previous candidate.
     for (const id of ["received","verdict","simpleVerdict","summaryOut","completeOut","orderOut","detailTabsOut",
       "genuinenessOut","fetchOut","bgOut","missingOut","alternativesOut","chainOut","chainGraphOut",
-      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg"]) { const el = $(id); if (el) el.innerHTML = ""; }
+      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg","stageOut","diagOut","govTags"]) { const el = $(id); if (el) el.innerHTML = ""; }
     if ($("lic_key")) $("lic_key").value = ""; // key never stays on a shared screen
     govCopyValues = []; for (const k of Object.keys(govQueue)) delete govQueue[k];
     govAwaitingReturn = false;
@@ -1149,7 +1177,7 @@
     if (!(await canVerifyNewCandidate())) return; // core locked at free limit
     // Explicit attestation: a drop never ticks the box. Files are held
     // unread until the recruiter ticks "Received for verification".
-    if (!$("consent").checked) {
+    if (!$("consent").checked && !sandboxRun) {
       pendingFiles = [...(pendingFiles || []), ...files];
       scanWaiting(pendingFiles.length);
       $("status").textContent = pendingFiles.length + " file(s) held unread. Tick \u201cReceived for verification\u201d above \u2014 reading starts then.";
@@ -1204,8 +1232,12 @@
       }
       const hintType = DocTrust.classifyDocument(f.name, "").type;
       let text = isImage ? await ocrText(bmp, hintType) : DocTrust.extractBytesText(buf, f.name);
-      if (settings.ocrMode !== "off" && !isImage && /\.pdf$/i.test(f.name) && text.replace(/\s/g, "").length < 40)
-        text = await pdfImageText(buf, hintType); // image-only scan (DCT or Flate): OCR page images in standard too
+      // v4.0: embedded text layer first; OCR page images only when the
+      // layer is empty/furniture-only or yields no fields (anchor test).
+      if (settings.ocrMode !== "off" && !isImage && /\.pdf$/i.test(f.name) && DocTrust.pdfTextNeedsOcr(text, hintType)) {
+        const ocr = await pdfImageText(buf, hintType);
+        if (ocr) text = (text ? text + "\n" : "") + ocr;
+      }
       if (isImage && !bmp) failed.push(f.name + " (photo could not be decoded by this browser — share/export it as JPG)");
       const barcode = isImage ? await barcodeText(bmp) : "";
       if (barcode) text += "\n" + barcode;
@@ -1213,8 +1245,14 @@
       const cls = DocTrust.classifyDocument(f.name, text);
       const inspected = DocTrust.inspectBytes(buf, f.name, cls.type, { today: today() });
       const pixels = bmp ? pixelFindings(bmp, f.name) : [];
+      const imgW = bmp ? bmp.width : 0;
       if (bmp && bmp.close) bmp.close();
-      items.push({ name: f.name, text, sha256, meta: inspected.meta, fileFindings: [...inspected.findings, ...pixels] });
+      lastFiles.set(f.name, f);
+      items.push({ name: f.name, text, sha256, meta: inspected.meta,
+        width: imgW, decodeFailed: isImage && !bmp, ocrFailed: bundledOcrFailed,
+        kind: isImage ? "image" : /\.pdf$/i.test(f.name) ? "pdf" : "text",
+        viewUrl: (isImage || /\.pdf$/i.test(f.name)) ? URL.createObjectURL(f) : "",
+        fileFindings: [...inspected.findings, ...pixels] });
      } catch { failed.push(f.name + " (could not be read)"); }
     }
     if (!items.length) {
@@ -1229,11 +1267,11 @@
     const dupes = items.length - freshItems.length;
     packItems = [...packItems, ...freshItems];
     const intakeOpts = {
-      recruiterAttested: $("consent").checked,
+      recruiterAttested: $("consent").checked || sandboxRun,
       basis: val("basisPick"),
-      submittingEmployer: val("c_employer"),
-      assignmentEnd: val("c_end"),
-      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac"), uscisReceipt: val("g_uscis_receipt"), ceacId: val("g_ceac_id") },
+      submittingEmployer: (sandboxOpts && sandboxOpts.submittingEmployer) || val("c_employer"),
+      assignmentEnd: (sandboxOpts && sandboxOpts.assignmentEnd) || val("c_end"),
+      gov: { uscisStatus: val("g_uscis"), ceacStatus: val("g_ceac"), uscisViaApi, uscisReceipt: val("g_uscis_receipt"), ceacId: val("g_ceac_id") },
       meta: { checker: val("meta_checker"), vendor: val("meta_vendor"),
         checkedAt: new Date().toISOString() },
       today: today()
@@ -1260,6 +1298,7 @@
     for (const k of DocTrust.CONNECTING) connectingDocs[k] = intake.docs[k] || {};
     connectingDocs.resume = intake.docs.resume || {};
     fillForm(intake.docs);
+    try { renderDiagnostics(intake); } catch {}
     $("received").innerHTML = "<h3>Received</h3>" + intake.classified.map(x =>
       `<span class="chip ${x.type === "unknown" ? "unknown" : ""}" title="${esc(x.reasons.join("; "))}">` +
       `${esc(x.label)} · ${esc(x.filename)}</span>`).join("");
@@ -1287,7 +1326,7 @@
     await scanTick();
     render(intake.docs, intake.result);
     scanFinish(intake.docs, intake.result);
-    if (DocTrust.freeCheckCountable(intake.classified)) countFreeCheck();
+    if (!sandboxRun && DocTrust.freeCheckCountable(intake.classified)) countFreeCheck(); // sandbox never consumes a free check
     else $("status").textContent += " No fields could be read, so this did not use a free check — drop a clearer scan or paste text.";
     // one count per candidate; added documents are free
     try { maybeAutoUscis(); } catch {}
@@ -1611,7 +1650,7 @@
   // Typing/pasting a government result updates the conclusion by itself.
   let govTimer = null;
   for (const id of ["g_uscis","g_ceac"]) $(id).addEventListener("input", () => {
-    if (id === "g_uscis" && val("g_uscis")) set("g_uscis_receipt", val("n_receipt") || val("e_receipt") || val("uscis_receipt"));
+    if (id === "g_uscis") { uscisViaApi = false; if (val("g_uscis")) set("g_uscis_receipt", val("n_receipt") || val("e_receipt") || val("uscis_receipt")); }
   });
   for (const id of ["f_name","f_dob","f_class","f_until","f_passport","f_admission","f_on","g_uscis","g_ceac"]) {
     const el = $(id); if (!el) continue;
@@ -1720,6 +1759,159 @@
     if (x.found.length) { refresh(); countFreeCheck(); scrollToResult(); }
   });
   try { renderGovFlow(collect()); } catch {}
+
+  // ---- v4.0 forensic stage, diagnostics, sandbox ----
+  const REGION_BOX = { header: "left:4%;top:3%;width:92%;height:16%",
+    fields: "left:4%;top:24%;width:92%;height:46%",
+    mrz: "left:4%;bottom:3%;width:92%;height:15%",
+    gov: "right:3%;top:24%;width:30%;height:46%",
+    page: "left:1.5%;top:1.5%;width:97%;height:97%" };
+  const REGION_LABEL = { header: "name/header region", fields: "field region",
+    mrz: "MRZ/barcode region", gov: "government-record region", page: "whole page" };
+  function renderStage(docs, result) {
+    const el = $("stageOut"); if (!el || !DocTrust.evidenceChain) return;
+    const chain = DocTrust.evidenceChain(docs, result, intake ? intake.classified : []);
+    const items = packItems.length ? packItems
+      : (intake ? intake.classified.map(x => ({ name: x.filename, kind: "text", text: "" })) : []);
+    if (stageDoc >= items.length) stageDoc = 0;
+    const cur = items[stageDoc] || { name: "No document dropped yet", kind: "text", text: "" };
+    const viewer = cur.kind === "image" && cur.viewUrl
+      ? `<img class="stage-doc" src="${cur.viewUrl}" alt="Uploaded document ${esc(cur.name)}">`
+      : cur.kind === "pdf" && cur.viewUrl
+      ? `<iframe class="stage-doc" src="${cur.viewUrl}" title="Uploaded document ${esc(cur.name)}"></iframe>`
+      : `<pre class="stage-text">${esc((cur.text || "").slice(0, 4000) || "Drop a document — it renders here with region overlays.")}</pre>`;
+    // Deduped region overlays (zones, not fake pixel boxes), worst sev wins.
+    const rank = { hold: 0, review: 1, ok: 2 }, boxes = {};
+    for (const st of chain.stages) for (const it of st.items) {
+      const k = it.region;
+      if (!boxes[k] || rank[it.sev] < rank[boxes[k].sev]) boxes[k] = it;
+    }
+    const overlays = Object.entries(boxes).map(([region, it]) =>
+      `<button type="button" class="region ${it.sev}" data-region="${region}" style="${REGION_BOX[region]}" title="${esc(REGION_LABEL[region])}: ${esc(it.msg)}"><span>${it.sev === "review" ? "! " : ""}${esc(REGION_LABEL[region])}</span></button>`).join("");
+    const V = { ready: "READY", review: "REVIEW / NOT PROVEN YET", hold: "HOLD" };
+    const reasons = result.findings.filter(f => f.sev === (result.verdict === "ready" ? "ok" : result.verdict))
+      .slice(0, 3).map(f => `<li>${esc(f.area)}: ${esc(f.msg)}</li>`).join("");
+    el.innerHTML =
+      `<div class="stage-verdict ${result.verdict}"><b>${V[result.verdict]}</b>` +
+      (sandboxActive ? ` <span class="pill">synthetic sample — not a real candidate</span>` : "") +
+      `<ul>${reasons}</ul></div>` +
+      (chain.diffs.length ? `<div class="diff-strip"><b>Before / after diff:</b> ` +
+        chain.diffs.map(d => `${esc(d.field)}: submitted <s>${esc(d.submitted)}</s> → fresh government record <b>${esc(d.fresh)}</b>`).join(" · ") + `</div>` : "") +
+      `<div class="gov-tags">` + chain.govTags.map(t =>
+        `<span class="pill ${t.tag === "Missing" ? "review" : "match"}" title="${esc(t.url)}">${esc(t.label)}: ${esc(t.tag)}</span>`).join(" ") + `</div>` +
+      `<div class="stage-grid"><div class="stage-left">` +
+      `<div class="row">` + items.map((x, i) =>
+        `<button type="button" class="ghost stage-chip" data-doc="${i}" aria-pressed="${i === stageDoc}">${esc(x.name)}</button>`).join("") + `</div>` +
+      `<div class="stage-viewer">${viewer}${overlays}</div>` +
+      `<p class="small">Green = matched MRZ/barcode or cross-document fields · Amber (!) = re-save/editor trace or low-confidence read · Red = material contradiction. Boxes are honest regions, not pixel-precise OCR boxes. Click a finding on the right to highlight its region.</p></div>` +
+      `<div class="stage-rail">` + chain.stages.map(st =>
+        `<div class="rail-stage"><b>${esc(st.label)}</b>` + st.items.map(it =>
+          `<button type="button" class="rail-item ${it.sev}" data-region="${it.region}"><b>${esc(it.sev)} · ${esc(it.area)}</b><br>${esc(it.msg)}</button>`).join("") + `</div>`).join("") +
+      `</div></div>`;
+    const gt = $("govTags");
+    if (gt) gt.innerHTML = chain.govTags.map(t =>
+      `<span class="pill ${t.tag === "Missing" ? "review" : "match"}">${esc(t.label)}: ${esc(t.tag)}</span>`).join(" ");
+  }
+  document.addEventListener("click", e => {
+    const chip = e.target.closest && e.target.closest(".stage-chip");
+    if (chip) { stageDoc = Number(chip.dataset.doc) || 0;
+      if (lastDocs && lastResult) renderStage(lastDocs, lastResult); return; }
+    const item = e.target.closest && e.target.closest(".rail-item,.region");
+    if (item) {
+      document.querySelectorAll(".region").forEach(r =>
+        r.classList.toggle("flash", r.dataset.region === item.dataset.region));
+      const box = document.querySelector('.region[data-region="' + item.dataset.region + '"]');
+      if (box) box.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  });
+  function renderDiagnostics(intakeNow) {
+    const el = $("diagOut"); if (!el) return;
+    const bad = (intakeNow.classified || []).filter(x => !x.found.length);
+    if (!bad.length) { el.innerHTML = ""; return; }
+    el.innerHTML = "<h3>Could not read — why, and the fix</h3>" + bad.map(x => {
+      const item = packItems.find(p => p.name === x.filename) || {};
+      const d = DocTrust.intakeDiagnostic({ filename: x.filename, text: item.text || "",
+        found: x.found, width: item.width, decodeFailed: item.decodeFailed,
+        ocrFailed: item.ocrFailed || bundledOcrFailed });
+      return `<div class="finding review"><b>${esc(d.code)}</b><br>${esc(d.msg)}` +
+        `<div class="row noprint" style="margin-top:8px">` +
+        `<button type="button" class="ghost diag-rotate" data-name="${esc(x.filename)}">Rotate / Re-OCR</button>` +
+        `<button type="button" class="ghost diag-paste-toggle" data-name="${esc(x.filename)}">Paste raw text instead</button></div>` +
+        `<div class="diag-paste" hidden><textarea rows="5" placeholder="Paste the document text here — it feeds the exact same extraction and rule engine"></textarea>` +
+        `<button type="button" class="primary diag-paste-go" data-name="${esc(x.filename)}">Use this text</button></div></div>`;
+    }).join("");
+  }
+  document.addEventListener("click", async e => {
+    const t = e.target.closest && e.target.closest(".diag-paste-toggle");
+    if (t) { const box = t.closest(".finding").querySelector(".diag-paste");
+      box.hidden = !box.hidden; if (!box.hidden) box.querySelector("textarea").focus(); return; }
+    const go = e.target.closest && e.target.closest(".diag-paste-go");
+    if (go) {
+      const text = go.closest(".finding").querySelector("textarea").value.trim();
+      if (!text) return;
+      const base = go.dataset.name.replace(/\.[^.]+$/, "");
+      await processFiles([new File([text], base + ".txt", { type: "text/plain" })]);
+      return;
+    }
+    const rot = e.target.closest && e.target.closest(".diag-rotate");
+    if (rot) {
+      const f = lastFiles.get(rot.dataset.name);
+      if (!f || !/^image\//.test(f.type)) {
+        $("status").textContent = "Rotate / Re-OCR works on photos. For this file, use Paste raw text, or drop a clearer scan.";
+        return;
+      }
+      const deg = ((rotateDeg.get(rot.dataset.name) || 0) + 90) % 360;
+      rotateDeg.set(rot.dataset.name, deg);
+      $("status").textContent = "Re-reading " + rot.dataset.name + " rotated " + deg + "° on this device…";
+      try {
+        const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+        const text = await ocrText(rotatedCanvas(bmp, deg),
+          DocTrust.classifyDocument(rot.dataset.name, "").type);
+        if (bmp.close) bmp.close();
+        if (text && DocTrust.anchorScore(text) > 0) {
+          const base = rot.dataset.name.replace(/\.[^.]+$/, "");
+          await processFiles([new File([text], base + ".txt", { type: "text/plain" })]);
+        } else $("status").textContent = "Still no document words at " + deg +
+          "°. Try Rotate / Re-OCR again for the next angle, or Paste raw text.";
+      } catch { $("status").textContent = "Re-OCR failed — paste the document text instead."; }
+    }
+  });
+  // Sandbox: synthetic packs, same engine, never consumes a free check.
+  document.querySelectorAll(".sandbox-btn").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      const pack = DocTrust.sandboxPacks().find(x => x.id === btn.dataset.pack);
+      if (!pack || processing) return;
+      clearCandidate();
+      sandboxRun = true; sandboxActive = true; sandboxOpts = pack.opts;
+      set("c_end", pack.opts.assignmentEnd); set("c_employer", pack.opts.submittingEmployer);
+      set("g_uscis", pack.opts.gov.uscisStatus); set("g_ceac", pack.opts.gov.ceacStatus);
+      $("status").textContent = "Synthetic sample pack: " + pack.label +
+        " — fictional person, zero real data, does not use a free check.";
+      try {
+        await processFiles(pack.files.map(f =>
+          new File([f.text], f.name, { type: "text/plain" })));
+      } finally { sandboxRun = false; }
+      $("status").textContent = "Synthetic sample: " + pack.label +
+        " (expected " + pack.expect.toUpperCase() + "). Clear candidate to check a real pack.";
+    }));
+  const govShot = $("govShot");
+  if (govShot) govShot.addEventListener("change", async () => {
+    const f = govShot.files[0]; govShot.value = "";
+    if (!f) return;
+    if (!$("consent").checked) { $("govPasteMsg").textContent =
+      "Tick “Received for verification” first — the screenshot is not read until you tick."; return; }
+    $("govPasteMsg").textContent = "Reading government screenshot on-device…";
+    try {
+      const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+      const text = await ocrTextRaw(bmp);
+      if (bmp.close) bmp.close();
+      if (text && DocTrust.parseGovPaste(text).found.length) {
+        $("govPaste").value = text; if (govPasteBtn) govPasteBtn.click();
+      } else $("govPasteMsg").textContent =
+        "Screenshot unreadable — paste the result page text instead.";
+    } catch { $("govPasteMsg").textContent = "Screenshot unreadable — paste the result page text instead."; }
+  });
+
   const shareBtn = $("shareBtn");
   if (shareBtn) shareBtn.addEventListener("click", async () => {
     const data = { title: "Veridict", text: "Verify candidate documents — free, local, nothing uploads.", url: location.href.split("#")[0] };
@@ -1734,6 +1926,7 @@
   try { const ep = Heal ? Heal.safeGet(USCIS_EP_KEY) : ""; if (ep) $("uscis_api_url").value = ep; } catch {}
   const uscisAutoDone = new Set();
   function maybeAutoUscis() {
+    if (!($("uscisConsent") && $("uscisConsent").checked)) return; // explicit subject-consent toggle
     const receipt = (val("uscis_receipt") || val("n_receipt") || val("e_receipt") || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
     if (!/^https:\/\//.test(val("uscis_api_url")) || !/^[A-Z]{3}\d{10}$/.test(receipt)) return;
     if (uscisAutoDone.has(receipt)) return;
@@ -1755,6 +1948,7 @@
     const url=(val("uscis_api_url")||"").trim();
     if(!/^[A-Z]{3}\d{10}$/.test(receipt)){msg.textContent="Enter a valid 13-character receipt number first.";return;}
     if(!/^https:\/\//.test(url)){msg.textContent="Paste your HTTPS backend endpoint, or use egov.uscis.gov above.";return;}
+    if(!($("uscisConsent")&&$("uscisConsent").checked)){msg.textContent="Tick the subject-consent box first — the API check sends only the receipt number to your backend.";return;}
     msg.textContent="Checking USCIS…";
     const ep = candidateEpoch;
     try{
@@ -1764,7 +1958,7 @@
       const status=cs.current_case_status_text_en||cs.status||cs.caseStatusText||"";
       if (ep !== candidateEpoch) return; // candidate was cleared mid-check
       if(!r.ok||!status) throw new Error("no status");
-      set("g_uscis",status); set("g_uscis_receipt",receipt); msg.textContent="USCIS: "+status+" — conclusion re-run.";
+      set("g_uscis",status); set("g_uscis_receipt",receipt); uscisViaApi = true; msg.textContent="USCIS: "+status+" — conclusion re-run.";
       refresh(); scrollToResult();
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
