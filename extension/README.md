@@ -1,7 +1,9 @@
 # Veridict Gov Helper (browser extension)
 
 Autofills the official CBP I-94, USCIS Case Status and CEAC forms from the
-values Veridict already read from the candidate pack — so the only manual
+values Veridict already read from the candidate pack (on CBP that includes
+Document Type = Passport and Country of Citizenship in CBP's own
+"India (IND)" format) — so the only manual
 part left is the CAPTCHA and the submit button, which by law/design only a
 human may do. The helper never solves or bypasses a CAPTCHA, never submits,
 never reads the result page, and sends nothing anywhere.

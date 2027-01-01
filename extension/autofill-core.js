@@ -15,9 +15,14 @@
     ["dob", /date.?of.?birth|birth.?date|\bdob\b/i],
     ["receiptNumber", /receipt/i],
     ["applicationId", /application.?id|ds.?160|confirmation/i],
-    ["passportNumber", /passport/i],
-    ["documentNumber", /document|passport/i],
-    ["country", /country|citizenship|nationality/i],
+    // CBP asks Document Type (a select/radio: Passport, Border Crossing
+    // Card, A-Number) next to Document Number. Type must claim its own
+    // control first, or the passport number lands in the type dropdown
+    // and the real number field is never filled.
+    ["documentType", /document.?type|type.?of.?document|travel.?document/i],
+    ["country", /country.?(of.?(citizenship|issuance))?|citizenship|nationality/i],
+    ["passportNumber", /passport.?(number|no\b)?/i],
+    ["documentNumber", /document.?(number|no\b)|passport/i],
     ["location", /location|consulate|embassy|post/i]
   ];
   function parsePacket(text) {
@@ -48,13 +53,51 @@
       if (field === "surname" && packet.fields.surname5) return;
       if (field === "documentNumber" && packet.fields.passportNumber) return;
       for (var i = 0; i < descriptors.length; i++) {
-        if (used[i] || isForbidden(descriptors[i])) continue;
+        if (used[i]) continue;
         var d = descriptors[i];
         var hay = [d.id, d.name, d.label, d.placeholder].join(" ");
+        // Document Type as a radio group: the one radio whose own
+        // label/value is the packet type (e.g. "Passport"). Every other
+        // radio/checkbox stays forbidden.
+        if (field === "documentType" && d.type === "radio") {
+          var want = packet.fields[field].toLowerCase();
+          if ((d.label || "").trim().toLowerCase() === want || (d.value || "").toLowerCase() === want) {
+            used[i] = 1; plan.push({ index: i, field: field, value: packet.fields[field] }); break;
+          }
+          continue;
+        }
+        if (isForbidden(d)) continue;
+        // A number field must never claim the Document Type control,
+        // and the type must never claim the number input.
+        if ((field === "documentNumber" || field === "passportNumber") && /document.?type|type.?of.?document/i.test(hay)) continue;
+        if (field === "documentType" && /number|\bno\b/i.test(hay)) continue;
         if (re.test(hay)) { used[i] = 1; plan.push({ index: i, field: field, value: packet.fields[field] }); break; }
       }
     });
     return plan;
   }
-  root.VeridictAutofill = { MARKER: MARKER, SITES: SITES, parsePacket: parsePacket, isForbidden: isForbidden, planFill: planFill };
+  // Pick the right <option> for a value like "India (IND)" or "Passport".
+  // Scored, never loose substring: "INDIA" must not hit "British Indian
+  // Ocean Territory", and "IND" must not hit the first option with "ind".
+  function matchOption(options, value) {
+    var v = String(value || "").trim().toLowerCase();
+    if (!v) return -1;
+    var name = v.replace(/\s*\([a-z]{2,3}\)\s*$/, "");
+    var codeM = v.match(/\(([a-z]{2,3})\)\s*$/), code = codeM ? codeM[1] : "";
+    var best = -1, bestScore = 0;
+    (options || []).forEach(function (o, i) {
+      var text = String(o.text || "").trim().toLowerCase(), val = String(o.value || "").trim().toLowerCase();
+      var oName = text.replace(/\s*\([a-z]{2,3}\)\s*$/, "");
+      var oCodeM = text.match(/\(([a-z]{2,3})\)\s*$/), oCode = oCodeM ? oCodeM[1] : "";
+      var score = 0;
+      if (text === v || val === v) score = 100;
+      else if (oName && oName === name) score = 95;
+      else if (code && (oCode === code || val === code)) score = 85;
+      else if (name && oName.indexOf(name) === 0) score = 80;
+      else if (name && new RegExp("\\b" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b").test(text)) score = 50;
+      if (score > bestScore) { bestScore = score; best = i; }
+    });
+    return bestScore >= 50 ? best : -1;
+  }
+  root.VeridictAutofill = { MARKER: MARKER, SITES: SITES, parsePacket: parsePacket, isForbidden: isForbidden, planFill: planFill, matchOption: matchOption };
 })(typeof globalThis !== "undefined" ? globalThis : this);

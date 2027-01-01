@@ -4108,6 +4108,19 @@
       : (rows[0].status === "match" && rows[1].status === "match" && identityMatch) ? "match"
       : (fr.class || fr.admitUntil || fr.passportNo || fr.admissionNo) ? "recorded" : "not-recorded";
     const cf = pairs => pairs.filter(([, val]) => val).map(([label, value]) => ({ label, value: String(value) }));
+    // CBP's Country of Citizenship is a typeahead showing "India (IND)".
+    // The pack may carry the name ("INDIA") or the MRZ code ("IND") —
+    // either alone can pick the wrong suggestion, so send CBP's own format.
+    const cbpCountry = raw => {
+      const MAP = { IND:"India",PAK:"Pakistan",BGD:"Bangladesh",NPL:"Nepal",LKA:"Sri Lanka",CHN:"China",PHL:"Philippines",VNM:"Vietnam",MEX:"Mexico",CAN:"Canada",GBR:"United Kingdom",USA:"United States",ARE:"United Arab Emirates",SAU:"Saudi Arabia",KOR:"South Korea",JPN:"Japan",AUS:"Australia",DEU:"Germany",FRA:"France",ESP:"Spain",ITA:"Italy",BRA:"Brazil",NGA:"Nigeria",KEN:"Kenya",ETH:"Ethiopia",IDN:"Indonesia",MYS:"Malaysia",SGP:"Singapore",THA:"Thailand",MMR:"Myanmar",AFG:"Afghanistan",IRN:"Iran",IRQ:"Iraq",TUR:"Turkey",RUS:"Russia",UKR:"Ukraine",POL:"Poland",ROU:"Romania",COL:"Colombia",PER:"Peru",VEN:"Venezuela",GTM:"Guatemala",HND:"Honduras",SLV:"El Salvador",DOM:"Dominican Republic",JAM:"Jamaica",HTI:"Haiti",CUB:"Cuba",ARG:"Argentina",CHL:"Chile",ZAF:"South Africa",EGY:"Egypt",MAR:"Morocco",DZA:"Algeria",ISR:"Israel",JOR:"Jordan",LBN:"Lebanon",KWT:"Kuwait",QAT:"Qatar",OMN:"Oman",NZL:"New Zealand",IRL:"Ireland",NLD:"Netherlands",BEL:"Belgium",CHE:"Switzerland",AUT:"Austria",SWE:"Sweden",NOR:"Norway",DNK:"Denmark",FIN:"Finland",PRT:"Portugal",GRC:"Greece",CZE:"Czechia",SVK:"Slovakia",HUN:"Hungary",BGR:"Bulgaria",HRV:"Croatia",SRB:"Serbia",ALB:"Albania",GEO:"Georgia",ARM:"Armenia",AZE:"Azerbaijan",KAZ:"Kazakhstan",UZB:"Uzbekistan",MNG:"Mongolia",KHM:"Cambodia",LAO:"Laos",FJI:"Fiji",GUY:"Guyana",TTO:"Trinidad and Tobago",CRI:"Costa Rica",PAN:"Panama",ECU:"Ecuador",BOL:"Bolivia",PRY:"Paraguay",URY:"Uruguay",GHA:"Ghana",CMR:"Cameroon",SEN:"Senegal",UGA:"Uganda",TZA:"Tanzania",ZWE:"Zimbabwe",AGO:"Angola" };
+      const ALIAS = { "UNITED STATES OF AMERICA":"USA", "UNITED KINGDOM OF GREAT BRITAIN":"GBR", "UK":"GBR", "KOREA":"KOR", "VIET NAM":"VNM", "TURKIYE":"TUR", "UAE":"ARE" };
+      const t = String(raw || "").trim().toUpperCase().replace(/\s+/g, " ");
+      if (!t) return "";
+      if (MAP[t]) return MAP[t] + " (" + t + ")";
+      const code = ALIAS[t] || Object.keys(MAP).find(k => MAP[k].toUpperCase() === t);
+      if (code) return MAP[code] + " (" + code + ")";
+      return t.toLowerCase().replace(/\b\w/g, ch => ch.toUpperCase());
+    };
     // Values in the exact order/format each government form asks, so the
     // human only pastes + solves the CAPTCHA — wrong format/order is the
     // usual cause of failed attempts and repeat CAPTCHAs.
@@ -4124,10 +4137,11 @@
         needed: basis === "work-visa" && workEvidence, state: basis === "work-visa" && workEvidence ? cbpState : "not-needed",
         instruction: "One click below copies the first value and opens the exact CBP form. Paste each value in order (Copy next value), accept the terms, solve the CAPTCHA once, submit — then copy the result page and paste it back here (or paste a screenshot).",
         captcha: "CBP shows a CAPTCHA only a human may solve — Veridict never solves or bypasses it. Everything before and after it is one-click here.",
-        copyFields: cf([["Last (surname) name", surname], ["First (given) name", given],
+        copyFields: cf([["First (given) name", given], ["Last (surname) name", surname],
           ["Date of birth (MM/DD/YYYY)", dobUS],
-          ["Document / passport number", p.number || v.passportNo || i94.passportNo],
-          ["Country of citizenship", p.issuing || i94.countryIssuance]]) },
+          ["Country of citizenship", cbpCountry(p.issuing || i94.countryIssuance || p.nationality)],
+          ["Document type", (p.number || v.passportNo || i94.passportNo) ? "Passport" : ""],
+          ["Document number", p.number || v.passportNo || i94.passportNo]]) },
       { id: "uscis", label: "USCIS — case status", url: "https://www.uscis.gov/casestatus",
         needed: !!receipt, state: !receipt ? "not-needed" : govBinding(docs).uscisStale ? "stale" : govBinding(docs).uscisStatus ? "recorded" : "not-recorded",
         captcha: "If USCIS shows a CAPTCHA, only a human may solve it — Veridict never solves or bypasses it. The automatic API option below avoids this check entirely.",
@@ -4185,6 +4199,7 @@
       : /receipt/i.test(label) ? "receiptNumber"
       : /location/i.test(label) ? "location"
       : /application|ds-160/i.test(label) ? "applicationId"
+      : /document type/i.test(label) ? "documentType"
       : /country/i.test(label) ? "country"
       : /passport/i.test(label) && stepId === "ceac" ? "passportNumber"
       : /document|passport/i.test(label) ? "documentNumber" : "";

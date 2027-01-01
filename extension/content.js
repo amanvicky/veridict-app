@@ -24,19 +24,16 @@
       if (el.id) { var l = document.querySelector("label[for='" + CSS.escape(el.id) + "']"); if (l) label = l.textContent; }
       if (!label && el.closest("label")) label = el.closest("label").textContent;
       return { id: el.id || "", name: el.name || "", label: label || el.getAttribute("aria-label") || "",
-        placeholder: el.placeholder || "", type: (el.type || el.tagName).toLowerCase(), tag: el.tagName };
+        placeholder: el.placeholder || "", value: el.value || "", type: (el.type || el.tagName).toLowerCase(), tag: el.tagName };
     });
   }
-  function setValue(el, value) {
+  function setValue(el, value, field) {
+    if (el.type === "radio") { el.click(); el.style.outline = "3px solid #0e9f8a"; return true; }
     if (el.tagName === "SELECT") {
-      var v = value.toLowerCase(), hit = null;
-      for (var i = 0; i < el.options.length; i++) {
-        var o = el.options[i];
-        if (o.value.toLowerCase() === v || o.textContent.trim().toLowerCase() === v ||
-            o.textContent.trim().toLowerCase().indexOf(v) >= 0) { hit = o; break; }
-      }
-      if (!hit) return false;
-      el.value = hit.value;
+      var opts = Array.prototype.map.call(el.options, function (o) { return { text: o.textContent, value: o.value }; });
+      var hit = window.VeridictAutofill.matchOption(opts, value);
+      if (hit < 0) return false;
+      el.value = el.options[hit].value;
     } else {
       var proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       var setter = Object.getOwnPropertyDescriptor(proto, "value").set;
@@ -45,6 +42,19 @@
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     el.style.outline = "3px solid #0e9f8a"; el.style.outlineOffset = "1px";
+    // CBP Country of Citizenship is a typeahead ("India (IND)"): typed
+    // text alone may not register, so click the matching suggestion.
+    // Only a listbox option whose text scores as that country; never a
+    // button, never submit.
+    if (field === "country" && el.tagName === "INPUT") {
+      setTimeout(function () {
+        var opts = Array.prototype.slice.call(document.querySelectorAll("[role='listbox'] [role='option'], [role='option']"))
+          .filter(function (o) { return o.offsetParent !== null && !panel.contains(o); });
+        var hit = window.VeridictAutofill.matchOption(
+          opts.map(function (o) { return { text: o.textContent, value: "" }; }), value);
+        if (hit >= 0) opts[hit].click();
+      }, 350);
+    }
     return true;
   }
   function fillFrom(text) {
@@ -54,7 +64,7 @@
       .filter(function (el) { return !panel.contains(el) && el.offsetParent !== null; });
     var plan = window.VeridictAutofill.planFill(packet, descriptors(els));
     var done = 0;
-    plan.forEach(function (p) { if (setValue(els[p.index], p.value)) done++; });
+    plan.forEach(function (p) { if (setValue(els[p.index], p.value, p.field)) done++; });
     msg.textContent = done
       ? "✓ " + done + " field(s) filled (outlined). Check them, then solve the CAPTCHA and submit yourself — the helper never does that part."
       : "Packet read, but no matching fields on this page yet. Open the form page (accept terms first if asked), then click again.";
