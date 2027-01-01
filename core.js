@@ -4868,15 +4868,22 @@
   // offsets; tiny strips/logos are not document pages.
   function pdfImageXObjects(bytes) {
     const s = Array.from(bytes || [], b => String.fromCharCode(b)).join("");
-    const out = [], re = /<<([\s\S]{0,700}?)\/Subtype\s*\/Image([\s\S]{0,700}?)>>\s*stream\r?\n/g;
+    const out = [], re = /\/Subtype\s*\/Image/g;
     let m;
     while ((m = re.exec(s))) {
-      const d = m[1] + m[2], num = k => { const x = d.match(new RegExp("/" + k + "\\s+(\\d+)")); return x ? +x[1] : 0; };
+      // Anchor on /Subtype: a lazy <<...>> match swallows earlier
+      // dictionaries (ProcSet/XObject) and skips the real image dict.
+      const start = s.lastIndexOf("<<", m.index);
+      const endM = s.slice(m.index, m.index + 900).match(/>>\s*stream\r?\n/);
+      if (start < 0 || m.index - start > 700 || !endM) continue;
+      const d = s.slice(start, m.index + endM.index);
+      const streamOffset = m.index + endM.index + endM[0].length;
+      const num = k => { const x = d.match(new RegExp("/" + k + "\\s+(\\d+)")); return x ? +x[1] : 0; };
       const width = num("Width"), height = num("Height"), length = num("Length");
       const filter = /DCTDecode/.test(d) ? "DCTDecode" : /FlateDecode/.test(d) ? "FlateDecode" : "";
       if (!filter || width < 300 || height < 120 || length < 2000) continue;
       if (/\/SMask\b/.test(d) && width * height < 400000) continue;
-      out.push({ width, height, length, filter, offset: re.lastIndex,
+      out.push({ width, height, length, filter, offset: streamOffset,
         gray: /DeviceGray/.test(d), bits: num("BitsPerComponent") || 8 });
     }
     return out;
