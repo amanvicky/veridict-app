@@ -10,7 +10,7 @@ rules. A passport number without the copy stays review, never ready.
 
 - Runs locally in the browser. Nothing uploads, no account, no tracking.
 - First 5 candidate checks are free in full — complete verification and report, no account or card.
-- After that, premium unlocks unlimited verification plus team outputs (PDF packet, audit log, expiry watchlist, print, batch) with a signed licence, one-time. Price is shown in the app only at the free limit, or in Pricing for direct purchase.
+- After that, premium unlocks unlimited verification plus team outputs (PDF packet, audit log, expiry watchlist, print, batch, saved history, expiry alerts, CSV/JSON/calendar exports) with a signed licence, one-time. Price is shown in the app only at the free limit, or in Pricing for direct purchase.
 - Not Form I-9, E-Verify, a background check, or legal advice.
   Verification only; it cannot prove a document genuine.
 

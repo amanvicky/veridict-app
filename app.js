@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
 // Veridict page wiring. All checks live in core.js; this file only moves
 // values between the form and the verdict. Only options and checker/vendor
-// names persist in localStorage; candidate documents/verdicts never do.
+// names persist in localStorage; premium history summaries persist only
+// when the user presses save. Candidate documents/numbers never do.
 (function () {
   "use strict";
   const $ = id => document.getElementById(id);
@@ -171,7 +172,7 @@
     const s = freeState();
     if (!s.reached) return true;
     revealPrice("limit");
-    await renderLicenceStatus(); await renderFreeStatus();
+    await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
     $("status").textContent = s.tampered
       ? "Verification locked: the free-check record was edited. Activate a valid premium licence below to continue."
       : "Free limit reached (" + s.limit + " candidate checks). Premium unlocks unlimited verification — pricing is shown below.";
@@ -197,7 +198,7 @@
       if (!$("meta_checker").value && stored.buyer) $("meta_checker").value = stored.buyer;
       if (!$("meta_vendor").value && stored.company) $("meta_vendor").value = stored.company;
     }
-    await renderLicenceStatus(); await renderFreeStatus();
+    await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
   })();
   $("licActivate").addEventListener("click", async () => {
     const key = val("lic_key"), buyer = val("lic_buyer"), company = val("lic_company");
@@ -207,7 +208,7 @@
     const how = Heal ? Heal.safeSet(LICENCE_KEY, JSON.stringify(sessionLicence)) : "session";
     if (how !== "saved")
       $("licStatus").textContent = "Licence verified for this session. Browser storage is full or blocked, so paste the key again next visit.";
-    await renderLicenceStatus(); await renderFreeStatus();
+    await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
   });
   // Paste-and-done licence: activation runs by itself once key + names
   // are present; checker/vendor names pre-fill buyer/company.
@@ -226,7 +227,7 @@
     sessionLicence = null;
     if (Heal) Heal.safeRemove(LICENCE_KEY);
     $("lic_key").value = "";
-    await renderLicenceStatus(); await renderFreeStatus();
+    await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
   });
 
   let fileFindings = [];
@@ -1289,6 +1290,7 @@
     const el = $("batchOut"); if (!el) return;
     const c = DocTrust.batchCounts(batchRows);
     $("batchCsvBtn").disabled = !batchRows.length;
+    if ($("batchJsonBtn")) $("batchJsonBtn").disabled = !batchRows.length;
     el.innerHTML = batchRows.length
       ? `<h3>Batch queue — ${c.total} candidate(s): ${c.ready} ready · ${c.review} review · ${c.hold} hold</h3>` +
         `<div class="scrollx"><table><tr><th>Candidate</th><th>Final conclusion</th><th>Verdict</th><th>Hold</th><th>Review</th><th>Missing</th></tr>` +
@@ -1320,6 +1322,91 @@
   // Enable batch button once a verdict exists (packet buttons pattern).
   new MutationObserver(() => { $("batchBtn").disabled = $("packetBtn").disabled; })
     .observe($("packetBtn"), { attributes: true, attributeFilter: ["disabled"] });
+
+  // ---- Premium power: saved history, expiry alerts, exports ----
+  // Summary only, on this device, only when the user presses save.
+  const HISTORY_KEY = "veridict.premiumHistory.v1";
+  const loadHistory = () => DocTrust.normalizeHistory(Heal ? Heal.safeGetJSON(HISTORY_KEY) : []);
+  const storeHistory = rows => Heal ? Heal.safeSet(HISTORY_KEY, JSON.stringify(rows)) : "session";
+  async function renderHistory() {
+    const out = $("historyOut"), aOut = $("alertsOut"); if (!out) return;
+    const rows = loadHistory();
+    const alerts = DocTrust.historyAlerts(rows, today());
+    for (const id of ["historyCsvBtn", "historyJsonBtn", "clearHistoryBtn"])
+      if ($(id)) $(id).disabled = !rows.length;
+    for (const id of ["alertsCsvBtn", "alertsIcsBtn"])
+      if ($(id)) $(id).disabled = !alerts.length;
+    if ($("batchJsonBtn")) $("batchJsonBtn").disabled = !batchRows.length;
+    if ($("saveHistoryBtn")) $("saveHistoryBtn").disabled = !lastResult;
+        if (!DocTrust.licenceAllows(await verifiedLicence(), "history")) {
+      out.innerHTML = rows.length
+        ? `<p class="small">Premium history is saved on this device and unlocks with a premium licence.</p>`
+        : `<p class="small">Premium: save check history, expiry alerts across candidates, and CSV/JSON/calendar exports.</p>`;
+      aOut.innerHTML = ""; return;
+    }
+    aOut.innerHTML = alerts.length
+      ? `<h3>Expiry alerts — ${alerts.length}</h3><div class="scrollx"><table><tr><th>Candidate</th><th>Item</th><th>Expiry</th><th>Days</th><th>Level</th></tr>` +
+        alerts.map(r => `<tr><td>${esc(r.candidate)}</td><td>${esc(r.item)}</td><td>${esc(r.date)}</td><td>${r.daysFromToday}</td><td><b>${esc(r.level.toUpperCase())}</b></td></tr>`).join("") + `</table></div>`
+      : rows.length ? `<p class="small">No expiry alerts in the next 180 days.</p>` : "";
+    out.innerHTML = rows.length
+      ? `<h3>Saved history — ${rows.length} check(s)</h3><div class="scrollx"><table><tr><th>Checked</th><th>Candidate</th><th>Class</th><th>Conclusion</th><th>Verdict</th><th>Missing</th><th>Next expiry</th></tr>` +
+        rows.map(e => `<tr><td>${esc(e.checkedOn)}</td><td>${esc(e.candidate)}</td><td>${esc(e.statusClass || "—")}</td><td><b>${esc(e.conclusion.toUpperCase())}</b></td><td>${esc(e.verdict.toUpperCase())}</td><td>${esc(e.missing.join(", ") || "—")}</td><td>${esc((e.expiries.slice().sort((a, b) => a.date.localeCompare(b.date))[0] || {}).date || "—")}</td></tr>`).join("") + `</table></div>`
+      : `<p class="small">No saved checks yet. Run a verification, then Save check to history.</p>`;
+  }
+  const premiumGate = async feature => requirePremium(feature);
+  if ($("saveHistoryBtn")) $("saveHistoryBtn").addEventListener("click", async () => {
+    if (!(await premiumGate("history"))) return;
+    refresh(); if (!lastDocs || !lastResult) return;
+    const entry = DocTrust.historyEntry(lastDocs, lastResult, intake || {}, today());
+    const rows = DocTrust.normalizeHistory([entry, ...loadHistory().filter(e => e.id !== entry.id)]);
+    const how = storeHistory(rows);
+    $("historyHint").textContent = how === "saved"
+      ? "Saved to history on this device (" + rows.length + " check(s)). No document numbers stored."
+      : "Browser storage is full or blocked, so history could not be saved.";
+    renderHistory();
+  });
+  const exportFile = (feature, name, make, type) => async () => {
+    if (!(await premiumGate(feature))) return;
+    download(name, make(), type);
+    $("historyHint").textContent = "Exported " + name + ".";
+  };
+  if ($("historyCsvBtn")) $("historyCsvBtn").addEventListener("click",
+    exportFile("exports", "veridict-history.csv", () => DocTrust.historyCsv(loadHistory()), "text/csv"));
+  if ($("historyJsonBtn")) $("historyJsonBtn").addEventListener("click",
+    exportFile("exports", "veridict-history.json", () => DocTrust.historyJson(loadHistory(), today()), "application/json"));
+  if ($("alertsCsvBtn")) $("alertsCsvBtn").addEventListener("click",
+    exportFile("alerts", "veridict-expiry-alerts.csv", () => DocTrust.alertsCsv(DocTrust.historyAlerts(loadHistory(), today())), "text/csv"));
+  if ($("alertsIcsBtn")) $("alertsIcsBtn").addEventListener("click",
+    exportFile("alerts", "veridict-expiry-alerts.ics", () => DocTrust.alertsIcs(DocTrust.historyAlerts(loadHistory(), today()), today()), "text/calendar"));
+  if ($("batchJsonBtn")) $("batchJsonBtn").addEventListener("click",
+    exportFile("exports", "veridict-batch.json", () => DocTrust.batchJson(batchRows, today()), "application/json"));
+  if ($("clearHistoryBtn")) $("clearHistoryBtn").addEventListener("click", async () => {
+    if (!(await premiumGate("history"))) return;
+    if (Heal) Heal.safeRemove(HISTORY_KEY);
+    $("historyHint").textContent = "History cleared from this device.";
+    renderHistory();
+  });
+  if ($("notifyBtn")) $("notifyBtn").addEventListener("click", async () => {
+    if (!(await premiumGate("alerts"))) return;
+    const alerts = DocTrust.historyAlerts(loadHistory(), today());
+    if (!("Notification" in window)) {
+      $("historyHint").textContent = "This browser has no notifications. Use the alerts calendar (.ics) export instead.";
+      return;
+    }
+    const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (perm !== "granted") {
+      $("historyHint").textContent = "Notifications are off for this site. The in-app alerts above and the .ics export still work.";
+      return;
+    }
+    const urgent = alerts.filter(r => r.daysFromToday <= 30);
+    new Notification("Veridict expiry alerts", { body: urgent.length
+      ? urgent.length + " expiry item(s) due within 30 days. Open Veridict for the list."
+      : "No expiry items due within 30 days." });
+    $("historyHint").textContent = "Browser alerts on. Veridict checks saved history when you open it — no background tracking, nothing uploaded.";
+  });
+  new MutationObserver(() => { if ($("saveHistoryBtn")) $("saveHistoryBtn").disabled = $("packetBtn").disabled; })
+    .observe($("packetBtn"), { attributes: true, attributeFilter: ["disabled"] });
+  renderHistory();
 
 
   // One-flow government verification: guided cards, copy-ready values from

@@ -4339,7 +4339,90 @@
       ...events, "END:VCALENDAR"].join("\r\n") + "\r\n";
   }
 
-
+  // ---- Premium power: history, expiry alerts, exports ----
+  // History is a summary the premium user explicitly saves on their own
+  // device: candidate name, verdict, class and expiry dates only. Never
+  // document numbers, DOB, files or extracted fields.
+  function historyEntry(docs, result, intake, dateStr) {
+    docs = docs || {}; result = result || check(docs, dateStr); intake = intake || {};
+    const counts = { hold: 0, review: 0, passed: 0 };
+    for (const f of result.findings || [])
+      counts[f.sev === "pass" ? "passed" : f.sev] = (counts[f.sev === "pass" ? "passed" : f.sev] || 0) + 1;
+    const expiries = expiryWatchlist(docs, result, dateStr)
+      .map(r => ({ item: oneLine(r.item), date: r.date }));
+    const entry = {
+      id: sha256Hex([oneLine((docs.candidate || {}).name), dateStr, result.verdict,
+        (result.conclusion || conclusion(result)).code, expiries.map(x => x.item + x.date).join("|")].join(":")).slice(0, 20),
+      checkedOn: dateStr || "", candidate: oneLine((docs.candidate || {}).name) || "Candidate",
+      basis: result.basis || authBasis(docs), statusClass: detectedClass(docs) || "",
+      verdict: result.verdict, conclusion: (result.conclusion || conclusion(result)).code,
+      hold: counts.hold || 0, review: counts.review || 0, passed: counts.passed || 0,
+      missing: (intake.missing || []).map(x => oneLine(x.label || x)).filter(Boolean),
+      expiries
+    };
+    return entry;
+  }
+  function normalizeHistory(input) {
+    if (!Array.isArray(input)) return [];
+    const seen = new Set(), out = [];
+    for (const raw of input) {
+      if (!raw || typeof raw !== "object") continue;
+      const e = {
+        id: oneLine(raw.id).slice(0, 40), checkedOn: d(raw.checkedOn) ? raw.checkedOn : "",
+        candidate: oneLine(raw.candidate).slice(0, 120) || "Candidate",
+        basis: oneLine(raw.basis).slice(0, 40), statusClass: oneLine(raw.statusClass).slice(0, 20),
+        verdict: ["ready", "review", "hold"].includes(raw.verdict) ? raw.verdict : "review",
+        conclusion: ["right", "wrong", "insufficient"].includes(raw.conclusion) ? raw.conclusion : "insufficient",
+        hold: Math.max(0, Math.min(999, Number(raw.hold) || 0)),
+        review: Math.max(0, Math.min(999, Number(raw.review) || 0)),
+        passed: Math.max(0, Math.min(999, Number(raw.passed) || 0)),
+        missing: (Array.isArray(raw.missing) ? raw.missing : []).map(x => oneLine(x).slice(0, 120)).filter(Boolean).slice(0, 30),
+        expiries: (Array.isArray(raw.expiries) ? raw.expiries : [])
+          .filter(x => x && d(x.date)).map(x => ({ item: oneLine(x.item).slice(0, 120), date: x.date })).slice(0, 30)
+      };
+      if (!e.id) e.id = sha256Hex(JSON.stringify(e)).slice(0, 20);
+      if (seen.has(e.id)) continue;
+      seen.add(e.id); out.push(e);
+      if (out.length >= 500) break;
+    }
+    return out.sort((a, b) => (b.checkedOn || "").localeCompare(a.checkedOn || ""));
+  }
+  function historyAlerts(entries, dateStr) {
+    const todayMs = (d(dateStr) || new Date()).getTime();
+    const rows = [];
+    for (const e of normalizeHistory(entries))
+      for (const x of e.expiries) {
+        const days = Math.round((d(x.date).getTime() - todayMs) / 86400000);
+        if (days > 180) continue;
+        rows.push({ candidate: e.candidate, item: x.item, date: x.date, daysFromToday: days,
+          level: days < 0 ? "expired" : days <= 30 ? "urgent" : days <= 90 ? "soon" : "watch",
+          verdict: e.verdict, conclusion: e.conclusion, checkedOn: e.checkedOn });
+      }
+    return rows.sort((a, b) => a.date.localeCompare(b.date) || a.candidate.localeCompare(b.candidate));
+  }
+  const csvCell = v => { let x = String(v ?? ""); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x;
+    return '"' + x.replace(/"/g, '""') + '"'; };
+  function historyCsv(entries) {
+    return ["checked_on,candidate,basis,status_class,verdict,conclusion,hold,review,passed,missing,next_expiry",
+      ...normalizeHistory(entries).map(e => [e.checkedOn, e.candidate, e.basis, e.statusClass,
+        e.verdict, e.conclusion, e.hold, e.review, e.passed, e.missing.join("; "),
+        (e.expiries.slice().sort((a, b) => a.date.localeCompare(b.date))[0] || {}).date || ""]
+        .map(csvCell).join(","))].join("\n") + "\n";
+  }
+  function historyJson(entries, dateStr) {
+    return JSON.stringify({ tool: "Veridict", version: VERSION, exportedOn: dateStr || "",
+      entries: normalizeHistory(entries) }, null, 2);
+  }
+  function alertsCsv(rows) {
+    return ["candidate,item,expiry_date,days_from_today,level,verdict,conclusion,checked_on",
+      ...(rows || []).map(r => [r.candidate, r.item, r.date, r.daysFromToday, r.level,
+        r.verdict, r.conclusion, r.checkedOn].map(csvCell).join(","))].join("\n") + "\n";
+  }
+  function alertsIcs(rows, dateStr) { return watchlistIcs(rows || [], dateStr); }
+  function batchJson(rows, dateStr) {
+    return JSON.stringify({ tool: "Veridict", version: VERSION, exportedOn: dateStr || "",
+      counts: batchCounts(rows || []), candidates: rows || [] }, null, 2);
+  }
 
 
   const DEFAULT_SETTINGS = Object.freeze({
@@ -4368,8 +4451,8 @@
       "## Security and privacy",
       "- Documents are read in the browser on the recruiter's device and are not uploaded by Veridict.",
       "- No account, analytics, advertising tracker or third-party script is used by the checker page.",
-      "- Only user options and, if entered, checker/vendor names are stored in this browser's local storage. On a shared device, clear them in Options/browser settings after use.",
-      "- Candidate documents, extracted fields and verdicts are not stored by Veridict.",
+      "- User options and, if entered, checker/vendor names are stored in this browser's local storage. Premium history, only when the user presses Save to history, stores a summary (candidate name, verdict, class, expiry dates) on this device; it can be cleared in the app. On a shared device, clear both after use.",
+      "- Candidate documents, document numbers, dates of birth and extracted fields are not stored by Veridict.",
       "- Downloaded packets mask identifiers and carry a SHA-256 integrity hash; audit logs carry file hashes.",
       "- The recruiter's device, browser profile, email and downloaded records remain the company's responsibility.", "",
       "## Verification rules",
@@ -4599,7 +4682,8 @@
     // Premium is the core need: unlimited verification. Licences issued
     // before that feature name existed still unlock it — a paid licence
     // must never leave the core locked.
-    return feature === "unlimitedChecks" && v.payload.features.includes("pdfPacket");
+    return ["unlimitedChecks", "history", "alerts", "exports"].includes(feature)
+      && (v.payload.features.includes("pdfPacket") || v.payload.features.includes("unlimitedChecks"));
   }
   // ---- Free limit: premium is the verification itself ----
   // First FREE_CHECK_LIMIT candidate checks are free in full (reading,
@@ -4632,7 +4716,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
