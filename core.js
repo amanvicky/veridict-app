@@ -1430,10 +1430,13 @@
     const CORE_ALT = new Set(["passport","visa","i94","i797","ead","freshI94",
       "greenCardBack","greenCard","citizenDoc","i485","i20"]);
     const govFlowNow = govFlow(docs);
-    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), genuineness: documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] }), govFlow: govFlowNow, basis, workAuth, i9,
+    const rfNow = relatedFetchChain(docs);
+    const genNow = documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] });
+    return { findings: F, timeline, verdict: verdictNow, conclusion: conclusion({ verdict: verdictNow, findings: F }), bgOfficer: bgOfficer({ verdict: verdictNow, findings: F }), genuineness: genNow, govFlow: govFlowNow, basis, workAuth, i9,
       chain: documentChain(docs, todayStr), chainGraph: documentChainGraph(docs, todayStr),
-      relatedFetch: relatedFetchChain(docs),
-      verificationOrder: verificationOrder(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow, genuineness: documentGenuineness(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow }, { classified: docs.classified || [] }), relatedFetch: relatedFetchChain(docs) }, { classified: docs.classified || [] }),
+      relatedFetch: rfNow,
+      detailTabs: detailTabs(docs, { relatedFetch: rfNow }, { classified: docs.classified || [] }),
+      verificationOrder: verificationOrder(docs, { findings: F, verdict: verdictNow, govFlow: govFlowNow, genuineness: genNow, relatedFetch: rfNow }, { classified: docs.classified || [] }),
       alternatives: verdictNow === "ready" ? []
         : missingAlternatives(docs, docs.presentTypes || []).filter(a => CORE_ALT.has(a.type)) };
   }
@@ -2355,6 +2358,209 @@
       note: "Order is fixed: given documents are verified first, on their own evidence; only then are related documents fetched, and each fetched document is verified the same way on arrival. A missing fetched document never hides the verdict on what was given." };
   }
 
+
+  // ---- Detail tabs: keep tabs on every detail ----
+  // One tab per given document: which details are actually available
+  // (read from that document), which are not read yet, and what each
+  // available detail can fetch. A detail present on one document is a
+  // fetch key for the next; a missing detail names exactly what a
+  // clearer scan / typed value would unlock. Identifiers are masked,
+  // date of birth is year-only, SSN/wage values are never shown.
+  // [key, label, canonical, what it can fetch, route-via words, sensitive]
+  const DETAIL_SPEC = {
+    passport: [["name","Name","name","identity anchor for CBP/CEAC fetches and companion asks",["name"],0],
+      ["number","Passport number","passportNo","fresh CBP I-94 + travel history (with name + date of birth)",["passport"],1],
+      ["dob","Date of birth","dob","fresh CBP I-94 + travel history (with name + passport number)",["birth","dob"],2],
+      ["expiry","Passport expiry","expiry","validity cross-check against visa/I-94 dates",["expiry"],0],
+      ["issueDate","Issue date","issueDate","issue-vs-entry date logic",["issue"],0],
+      ["nationality","Nationality / issuing country","country","CBP fetch form country field",["country","nationality"],0],
+      ["mrz","MRZ (machine-readable zone)","mrz","check-digit proof of name/number/date of birth/expiry",["mrz"],3]],
+    visa: [["name","Name","name","identity anchor for companion asks",["name"],0],
+      ["class","Visa class","class","class companion documents (I-797/LCA/I-20/principal)",["class"],0],
+      ["passportNo","Passport number","passportNo","fresh CBP I-94 + passport bio page",["passport"],1],
+      ["expiry","Visa expiry","expiry","entry-window cross-check",["expiry"],0],
+      ["issueDate","Issue date","issueDate","issue-vs-entry date logic",["issue"],0],
+      ["employer","Petitioner / employer","employer","I-797 + LCA for this petitioner",["petitioner","employer"],0],
+      ["annotation","Annotation (may carry a receipt)","annotation","USCIS case status if a receipt is printed there",["annotation","receipt"],1],
+      ["applicationId","DS-160 / application ID","applicationId","CEAC visa application status",["application","ds-160"],1]],
+    i94: [["name","Name","name","fresh CBP I-94 + travel history (with date of birth + passport number)",["name"],0],
+      ["dob","Birth date","dob","fresh CBP I-94 + travel history (with name + passport number)",["birth","dob"],2],
+      ["passportNo","Passport number (Document Number)","passportNo","fresh CBP I-94 + travel history + passport bio page",["passport"],1],
+      ["countryIssuance","Country of citizenship/issuance","country","CBP fetch form country field",["country"],0],
+      ["class","Class of admission","class","visa / I-797 / EAD / I-20 companion for this class",["class"],0],
+      ["entryDate","Most recent entry date","entryDate","travel-history agreement",["entry"],0],
+      ["admitUntil","Admit until","admitUntil","stay-coverage conclusion",["admit"],0],
+      ["admissionNo","Admission (I-94) record number","admissionNo","submitted-vs-fresh CBP comparison (no public lookup by this number)",["admission"],1]],
+    i797: [["name","Beneficiary name","name","identity anchor for companion asks",["name"],0],
+      ["class","Class","class","LCA / visa / I-94 companion for this class",["class"],0],
+      ["employer","Petitioner / employer","employer","LCA + offer-letter agreement",["petitioner","employer"],0],
+      ["receipt","Receipt number","receipt","USCIS case status on egov.uscis.gov",["receipt"],1],
+      ["validFrom","Valid from","validFrom","validity-window cross-check",["valid"],0],
+      ["validTo","Valid to","validTo","validity-window / stay cross-check",["valid"],0]],
+    ead: [["name","Name","name","state ID + Social Security legend agreement",["name"],0],
+      ["category","EAD category","category","the under-document for this category (I-485/I-20/I-94/I-589…)",["category"],0],
+      ["validFrom","Valid from","validFrom","work-authorization window",["valid"],0],
+      ["validTo","Card expires","expiry","work-authorization window",["expir","valid"],0],
+      ["cardNo","Card number","cardNo","card-identity cross-check (no public EAD lookup)",["card"],1],
+      ["aNumber","USCIS / A-number","aNumber","Green Card / I-485 agreement",["a-number","uscis"],1],
+      ["receipt","Receipt number","receipt","USCIS I-765 case status",["receipt"],1]],
+    stateId: [["name","Name","name","EAD / Green Card / resume agreement",["name"],0],
+      ["dob","Date of birth","dob","identity cross-check (year only outside the form)",["birth","dob"],2],
+      ["expiry","Expiry","expiry","ID validity cross-check",["expir"],0],
+      ["issueDate","Issue date","issueDate","issue-date logic",["issue"],0],
+      ["number","License / ID number","licenseNo","barcode (back, PDF417) comparison — no DMV lookup for recruiters",["license","barcode"],1],
+      ["barcodeText","Barcode payload (back)","barcode","printed-vs-barcode replacement check",["barcode"],3]],
+    greenCard: [["name","Name","name","state ID + Social Security legend agreement",["name"],0],
+      ["dob","Date of birth","dob","identity cross-check (year only outside the form)",["birth","dob"],2],
+      ["aNumber","USCIS / A-number","aNumber","EAD / I-485 agreement",["a-number","uscis"],1],
+      ["category","Category","category","I-130 / I-140 / passport under-document for this category",["category"],0],
+      ["residentSince","Resident since","residentSince","conditional-vs-10-year card logic",["resident"],0],
+      ["cardExpires","Card expires","expiry","extension-notice (I-90/I-751/I-829) need",["expir"],0],
+      ["countryOfBirth","Country of birth","country","identity cross-check",["country"],0],
+      ["mrz","Card MRZ (back)","mrz","check-digit proof of card fields",["mrz"],3]],
+    citizenDoc: [["name","Name","name","state ID + Social Security legend agreement",["name"],0],
+      ["dob","Date of birth","dob","identity cross-check (year only outside the form)",["birth","dob"],2],
+      ["docType","Document type","docType","which citizenship proof this is (passport/birth/CRBA/naturalization)",["type"],0],
+      ["placeOfBirth","Place of birth","placeOfBirth","citizenship-basis cross-check",["birth"],0],
+      ["certificateNo","Certificate number","certificateNo","certificate-identity cross-check (no public lookup)",["certificate"],1],
+      ["number","Passport number","passportNo","passport book / state ID agreement",["passport"],1],
+      ["expiry","Expiry","expiry","travel-document validity (citizenship itself does not expire)",["expir"],0]],
+    resume: [["name","Name","name","W-2 / I-797 / state ID / I-94 agreement",["name"],0],
+      ["employer","Current employer","employer","offer letter + paystub + W-2 agreement",["employer"],0],
+      ["email","Email","email","candidate contact on file (never a verification fetch)",["email"],1],
+      ["phone","Phone","phone","candidate contact on file (never a verification fetch)",["phone"],1]],
+    email: [["name","Candidate name (signature)","name","resume + passport asks",["name"],0],
+      ["passportNo","Passport number in body (number only)","passportNo","passport bio page ask — number alone never proves the copy",["passport"],1]]
+  };
+  DETAIL_SPEC.freshI94 = DETAIL_SPEC.i94.concat(
+    [["retrievedOn","Retrieved on","retrievedOn","freshness of the government evidence",["retrieved"],0]]);
+  DETAIL_SPEC.passportCard = DETAIL_SPEC.passport;
+  const DETAIL_GENERIC = [["name","Name","name","identity anchor for companion asks",["name"],0],
+    ["employer","Employer / petitioner","employer","LCA / offer / paystub / W-2 agreement",["employer","petitioner"],0],
+    ["receipt","Receipt number","receipt","USCIS case status on egov.uscis.gov",["receipt"],1],
+    ["class","Class","class","class companion documents",["class"],0],
+    ["validFrom","Valid from / start","validFrom","validity-window cross-check",["valid","start"],0],
+    ["validTo","Valid to / end","validTo","validity-window cross-check",["valid","end"],0],
+    ["receivedDate","Received / filing date","receivedDate","filing-timeline logic",["received","filing"],0]];
+  const DETAIL_EXTRA = {
+    lca: [["caseNumber","LCA case number","caseNumber","DOL LCA comparison + I-129/I-797 asks",["lca","case"],1],
+      ["worksite","Worksite","worksite","offer job/worksite agreement",["worksite"],0],
+      ["wageLevel","Wage level","wageLevel","LCA terms cross-check (no wage amount extracted)",["wage"],0]],
+    i140: [["priorityDate","Priority date","priorityDate","I-485 timing logic",["priority"],0],
+      ["category","Preference category","category","category companion documents",["category"],0]],
+    i485: [["aNumber","USCIS / A-number","aNumber","Green Card / EAD agreement",["a-number","uscis"],1]],
+    i765: [["category","I-765 category","category","EAD under-document for this category",["category"],0]],
+    i131: [["documentType","Travel document type","documentType","advance-parole / reentry-permit companion asks",["document"],0]],
+    ds160: [["applicationId","DS-160 application ID","applicationId","CEAC visa application status",["application","ds-160"],1],
+      ["location","Consulate / location","location","CEAC location field",["location","consulate"],0]],
+    i20: [["sevisId","SEVIS ID","sevisId","I-20 identity cross-check (no public SEVIS lookup)",["sevis"],1],
+      ["school","School","school","program/employer agreement",["school"],0],
+      ["programStart","Program start","programStart","F-1 timeline logic",["program"],0],
+      ["programEnd","Program end","programEnd","OPT/STEM + stay logic",["program"],0],
+      ["level","Education level","level","program cross-check",["level"],0]],
+    socialSecurity: [["legend","Card legend","legend","EAD / Green Card basis for the legend",["legend"],0]],
+    offerLetter: [["title","Job title","title","resume/LCA job agreement",["title"],0],
+      ["startDate","Start date","startDate","employment-timeline logic",["start"],0]],
+    paystub: [["payPeriodEnd","Pay period end","payPeriodEnd","recent-employment agreement (amounts never extracted)",["pay"],0]],
+    w2: [["taxYear","Tax year","taxYear","paystub employer/year agreement (amounts never extracted)",["tax","year"],0]],
+    travelHistory: [["latestEntry","Latest entry","latestEntry","submitted I-94 agreement",["entry"],0],
+      ["entries","Entries recorded","entries","travel-pattern cross-check",["entries"],0],
+      ["retrievedOn","Retrieved on","retrievedOn","freshness of the government evidence",["retrieved"],0]]
+  };
+  function detailTabs(docs, result, intake) {
+    docs = docs || {}; result = result || {}; intake = intake || {};
+    const rf = result.relatedFetch || relatedFetchChain(docs);
+    const classified = intake.classified || docs.classified || [];
+    const present = [];
+    for (const x of classified) if (x.type && !present.includes(x.type)) present.push(x.type);
+    for (const t of docs.presentTypes || []) if (!present.includes(t)) present.push(t);
+    if (!present.length)
+      for (const t of Object.keys(DETAIL_SPEC).concat(CONNECTING)) {
+        const doc = docs[t === "citizenDoc" ? "usCitizen" : t] || {};
+        if (Object.values(doc).some(v => v !== "" && v != null && v !== false)) present.push(t);
+      }
+    const docFor = t => t === "citizenDoc" ? (docs.usCitizen || {})
+      : t === "email" ? { name: (docs.candidate || {}).name || "",
+          passportNo: (docs.passport || {}).number || "" }
+      : t === "stateId" ? { ...(docs.stateId || {}),
+          barcodeText: (docs.stateId || {}).barcodeText || docs.barcodeText || "" }
+      : (docs[t] || {});
+    const specFor = t => {
+      const base = DETAIL_SPEC[t] || (CONNECTING.includes(t) ? DETAIL_GENERIC : []);
+      const seen = new Set(base.map(s => s[0]));
+      return base.concat((DETAIL_EXTRA[t] || []).filter(s => !seen.has(s[0])));
+    };
+    const show = (v, sensitive) => {
+      if (v === "" || v == null || v === false) return "";
+      if (sensitive === 3) return "present (value not shown)";
+      if (sensitive === 2) return String(v).slice(0, 4) + " (year only)";
+      if (sensitive === 1) return mask(v);
+      return String(v);
+    };
+    const tabs = present.map(type => {
+      const doc = docFor(type);
+      const routes = rf.items.filter(x => x.from === type);
+      const details = specFor(type).map(([key, label, canon, unlocks, viaWords, sensitive]) => {
+        const raw = doc[key];
+        const available = !(raw === "" || raw == null || raw === false);
+        const mine = routes.filter(x => viaWords.some(w =>
+          (x.via + " " + x.targetLabel).toLowerCase().includes(w)));
+        const fetchable = mine.filter(x => ["fetchable-now","ask-now","in-pack"].includes(x.status));
+        const blocked = mine.filter(x => x.status === "needs-read");
+        const status = available
+          ? (fetchable.length ? "fetchable" : mine.length ? "available-waiting" : "available")
+          : (blocked.length ? "missing-blocks-fetch" : "missing");
+        return { key, label, canon, available, value: show(raw, sensitive),
+          unlocks, status,
+          routes: mine.map(x => ({ target: x.target, targetLabel: x.targetLabel,
+            status: x.status, via: x.via })),
+          plain: status === "fetchable" ? "Available — can fetch now"
+            : status === "available-waiting" ? "Available — waiting on another detail"
+            : status === "available" ? "Available — cross-check detail"
+            : status === "missing-blocks-fetch" ? "Not read yet — blocks a fetch"
+            : "Not read yet" };
+      });
+      const file = classified.find(x => x.type === type) || {};
+      return { type, label: DOC_LABELS[type] || type,
+        filename: file.filename || "",
+        details,
+        counts: { total: details.length,
+          available: details.filter(x => x.available).length,
+          missing: details.filter(x => !x.available).length,
+          fetchable: details.filter(x => x.status === "fetchable").length,
+          blocking: details.filter(x => x.status === "missing-blocks-fetch").length },
+        routes: routes.map(x => ({ target: x.target, targetLabel: x.targetLabel,
+          status: x.status, via: x.via })) };
+    });
+    // Combined ledger: same detail across every given document.
+    const ledgerMap = {};
+    for (const tab of tabs) for (const det of tab.details) {
+      const row = ledgerMap[det.canon] || (ledgerMap[det.canon] =
+        { canon: det.canon, label: det.label, unlocks: det.unlocks,
+          availableIn: [], missingIn: [], fetchableRoutes: 0, blockedRoutes: 0 });
+      (det.available ? row.availableIn : row.missingIn).push(tab.label);
+      row.fetchableRoutes += det.routes.filter(r =>
+        ["fetchable-now","ask-now"].includes(r.status)).length;
+      row.blockedRoutes += det.routes.filter(r => r.status === "needs-read").length;
+    }
+    const ledger = Object.values(ledgerMap).sort((a, b) =>
+      b.blockedRoutes - a.blockedRoutes || b.fetchableRoutes - a.fetchableRoutes);
+    const nextRead = tabs.flatMap(tab => tab.details
+      .filter(x => x.status === "missing-blocks-fetch")
+      .map(x => ({ type: tab.type, fromLabel: tab.label, key: x.key, label: x.label,
+        unlocks: x.unlocks,
+        blockedRoutes: x.routes.filter(r => r.status === "needs-read").length })))
+      .sort((a, b) => b.blockedRoutes - a.blockedRoutes)[0] || null;
+    return { tabs, ledger, nextRead,
+      counts: { tabs: tabs.length,
+        details: tabs.reduce((n, t) => n + t.counts.total, 0),
+        available: tabs.reduce((n, t) => n + t.counts.available, 0),
+        missing: tabs.reduce((n, t) => n + t.counts.missing, 0),
+        fetchableDetails: tabs.reduce((n, t) => n + t.counts.fetchable, 0),
+        blockingDetails: tabs.reduce((n, t) => n + t.counts.blocking, 0) },
+      note: "Detail tabs keep track of every detail on the documents given: what is available (read from that document), what is not read yet, and what each available detail can fetch next. A missing detail is a reading limit, not a fake sign — a clearer scan or typed value opens its fetch. Identifiers are masked and date of birth is year-only here." };
+  }
+
   // ---- Text extraction. Fields are never copied from one document to another:
   // a value only lands on the document it was read from, so cross-checks stay real.
   function extractPaste(text) {
@@ -3043,6 +3249,7 @@
     docs.classified = classified;
     result.genuineness = documentGenuineness(docs, result, { classified });
     result.relatedFetch = relatedFetchChain(docs);
+    result.detailTabs = detailTabs(docs, result, { classified });
     result.verificationOrder = verificationOrder(docs, result, { classified });
     docs.presentTypes = present;
     return { docs, classified, present, missing: miss.missing, recommended: miss.recommended,
@@ -3436,6 +3643,18 @@
       ...((result.verificationOrder || verificationOrder(docs, result, intake)).fetched.map(x =>
         "- Phase 2 \u00b7 step " + x.step + ": " + x.fromLabel + " \u2192 " + x.targetLabel + " [" + x.state + "]" + (x.score != null ? " \u2014 already supplied, own score " + x.score + "/100" : ""))),
       "- " + (result.verificationOrder || verificationOrder(docs, result, intake)).note,
+      "", "## Detail tabs \u2014 details available on each given document, and what each can fetch",
+      ...(((result.detailTabs || detailTabs(docs, result, intake)).tabs.length)
+        ? (result.detailTabs || detailTabs(docs, result, intake)).tabs.flatMap(tab => [
+            `- Tab: ${tab.label}${tab.filename ? " (" + scrubIdentifiers(tab.filename, docs) + ")" : ""} \u2014 ${tab.counts.available}/${tab.counts.total} details available, ${tab.counts.fetchable} can fetch now, ${tab.counts.blocking} not read yet and blocking a fetch`,
+            ...tab.details.map(x => `  - [${x.available ? "AVAILABLE" : "NOT READ"}] ${x.label}${x.value ? ": " + x.value : ""} \u2014 ${x.plain}. Can fetch: ${x.unlocks}.`)])
+        : ["- No document given yet \u2014 drop one and its detail tab appears here."]),
+      ...(((result.detailTabs || detailTabs(docs, result, intake)).nextRead)
+        ? ["- Next detail to read: " + (result.detailTabs || detailTabs(docs, result, intake)).nextRead.label +
+           " on the " + (result.detailTabs || detailTabs(docs, result, intake)).nextRead.fromLabel +
+           " \u2014 unlocks " + (result.detailTabs || detailTabs(docs, result, intake)).nextRead.unlocks + "."]
+        : []),
+      "- " + (result.detailTabs || detailTabs(docs, result, intake)).note,
       "", "## Per-document genuineness evidence scores",
       ...(((result.genuineness || documentGenuineness(docs, result, intake)).documents.length)
         ? (result.genuineness || documentGenuineness(docs, result, intake)).documents.flatMap(g => [
@@ -3506,6 +3725,14 @@
       findings: result.findings.map(f => ({ sev: f.sev, area: f.area,
         msg: scrubIdentifiers(f.msg, docs) })),
       verificationOrder: (() => { const vo = result.verificationOrder || verificationOrder(docs, result, intake); return { phases: vo.phases, counts: vo.counts, given: vo.given.map(g => ({ step: g.step, type: g.type, label: g.label, score: g.score, plain: g.plain, state: g.state })), fetched: vo.fetched.map(x => ({ step: x.step, from: x.from, target: x.target, status: x.status, state: x.state, score: x.score })) }; })(),
+      detailTabs: (() => { const dt = result.detailTabs || detailTabs(docs, result, intake);
+        return { counts: dt.counts, nextRead: dt.nextRead,
+          tabs: dt.tabs.map(tab => ({ type: tab.type, label: tab.label,
+            filename: scrubIdentifiers(oneLine(tab.filename), docs), counts: tab.counts,
+            details: tab.details.map(x => ({ key: x.key, label: x.label,
+              available: x.available, value: x.value, status: x.status,
+              unlocks: x.unlocks })) })),
+          ledger: dt.ledger }; })(),
       relatedFetch: (result.relatedFetch || relatedFetchChain(docs)).items.map(x => ({
         from: x.from, target: x.target, targetLabel: x.targetLabel, via: x.via,
         identifier: x.identifier, source: x.source, status: x.status, priority: x.priority })),
@@ -3858,7 +4085,7 @@
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, OFFICIAL,
     EAD_CATEGORIES, employerMatch, parseLicence, verifyLicence, licenceAllows, PREMIUM_FEATURES, LICENCE_PUBLIC_JWK, LICENCE_KEY_FINGERPRINT, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, parseGovPaste, batchCsv, batchCounts };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, parseGovPaste, batchCsv, batchCounts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

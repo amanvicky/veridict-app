@@ -252,6 +252,24 @@
         vo.fetched.map(x => `<div class="finding ${x.state === "fetched-already-supplied-verify" ? "ok" : x.state === "no-lawful-fetch-closed" ? "" : "review"}"><b>Phase 2 \u00b7 step ${x.step}: ${esc(x.fromLabel)} \u2192 ${esc(x.targetLabel)}</b><br>${esc(x.state)}${x.score != null ? " \u2014 already supplied, own score " + x.score + "/100" : " \u2014 fetch it, then it is verified the same way on arrival"}.</div>`).join("") +
         `<p class="small">${esc(vo.note)}</p>`;
     } catch {}
+    try { const dt = result.detailTabs || DocTrust.detailTabs(docs, result, intake || {});
+      $("detailTabsOut").innerHTML = dt.tabs.length
+        ? "<h3>Detail tabs \u2014 details available on each given document, and what each can fetch</h3>" +
+          `<p class='small'>Keeping tabs on every detail: <b>${dt.counts.available}/${dt.counts.details} details available</b> across ${dt.counts.tabs} document(s), ${dt.counts.fetchableDetails} detail(s) can fetch now, ${dt.counts.blockingDetails} not read yet and blocking a fetch.` +
+          (dt.nextRead ? ` <b>Next detail to read:</b> ${esc(dt.nextRead.label)} on the ${esc(dt.nextRead.fromLabel)} \u2014 unlocks ${esc(dt.nextRead.unlocks)}.` : "") + "</p>" +
+          `<div class="detail-tabs" role="tablist">` + dt.tabs.map((tab, i) =>
+            `<button type="button" role="tab" class="ghost detail-tab" data-tab="${i}" aria-selected="${i === 0}">${esc(tab.label)} \u00b7 ${tab.counts.available}/${tab.counts.total}</button>`).join("") + "</div>" +
+          dt.tabs.map((tab, i) =>
+            `<div class="detail-panel" data-panel="${i}"${i ? " hidden" : ""}>` +
+            tab.details.map(x =>
+              `<div class="finding ${x.status === "fetchable" ? "ok" : x.available ? "" : "review"}">` +
+              `<b>${x.available ? "Available" : "Not read yet"} \u00b7 ${esc(x.label)}${x.value ? ": " + esc(x.value) : ""}</b><br>` +
+              `${esc(x.plain)}. Can fetch: ${esc(x.unlocks)}.` +
+              (x.routes.length ? `<br><span class="small">Routes: ${x.routes.map(r => esc(r.targetLabel) + " [" + esc(r.status) + "]").join("; ")}</span>` : "") +
+              "</div>").join("") + "</div>").join("") +
+          `<p class="small">${esc(dt.note)}</p>`
+        : "";
+    } catch {}
     try { const gen = DocTrust.documentGenuineness(docs, result, intake || {});
       $("genuinenessOut").innerHTML = gen.documents.length
         ? "<h3>Per-document genuineness — each given document, judged by various ways</h3>" +
@@ -925,6 +943,13 @@
       }).join("");
   }
   document.addEventListener("click", async e => {
+    const tabBtn = e.target.closest && e.target.closest(".detail-tab");
+    if (tabBtn) {
+      const wrap = $("detailTabsOut"), idx = tabBtn.dataset.tab;
+      wrap.querySelectorAll(".detail-tab").forEach(x => x.setAttribute("aria-selected", String(x.dataset.tab === idx)));
+      wrap.querySelectorAll(".detail-panel").forEach(x => { x.hidden = x.dataset.panel !== idx; });
+      return;
+    }
     const b = e.target.closest && e.target.closest(".gov-copy"); if (!b) return;
     const v = govCopyValues[Number(b.dataset.copyIdx)] || "";
     try { await navigator.clipboard.writeText(v); b.textContent = "Copied ✓"; }
