@@ -48,7 +48,7 @@
     }
     const ow = $("ocrWarn");
     if (ow) ow.textContent = settings.ocrMode === "off"
-      ? "⚠ OCR is OFF in Options — dropped photos/scans will not be read. Turn OCR on under Options, or paste text."
+      ? "⚠ OCR is OFF — dropped photos/scans will not be read. Tap here to turn OCR on."
       : "";
     $("packetBtn").textContent = settings.pdfPacket
       ? "Download client packet (.pdf)" : "Download client packet (.md)";
@@ -70,6 +70,12 @@
   for (const id of ["meta_checker", "meta_vendor"])
     $(id).addEventListener("change", saveSettings);
   applySettings();
+  $("ocrWarn").addEventListener("click", () => {
+    if (settings.ocrMode !== "off") return;
+    settings = DocTrust.normalizeSettings({ ...settings, ocrMode: "enhanced" });
+    applySettings(); saveSettings();
+    $("status").textContent = "OCR turned on. Drop the documents again — reading starts automatically.";
+  });
   function packetIdentityReady() {
     if (!settings.requireCheckerVendor) return true;
     const missing = !val("meta_checker") ? "meta_checker" : !val("meta_vendor") ? "meta_vendor" : "";
@@ -316,13 +322,16 @@
     set("barcode_text", s.barcodeText || "");
     // Automatic details: basis, class, employer and USCIS receipt fill
     // themselves from the documents — the recruiter types none of them.
-    if ((s.presentTypes || []).length && DocTrust.authBasis) set("basisPick", DocTrust.authBasis(s));
+    // Detected basis drives the class picker only. Writing it into
+    // basisPick locked it as a user choice, so added documents / the
+    // next candidate could never re-detect (EAD stuck as Green Card).
+    const detectedBasis = DocTrust.authBasis ? DocTrust.authBasis(s) : "";
     const detCls = String((s.freshI94.class || s.i94.class || s.i797.class || s.visa.class || ""))
       .toUpperCase().replace(/^(H|L|O|E|TN|F|B|J)-?(\d)([AB])?$/, "$1-$2$3");
     const clsOpt = [...$("classPick").options].find(o => o.value.toUpperCase() === detCls || o.text.toUpperCase() === detCls);
     if (clsOpt) $("classPick").value = clsOpt.value;
-    else if (val("basisPick") === "green-card") $("classPick").value = "Green Card";
-    else if (val("basisPick") === "us-citizen") $("classPick").value = "US Citizen";
+    else if ((val("basisPick") || detectedBasis) === "green-card") $("classPick").value = "Green Card";
+    else if ((val("basisPick") || detectedBasis) === "us-citizen") $("classPick").value = "US Citizen";
     if (!val("c_employer") && s.i797.employer) set("c_employer", s.i797.employer);
     const rcpt = s.i797.receipt || s.ead.receipt || "";
     if (rcpt) set("uscis_receipt", rcpt);
@@ -579,6 +588,7 @@
     if (x.i797.receipt) put("uscis_receipt", x.i797.receipt);
     put("e_name", x.ead.name); put("e_cat", x.ead.category);
     put("e_from", x.ead.validFrom); put("e_to", x.ead.validTo);
+    put("e_anumber", x.ead.aNumber); put("e_receipt", x.ead.receipt);
     put("s_name", x.stateId && x.stateId.name); put("s_dob", x.stateId && x.stateId.dob);
     put("s_expiry", x.stateId && x.stateId.expiry); put("s_number", x.stateId && x.stateId.number);
     put("c_employer", x.candidate.submittingEmployer || x.i797.employer);
@@ -592,7 +602,7 @@
       ? "Extracted: " + x.found.join(", ") + ". Verify every field against the document, then re-run." +
         (x.passport.numberOnly ? " Passport number only: verdict stays review until the copy is seen." : "")
       : "Nothing recognized. Check the paste, or type the fields.";
-    if (x.found.length) { refresh(); countFreeCheck(); }
+    if (x.found.length) { refresh(); if (x.found.length >= 2) countFreeCheck(); }
   });
   // Paste-and-done: extraction runs by itself, no button.
   let pasteTimer = null;
@@ -620,7 +630,7 @@
     const sx = region ? region[0] * bmp.width : 0, sy = region ? region[1] * bmp.height : 0;
     const sw = region ? region[2] * bmp.width : bmp.width;
     const sh = region ? region[3] * bmp.height : bmp.height;
-    const scale = Math.min(3, Math.max(1, 2400 / Math.max(sw, sh)));
+    const scale = Math.min(3, Math.max(1, 2000 / Math.max(sw, sh)));
     const w = Math.round(sw * scale), h = Math.round(sh * scale);
     const canvas = document.createElement("canvas");
     canvas.width = w; canvas.height = h;
@@ -747,7 +757,7 @@
       return preprocess(bmp, "contrast", [rx, ry, rw, rh]);
     } catch { return null; }
   }
-  async function bundledOcrText(bmp) {
+  async function bundledOcrText(bmp, hintType) {
     try {
       const worker = await loadBundledOcr();
       const seen = new Set(), lines = [];
@@ -774,38 +784,32 @@
       // pass (glare, small print, white-on-colour text). Keep trying other
       // passes until enough text is read — stopping early was leaving
       // genuine documents unread and scoring them low.
-      const enough = () => lines.join(" ").length >= 1200;
-      if (!enough()) {
-        const crop = contentCrop(bmp);
-        if (crop) { const r = await worker.recognize(crop); add(r && r.data && r.data.text); }
-      }
-      if (!enough()) {
-        const r = await worker.recognize(preprocess(bmp, "glare"));
-        add(r && r.data && r.data.text);
-      }
-      if (!enough()) {
-        const r = await worker.recognize(preprocess(bmp, "adaptive"));
-        add(r && r.data && r.data.text);
-      }
-      if (!enough()) {
-        const r = await worker.recognize(preprocess(bmp, "threshold"));
-        add(r && r.data && r.data.text);
-      }
-      if (lines.join(" ").length < 600) {
-        for (const region of [[0, 0, 1, 0.55], [0, 0.45, 1, 0.55]]) {
-          const r = await worker.recognize(preprocess(bmp, "contrast", region));
-          add(r && r.data && r.data.text);
-          if (lines.join(" ").length >= 600) break;
+      const deadline = Date.now() + (settings.ocrMode === "standard" ? 30000 : 50000);
+      const enough = () => DocTrust.ocrEnough(lines.join("\n"), hintType, settings.ocrMode)
+        || Date.now() > deadline;
+      const pass = async (src, n) => { $("status").textContent =
+        "Reading the scan on this device… OCR pass " + n + " (nothing uploads).";
+        const r = await worker.recognize(src); add(r && r.data && r.data.text); };
+      if (!enough()) { const crop = contentCrop(bmp); if (crop) await pass(crop, 2); }
+      // Standard (low-end default) stops after two passes; enhanced
+      // continues only until fields read or the deadline — never a stall.
+      if (settings.ocrMode !== "standard") {
+        if (!enough()) await pass(preprocess(bmp, "glare"), 3);
+        if (!enough()) await pass(preprocess(bmp, "adaptive"), 4);
+        if (!enough()) await pass(preprocess(bmp, "threshold"), 5);
+        if (!enough() && lines.join(" ").length < 600) {
+          for (const region of [[0, 0, 1, 0.55], [0, 0.45, 1, 0.55]]) {
+            await pass(preprocess(bmp, "contrast", region), 6);
+            if (enough()) break;
+          }
         }
-      }
-      if (lines.join(" ").length < 300) {
-        const r = await worker.recognize(preprocess(bmp, "invert"));
-        add(r && r.data && r.data.text);
+        if (!enough() && lines.join(" ").length < 300)
+          await pass(preprocess(bmp, "invert"), 7);
       }
       return lines.join("\n");
     } catch { bundledOcrFailed = true; return ""; }
   }
-  async function ocrTextRaw(bmp) {
+  async function ocrTextRaw(bmp, hintType) {
     if (!bmp || settings.ocrMode === "off") return "";
     const seen = new Set(), lines = [];
     const sources = settings.ocrMode === "standard" ? [bmp]
@@ -838,7 +842,7 @@
     }
     if (lines.join(" ").length < 900) {
       // Browser OCR absent or read too little: bundled engine reads the scan.
-      const bt = await bundledOcrText(bmp);
+      const bt = await bundledOcrText(bmp, hintType);
       for (const line of bt.split(/\r?\n/)) {
         const key = line.trim().toUpperCase().replace(/\s+/g, " ");
         if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); }
@@ -854,11 +858,87 @@
       return codes.map(c => c.rawValue).join("\n");
     } catch { return ""; }
   }
-  const ocrText = bmp => Heal ? Heal.withTimeout(ocrTextRaw(bmp), 120000, "") : ocrTextRaw(bmp);
+  const ocrText = (bmp, hint) => Heal ? Heal.withTimeout(ocrTextRaw(bmp, hint), 75000, "") : ocrTextRaw(bmp, hint);
   const barcodeText = bmp => Heal ? Heal.withTimeout(barcodeTextRaw(bmp), 6000, "") : barcodeTextRaw(bmp);
   // Scanned PDFs are image-only: pull the embedded JPEG page images out and
   // OCR those, instead of returning no fields for the commonest real pack.
-  async function pdfImageText(bytes) {
+  async function inflatePdf(data) {
+    if (!("DecompressionStream" in window)) return null;
+    for (const fmt of ["deflate", "deflate-raw"]) {
+      try {
+        const stream = new Blob([data]).stream()
+          .pipeThrough(new DecompressionStream(fmt));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+      } catch { /* try next framing */ }
+    }
+    return null;
+  }
+  function rawImageCanvas(img, raw) {
+    const { width: w, height: h } = img;
+    let comp = img.gray ? 1 : 3;
+    if (raw.length === w * h * 4) comp = 4;
+    else if (raw.length === w * h) comp = 1;
+    else if (raw.length !== w * h * comp) {
+      // PNG-predictor rows: 1 filter byte per row.
+      const stride = 1 + w * comp;
+      if (raw.length !== h * stride) return null;
+      const out = new Uint8Array(w * h * comp);
+      for (let y = 0; y < h; y++) {
+        const f = raw[y * stride], row = raw.subarray(y * stride + 1, (y + 1) * stride);
+        const prev = y ? out.subarray((y - 1) * w * comp, y * w * comp) : null;
+        const cur = out.subarray(y * w * comp, (y + 1) * w * comp);
+        for (let i = 0; i < row.length; i++) {
+          const a = i >= comp ? cur[i - comp] : 0, b = prev ? prev[i] : 0;
+          const c = prev && i >= comp ? prev[i - comp] : 0;
+          let v = row[i];
+          if (f === 1) v += a; else if (f === 2) v += b;
+          else if (f === 3) v += (a + b) >> 1;
+          else if (f === 4) { const p = a + b - c, pa = Math.abs(p - a),
+            pb = Math.abs(p - b), pc = Math.abs(p - c);
+            v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+          cur[i] = v & 255;
+        }
+      }
+      raw = out;
+    }
+    const scale = Math.min(1, 2000 / Math.max(w, h));
+    const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+    const full = document.createElement("canvas"); full.width = w; full.height = h;
+    const fx = full.getContext("2d"), id = fx.createImageData(w, h);
+    for (let i = 0, j = 0; i < w * h; i++, j += 4) {
+      const k = i * comp;
+      id.data[j] = raw[k]; id.data[j + 1] = comp > 1 ? raw[k + 1] : raw[k];
+      id.data[j + 2] = comp > 2 ? raw[k + 2] : raw[k];
+      id.data[j + 3] = comp > 3 ? raw[k + 3] : 255;
+    }
+    fx.putImageData(id, 0, 0);
+    if (scale === 1) return full;
+    const c = document.createElement("canvas"); c.width = cw; c.height = ch;
+    c.getContext("2d").drawImage(full, 0, 0, cw, ch);
+    return c;
+  }
+  async function pdfImageText(bytes, hintType) {
+    const images = DocTrust.pdfImageXObjects(bytes);
+    const texts = [];
+    for (const img of images.slice(0, 3)) {
+      try {
+        const data = bytes.subarray(img.offset, img.offset + img.length);
+        let bmp = null;
+        if (img.filter === "DCTDecode")
+          bmp = await createImageBitmap(new Blob([data], { type: "image/jpeg" }));
+        else { const raw = await inflatePdf(data); if (raw) bmp = rawImageCanvas(img, raw); }
+        if (!bmp) continue;
+        const t = await ocrText(bmp, hintType);
+        if (t) texts.push(t);
+        const bc = await barcodeText(bmp);
+        if (bc) texts.push(bc);
+        if (bmp.close) bmp.close();
+        if (DocTrust.ocrEnough(texts.join("\n"), hintType, settings.ocrMode)
+            && texts.join(" ").length > 500) break;
+      } catch { /* undecodable page image; try next */ }
+    }
+    if (texts.length) return texts.join("\n");
+    // Fallback: bare JPEG segments (no usable XObject dictionary).
     const segments = [];
     for (let k = 0; k + 3 < bytes.length; k++) {
       if (bytes[k] === 0xFF && bytes[k + 1] === 0xD8 && bytes[k + 2] === 0xFF) {
@@ -868,21 +948,13 @@
         if (end > k + 2000) { segments.push(bytes.subarray(k, end)); k = end; }
       }
     }
-    const seenSeg = new Set(), pages = [];
-    for (const seg of segments) { // page order, duplicates dropped
-      const key = seg.length + ":" + seg[100] + ":" + seg[seg.length - 100];
-      if (!seenSeg.has(key)) { seenSeg.add(key); pages.push(seg); }
-    }
-    const texts = [];
-    for (const seg of pages.slice(0, 4)) {
+    for (const seg of segments.slice(0, 3)) {
       try {
         const bmp = await createImageBitmap(new Blob([seg], { type: "image/jpeg" }));
-        const t = await ocrText(bmp);
+        const t = await ocrText(bmp, hintType);
         if (t) texts.push(t);
-        const bc = await barcodeText(bmp);
-        if (bc) texts.push(bc);
         if (bmp.close) bmp.close();
-        if (texts.join(" ").length > 2500) break; // enough fields; don't OCR every page
+        if (texts.join(" ").length > 1800) break;
       } catch { /* not a decodable page image */ }
     }
     return texts.join("\n");
@@ -1098,9 +1170,10 @@
         try { bmp = await createImageBitmap(f, { imageOrientation: "from-image" }); }
         catch { try { bmp = await createImageBitmap(f); } catch { bmp = null; } }
       }
-      let text = isImage ? await ocrText(bmp) : DocTrust.extractBytesText(buf, f.name);
-      if (settings.ocrMode === "enhanced" && !isImage && /\.pdf$/i.test(f.name) && text.replace(/\s/g, "").length < 40)
-        text = await pdfImageText(buf); // image-only scan: OCR the page images
+      const hintType = DocTrust.classifyDocument(f.name, "").type;
+      let text = isImage ? await ocrText(bmp, hintType) : DocTrust.extractBytesText(buf, f.name);
+      if (settings.ocrMode !== "off" && !isImage && /\.pdf$/i.test(f.name) && text.replace(/\s/g, "").length < 40)
+        text = await pdfImageText(buf, hintType); // image-only scan (DCT or Flate): OCR page images in standard too
       if (isImage && !bmp) failed.push(f.name + " (photo could not be decoded by this browser — share/export it as JPG)");
       const barcode = isImage ? await barcodeText(bmp) : "";
       if (barcode) text += "\n" + barcode;
@@ -1182,7 +1255,9 @@
     await scanTick();
     render(intake.docs, intake.result);
     scanFinish(intake.docs, intake.result);
-    countFreeCheck(); // one count per candidate; added documents are free
+    if (DocTrust.freeCheckCountable(intake.classified)) countFreeCheck();
+    else $("status").textContent += " No fields could be read, so this did not use a free check — drop a clearer scan or paste text.";
+    // one count per candidate; added documents are free
     try { maybeAutoUscis(); } catch {}
     scrollToResult();
     } catch {

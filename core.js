@@ -144,10 +144,18 @@
     if (["USCITIZEN", "CITIZEN", "USC", "USCITEZEN"].includes(explicit)) return "us-citizen";
     if (["WORKVISA", "VISA", "EAD", "NONIMMIGRANT"].includes(explicit)) return "work-visa";
     const gc = docs.greenCard || {}, uc = docs.usCitizen || {}, p = docs.passport || {};
-    if (uc.docType || uc.certificateNo || uc.placeOfBirth || uc.naturalizationDate ||
-        norm(p.issuing) === "USA" || norm(p.nationality) === "USA" ||
+    // Strong evidence only. An A-number, a generic "Category:" or a card
+    // expiry also appear on an EAD — treating them as Green Card proof
+    // flipped EAD holders to permanent-resident basis and dropped the
+    // CBP/USCIS government checks. Place of birth alone is not citizenship.
+    if (uc.docType || uc.certificateNo || uc.naturalizationDate ||
+        ["USA","US","UNITEDSTATES","UNITEDSTATESOFAMERICA"].includes(norm(p.issuing)) ||
+        norm(p.nationality) === "USA" ||
         /P<USA/.test((p.mrz || "").toUpperCase())) return "us-citizen";
-    if (gc.aNumber || gc.category || gc.residentSince || gc.cardExpires || gc.mrz) return "green-card";
+    const present = docs.presentTypes || docs.present || [];
+    const immigrantCategory = /^(EB\d|E[123]\d|CR\d|CX\d|IR\d|F[1-4]\d|DV\d|AS\d|RE\d|C5[12]|T[1-5]|U[1-5]|VA\d|VI\d|AM\d|AR\d|SI\d|SQ\d|SD\d|SK\d)$/.test(norm(gc.category));
+    if (present.includes("greenCard") || gc.residentSince || gc.mrz || gc.extensionReceipt ||
+        gc.noExpiry || immigrantCategory) return "green-card";
     return "work-visa";
   }
   const isConditionalCategory = cat => /^(CR|CX|C5[12])/.test(norm(cat));
@@ -1015,6 +1023,19 @@
 
   function compareField(F, area, label, a, b, sev = "hold") {
     if (!a || !b) return;
+    // Names print surname-first on CBP/visa/MRZ: same tokens in any order
+    // is the same name, never a government mismatch. A subset (middle
+    // name/initial on one side) is review; no shared token is hold.
+    if (/^Name\b/.test(label)) {
+      const x = nameTokens(a), y = nameTokens(b);
+      const overlap = x.filter(t => y.includes(t)).length;
+      if (x.length && x.length === y.length && overlap === x.length)
+        F.push({ sev: "ok", area, msg: `${label} matches.` });
+      else if (overlap >= 2 || (overlap === 1 && Math.min(x.length, y.length) === 1))
+        F.push({ sev: "review", area, msg: `${label} differs in middle name/order: "${a}" vs "${b}". Confirm it is the same person.` });
+      else F.push({ sev, area, msg: `${label} differs: "${a}" vs "${b}".` });
+      return;
+    }
     if (norm(a) !== norm(b)) F.push({ sev, area, msg: `${label} differs: "${a}" vs "${b}".` });
     else F.push({ sev: "ok", area, msg: `${label} matches.` });
   }
@@ -3035,7 +3056,7 @@
     for (const k of CONNECTING) out[k] = {};
     const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
     const set = (o, k, v, label) => { if (v) { o[k] = v; out.found.push(label || k); } };
-    set(out.candidate, "name", grab(/(?:candidate|full name|beneficiary|applicant|name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "name");
+    set(out.candidate, "name", grab(/\b(?:candidate|full name|beneficiary|applicant|name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "name");
     set(out.candidate, "dob", parseDate(grab(/(?:dob|date of birth)\s*[:\-]?\s*([0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "date of birth");
     const passNo = grab(/passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i);
     if (passNo && /\d/.test(passNo)) { set(out.passport, "number", passNo.toUpperCase(), "passport number (number only, no copy)"); out.passport.numberOnly = true; }
@@ -3059,13 +3080,21 @@
     const recRaw = grab(/(?:receipt|uscis receipt)\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Z]{3}[- ]?[0-9OIlZSBG]{2}[- ]?[0-9OIlZSBG]{3}[- ]?[0-9OIlZSBG]{5}|[A-Z]{3}[0-9OIlZSBG]{10})/i);
     if (recRaw) { const flat = recRaw.toUpperCase().replace(/[- ]/g, "");
       set(out.i797, "receipt", flat.slice(0,3) + flat.slice(3).replace(/[OQ]/g,"0").replace(/[IL]/g,"1").replace(/Z/g,"2").replace(/S/g,"5").replace(/G/g,"6").replace(/B/g,"8"), "USCIS receipt"); }
-    set(out.ead, "category", normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)), "EAD category");
+    if (!/green card|permanent resident|form i-?551|resident since/i.test(t) || /employment authorization|form i-?766|\bead\b/i.test(t))
+      set(out.ead, "category", normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)), "EAD category");
     set(out.candidate, "submittingEmployer", grab(/(?:submitting employer|employer|client employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i), "submitting employer");
+    // A-number / Category / Card Expires print on BOTH an EAD and a Green
+    // Card. Route by document context; never populate the other card.
+    const gcContext = /green card|permanent resident|form i-?551|resident since/i.test(t);
+    const eadContext = /employment authorization|form i-?766|\bead\b/i.test(t);
     const aNum = grab(/(?:uscis\s*#|a-?number|alien number)\s*[:\-]?\s*(A?\d{8,9})/i);
-    if (aNum) set(out.greenCard, "aNumber", aNum.toUpperCase(), "A-number");
-    set(out.greenCard, "category", (grab(/(?:green card category|immigrant category|category)\s*[:\-]\s*([A-Z]{1,3}\d{1,2})/i) || "").toUpperCase(), "Green Card category");
+    if (aNum && gcContext && !eadContext) set(out.greenCard, "aNumber", aNum.toUpperCase(), "A-number");
+    else if (aNum && eadContext) set(out.ead, "aNumber", aNum.toUpperCase(), "EAD A-number");
+    if (gcContext && !eadContext) {
+      set(out.greenCard, "category", (grab(/(?:green card category|immigrant category|category)\s*[:\-]\s*([A-Z]{1,3}\d{1,2})/i) || "").toUpperCase(), "Green Card category");
+      set(out.greenCard, "cardExpires", firstDateAfter(t, ["card expires"]), "card expiry");
+    }
     set(out.greenCard, "residentSince", firstDateAfter(t, ["resident since"]), "resident since");
-    set(out.greenCard, "cardExpires", firstDateAfter(t, ["card expires"]), "card expiry");
     if (/green card|permanent resident|form i-?551/i.test(t)) out.found.push("Green Card mentioned");
     if (/certificate of naturalization|naturalization certificate/i.test(t)) {
       out.usCitizen.docType = "naturalization"; out.found.push("naturalization certificate");
@@ -3112,7 +3141,7 @@
     }
     set(out.ead, "name", grab(/ead name\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "EAD name");
     set(out.ead, "validFrom", dateAfter(["ead valid from", "card valid from"]), "EAD valid from");
-    set(out.ead, "validTo", dateAfter(["ead expiry", "card expires"]), "EAD expiry");
+    set(out.ead, "validTo", dateAfter(eadContext || !gcContext ? ["ead expiry", "card expires"] : ["ead expiry"]), "EAD expiry");
     set(out.stateId, "name", grab(/(?:state id name|license name|licence name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "state ID name");
     set(out.stateId, "expiry", dateAfter(["license expiry", "licence expiry", "state id expiry", "4b exp"]), "state ID expiry");
     set(out.stateId, "number", grab(/(?:lic#?|license\s*(?:no\.?|number)|state id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i), "state ID number");
@@ -3121,6 +3150,7 @@
       if (doc.name && doc.name.includes(","))
         doc.name = doc.name.split(",").slice(1).join(" ").trim() + " " + doc.name.split(",")[0].trim();
     }
+    if (!out.candidate.name) out.candidate.name = out.passport.name || out.visa.name || out.i94.name || out.i797.name || "";
     if (out.candidate.name && out.candidate.name.includes(","))
       out.candidate.name = out.candidate.name.split(",").slice(1).join(" ").trim() + " " + out.candidate.name.split(",")[0].trim();
     // Generic labels in a single-document paste: "Expiry:" beside a
@@ -3147,10 +3177,14 @@
         "fresh cbp i-94": "freshI94", "i-797": "i797", i797: "i797", ead: "ead",
         "green card": "greenCard", "state id": "stateId", resume: "resume" };
       const lines = t.split(/\r?\n/); let cur = null; const secs = [];
+      let prevLine = "";
       for (const line of lines) {
         const h = line.trim().toLowerCase().replace(/[:\-]+$/, "");
-        if (HEAD[h]) { cur = { type: HEAD[h], text: line + "\n" }; secs.push(cur); }
+        // Keep the header line above the heading ("UNITED STATES OF
+        // AMERICA" over "Passport") — dropping it lost US-citizen basis.
+        if (HEAD[h]) { cur = { type: HEAD[h], text: (prevLine ? prevLine + "\n" : "") + line + "\n" }; secs.push(cur); }
         else if (cur) cur.text += line + "\n";
+        if (line.trim()) prevLine = line;
       }
       for (const sec of secs) {
         const f = extractDocumentFields(sec.type, sec.text);
@@ -3181,7 +3215,13 @@
   function extractDocumentFields(type, text) {
     const t = text || "", base = extractPaste(t, true);
     const grab = re => { const m = t.match(re); return m ? m[1].trim() : ""; };
-    const name = grab(/(?:beneficiary|applicant|full name|name|surname,? given names?)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i) || base.candidate.name || "";
+    const sur0 = grab(/\b(?:last\s*\/\s*surname|surname|last name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+    const giv0 = grab(/\b(?:first\s*\(given\)\s*name|given names?|first name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{1,50})/i);
+    // "Surname: X / Given Names: Y" is the full name — the old bare "name"
+    // label matched inside "Surname:" and kept the surname alone.
+    const name = (sur0 && giv0 ? (giv0 + " " + sur0).replace(/\s+/g, " ").trim() : "")
+      || grab(/\b(?:beneficiary|applicant|full name|name)\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i)
+      || base.candidate.name || "";
     const cls = (grab(/(?:class of admission|visa class|status class|class)\s*[:\-]?\s*(H-?1B|H-?4|L-?1[AB]?|L-?2S?|TN|TD|O-?[13][AB]?|E-?3|STEM OPT|OPT|F-?[12]|B-?[12])/i) || "").toUpperCase();
     const passNo = (() => { const v = grab(/passport\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9]{6,12})/i); return v && /\d/.test(v) ? v.toUpperCase() : ""; })();
     const out = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {},
@@ -3190,7 +3230,7 @@
     const found = x => { if (x) out.found.push(x); };
     if (name) { out.candidate.name = name.replace(/\s+/g, " "); found("name"); }
     if (type === "passport" || type === "passportCard") {
-      const us = type === "passportCard" || /UNITED STATES OF AMERICA|U\.S\. DEPARTMENT OF STATE|P<USA/i.test(t);
+      const us = type === "passportCard" || (/UNITED STATES OF AMERICA|U\.S\. DEPARTMENT OF STATE|P<USA/i.test(t) && !/visa class|control number|united states of america\s+visa/i.test(t));
       out.passport = { name, number: passNo, dob: base.candidate.dob || firstDateAfter(t, ["date of birth", "birth"]),
         expiry: firstDateAfter(t, ["date of expiry", "expiration date", "expiry", "expires"]),
         issueDate: firstDateAfter(t, ["date of issue", "issue date", "issued"]), mrz: base.passport.mrz || "",
@@ -4015,6 +4055,14 @@
         status: !a || !b ? "not recorded" : norm(a) === norm(b) ? "match" : "MISMATCH" };
     };
     const nameRow = row("Name", c.name || p.name || i.name, fr.name);
+    if (nameRow.status === "MISMATCH") {
+      const x = nameTokens(nameRow.submitted), y = nameTokens(nameRow.fresh);
+      const overlap = x.filter(t => y.includes(t)).length;
+      // Surname-first is how CBP prints it: same tokens, any order, match.
+      // Middle-name subset is partial, not a government mismatch.
+      if (x.length && x.length === y.length && overlap === x.length) nameRow.status = "match";
+      else if (overlap >= 2) nameRow.status = "partial — middle name/order differs";
+    }
     const dobRow = row("Birth date", c.dob || p.dob || i.dob, fr.dob);
     // Birth date compared in full, shown as year only in this table.
     if (dobRow.submitted !== "—") dobRow.submitted = dobRow.submitted.slice(0, 4);
@@ -4085,7 +4133,7 @@
         instruction: receipt ? "One click copies the receipt number and opens USCIS Case Status. Paste, solve any CAPTCHA once, check — then copy the status wording and paste it back here (or paste a screenshot). Or use the automatic API option below: no CAPTCHA at all."
           : "No receipt number in this pack, so no USCIS case check is generated.",
         copyFields: cf([["Receipt number", receipt]]) },
-      { id: "ceac", label: "CEAC — visa (application )?status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
+      { id: "ceac", label: "CEAC — visa application status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
         needed: basis === "work-visa" && !!ds160,
         state: !(basis === "work-visa" && ds160) ? "not-needed" : govBinding(docs).ceacStale ? "stale" : govBinding(docs).ceacStatus ? "recorded" : "not-recorded",
         instruction: "One click copies the application ID and opens CEAC. Choose the visa location, paste the values in order, type the CAPTCHA code shown, submit — then paste the result back here. CEAC proves the visa application, not current stay.",
@@ -4813,13 +4861,49 @@
       remaining: Math.max(0, FREE_CHECK_LIMIT - used),
       reached: used >= FREE_CHECK_LIMIT, tampered: false };
   }
+
+  // Real scanned PDFs: page images are DCTDecode (JPEG) or FlateDecode
+  // (raw RGB/gray, common for state-ID scans). JPEG-only extraction left
+  // Flate packs with zero fields. Parse image XObjects with exact stream
+  // offsets; tiny strips/logos are not document pages.
+  function pdfImageXObjects(bytes) {
+    const s = Array.from(bytes || [], b => String.fromCharCode(b)).join("");
+    const out = [], re = /<<([\s\S]{0,700}?)\/Subtype\s*\/Image([\s\S]{0,700}?)>>\s*stream\r?\n/g;
+    let m;
+    while ((m = re.exec(s))) {
+      const d = m[1] + m[2], num = k => { const x = d.match(new RegExp("/" + k + "\\s+(\\d+)")); return x ? +x[1] : 0; };
+      const width = num("Width"), height = num("Height"), length = num("Length");
+      const filter = /DCTDecode/.test(d) ? "DCTDecode" : /FlateDecode/.test(d) ? "FlateDecode" : "";
+      if (!filter || width < 300 || height < 120 || length < 2000) continue;
+      if (/\/SMask\b/.test(d) && width * height < 400000) continue;
+      out.push({ width, height, length, filter, offset: re.lastIndex,
+        gray: /DeviceGray/.test(d), bits: num("BitsPerComponent") || 8 });
+    }
+    return out;
+  }
+  // Stop OCR passes once fields are actually read — a card with every
+  // field in 400 chars must not run seven passes chasing 1200 chars
+  // (the real-time stall on genuine packs).
+  function ocrEnough(text, type, mode) {
+    const chars = String(text || "").replace(/\s/g, "").length;
+    if (chars >= (mode === "standard" ? 450 : 650)) return true;
+    if (type && type !== "unknown") {
+      try { return extractDocumentFields(type, text || "").found.length >= 3; } catch { return false; }
+    }
+    return false;
+  }
+  // A free check is spent only when verification actually read fields.
+  // An unreadable scan (OCR failed / no fields) must not burn one.
+  function freeCheckCountable(classified) {
+    return (classified || []).some(x => x && Array.isArray(x.found) && x.found.length > 0);
+  }
   const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, conclusion, bgOfficer, parseDate, extractPaste,
     extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
     redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson };
+    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
