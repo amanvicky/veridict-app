@@ -868,7 +868,11 @@
     if (!scan.stages.receive || scan.stages.receive.state === "active")
       scan.stages.receive = { state: "done", detail: "Documents in this pack were received and counted." };
     scan.running = false;
-    scan.percent = cv ? (exactPercent ? cv.percent : Math.max(scan.percent, cv.percent)) : 100;
+    // Percent from the 8 scan stages actually shown (packet excluded):
+    // cv.percent caps at 88 and the running 97% stuck even when stages
+    // were blocked — both misled. Done stages / 8 is the honest number.
+    scan.percent = Math.round(SCAN_STAGES.filter(([id]) =>
+      (scan.stages[id] || {}).state === "done").length / SCAN_STAGES.length * 100);
     const label = (result.conclusion || {}).label || result.verdict || "";
     scan.now = "Verification sequence finished — " + label + ".";
     scan.yours = cv ? ("Your part next: " + cv.nextAction) : "";

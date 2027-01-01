@@ -203,18 +203,32 @@
     const p = docs.passport || {}, gc = docs.greenCard || {}, uc = docs.usCitizen || {},
       e = docs.ead || {}, sid = docs.stateId || {}, ss = docs.socialSecurity || {};
     const listA = [], listB = [], listC = [];
-    if (basis === "us-citizen" && (uc.docType === "passport" || uc.docType === "passportCard" || norm(p.issuing) === "USA") &&
+    // A foreign passport mislabelled docType "passport" is not a US
+    // passport: an explicit non-US issuing country disqualifies it.
+    const usIssued = !p.issuing || ["USA","US","UNITEDSTATES","UNITEDSTATESOFAMERICA"].includes(norm(p.issuing));
+    if (basis === "us-citizen" && usIssued && (uc.docType === "passport" || uc.docType === "passportCard" || norm(p.issuing) === "USA") &&
         unexpired(uc.expiry || p.expiry))
       listA.push(uc.docType === "passportCard" ? "US passport card" : "US passport");
     if (basis === "green-card" && (unexpired(gc.cardExpires) || gcExtensionEvidence(docs) || gc.noExpiry))
       listA.push("Permanent Resident Card (Form I-551)" + (gcExtensionEvidence(docs) ? " with extension receipt" : ""));
-    if (unexpired(e.validTo)) listA.push("Employment Authorization Document (Form I-766)");
-    if (basis === "work-visa" && p.number && (docs.i94 || {}).admitUntil)
+    // An EAD not yet in force is not List A today.
+    if (unexpired(e.validTo) && !(d(e.validFrom) && d(e.validFrom) > today))
+      listA.push("Employment Authorization Document (Form I-766)");
+    // Foreign passport + I-94 is List A only when unexpired, stay current
+    // (or D/S), and the class actually authorizes work for an employer —
+    // a B-2/F-2/H-4 I-94 or an expired passport/stay proves none of that.
+    const i94 = docs.i94 || {}, fr = docs.freshI94 || {};
+    const stay = fr.admitUntil || i94.admitUntil || "";
+    const workClass = ["H1B","H1B1","L1A","L1B","L2S","TN","O1","O1A","O1B","E3","E1","E2","J1","F1"]
+      .includes(norm(fr.class || i94.class || (docs.i797 || {}).class || (docs.visa || {}).class || ""));
+    if (basis === "work-visa" && p.number && unexpired(p.expiry) && workClass &&
+        (stay === "D/S" || unexpired(stay)))
       listA.push("Foreign passport with I-94 showing work authorization for a specific employer");
-    if (unexpired(sid.expiry)) listB.push("State driver's license / ID card");
+    if (unexpired(sid.expiry) && !(d(sid.issueDate) && d(sid.issueDate) > today))
+      listB.push("State driver's license / ID card");
     if (uc.docType === "birthCertificate" || uc.docType === "crba")
       listC.push(uc.docType === "crba" ? "Consular Report of Birth Abroad (FS-240)" : "Original/certified US birth certificate");
-    if (ss.unrestricted && !/VALID FOR WORK ONLY|NOT VALID FOR EMPLOYMENT/i.test(ss.legend || ""))
+    if (ss.unrestricted && !/VALID FOR WORK ONLY|NOT VALID FOR EMPLOYMENT|WITH (?:DHS|INS) AUTHORIZATION/i.test(ss.legend || ""))
       listC.push("Social Security card without a work restriction");
     return { listA, listB, listC, satisfied: listA.length > 0 || (listB.length > 0 && listC.length > 0),
       note: "Form I-9 is after hire: the employee chooses one List A document, or one List B plus one List C. " +
@@ -421,6 +435,8 @@
     meta.eofCount = eofs;
     meta.startxrefCount = (text.match(/startxref/g) || []).length;
     meta.prevCount = (text.match(/\/Prev\s+\d+/g) || []).length;
+    if (eofs === 0) flag(true, "no %%EOF marker — the PDF is truncated or spliced, so what a viewer shows may not be the whole file. Ask for a fresh copy.");
+    if (meta.startxrefCount === 0) flag(true, "no startxref table — the PDF structure is incomplete/truncated. Ask for a fresh copy.");
     if (eofs > 1) flag(eofs > 2, `saved ${eofs} times (incremental updates, ${meta.prevCount} /Prev link(s)). Common after an edit, also after signing or merging. Ask what changed, or ask for the first save.`);
     if (lastEof >= 0) {
       let trailing = 0;
@@ -635,6 +651,8 @@
     const j = parseJpeg(bytes, 0);
     meta.width = j.width; meta.height = j.height; meta.components = j.components;
     meta.quantTables = Object.keys(j.tables).length; meta.exif = j.exif;
+    if (!j.end) flag(true, "no JPEG end-of-image marker — the image is truncated or spliced. Ask for a fresh copy.");
+    if (!j.width || !j.height) flag(true, "no JPEG frame header (dimensions unreadable) — truncated or not a real photo. Ask for a fresh copy.");
     if (j.trailing > 0) flag(true, `${j.trailing} bytes after the JPEG end-of-image marker. Appended data is not part of the picture a viewer shows.`);
     if (j.redefined) flag(true, "JPEG quantization table redefined mid-file — the image was re-encoded in pieces, not saved once.");
     const tables = Object.values(j.tables);
@@ -697,6 +715,8 @@
       }
     }
     meta.chunks = chunks; meta.textChunks = textChunks;
+    if (!chunks.includes("IHDR")) flag(true, "no PNG IHDR header — truncated or not a real PNG. Ask for a fresh copy.");
+    if (!chunks.includes("IEND")) flag(true, "no PNG IEND marker — the image is truncated or spliced. Ask for a fresh copy.");
     if (badCrc) flag(true, `${badCrc} PNG chunk(s) fail CRC — bytes were changed after the file was written, or it is corrupt. Ask for a fresh copy.`);
     if (trailing) flag(true, `${trailing} bytes after PNG IEND. Appended data is not part of the picture.`);
     if (chunks.filter(c => c === "IHDR").length > 1) flag(true, "more than one PNG IHDR header — two images spliced into one file.");
@@ -836,6 +856,11 @@
     else if (isPng) inspectPng(bytes, filename, docType, today, findings, meta);
     else if (isGif) findings.push({ sev: "review", area: "File", msg: `${filename}: GIF image. Document copies should be PDF/JPG/PNG; GIF palette reduction destroys seal and digit detail.` });
     else if (isWebp) {
+      const riffSize = (bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24)) >>> 0;
+      const wflag = msg => findings.push({ sev: "review", area: "File", msg: `${filename}: ! ${msg}` });
+      if (riffSize + 8 > bytes.length) wflag("WebP RIFF header claims more bytes than the file holds — truncated. Ask for a fresh copy.");
+      else if (riffSize + 8 < bytes.length) wflag(`${bytes.length - riffSize - 8} bytes after the WebP RIFF chunk. Appended data is not part of the picture.`);
+      if (!/^VP8[ LX]/.test(text.slice(12, 16))) wflag("WebP has no VP8/VP8L/VP8X image chunk — not a real photo. Ask for a fresh copy.");
       if (/EXIF|XMP /.test(text.slice(0, 200000)))
         findings.push({ sev: "review", area: "File", msg: `${filename}: WebP with EXIF/XMP metadata. Compare its software/dates with the picture.` });
     } else if (isTiff) {
@@ -1823,7 +1848,7 @@
     const anyVal = o => o && Object.values(o).some(v => v !== "" && v != null && v !== false);
     const hasDocs = ["candidate","passport","visa","i94","freshI94","i797","ead","greenCard","usCitizen","stateId"].some(k => anyVal(docs[k]))
       || (docs.fileFindings || []).length > 0;
-    const govState = flow.steps.some(s => s.state === "mismatch") ? "failed"
+    const govState = flow.steps.some(s => s.state === "mismatch" || s.outcome === "adverse") ? "failed"
       : flow.complete ? "done"
       : flow.neededCount === 0 && hasDocs ? "done" : "blocked";
     const stages = [
@@ -1855,6 +1880,7 @@
       complete: done === stages.length,
       nextAction: !nextStage ? "Complete. Submit with the packet."
         : nextStage.id === "packet" ? "Download the client packet / audit log below."
+        : nextStage.id === "gov" && nextStage.state === "failed" ? "Government evidence is adverse/mismatched — do not submit; resolve it with the original/fresh record, then re-run."
         : nextStage.id === "gov" ? "Do the highlighted official-site check in Step 3, paste the result back — Veridict concludes automatically."
         : "Resolve: " + nextStage.label + " — see reasons below, then re-run.",
       humanStep: "Government sites require a human (CAPTCHA, no public CBP/CEAC API), so Veridict cannot log in or scrape them. Everything else — OCR, forensics, cross-checks, chain, comparison, conclusion, packet — is done by Veridict itself." };
@@ -2870,7 +2896,7 @@
     // Admission number is 11 digits; OCR swaps O/0, I/1, Z/2, S/5, G/6, B/8.
     // A letter inside an 11-char token after the label is a misread digit,
     // not a shorter number — normalise it instead of truncating.
-    const admRaw = grab(/(?:admission\s*(?:\(?\s*i-?94\s*\)?\s*)?(?:record\s*)?(?:no\.?|number|#)|i-?94\s*(?:record\s*)?(?:no\.?|number|#))\s*[:\-]?\s*([0-9OIlZSBGQ]{9,13})/i);
+    const admRaw = (grab(/(?:admission\s*(?:\(?\s*i-?94\s*\)?\s*)?(?:record\s*)?(?:no\.?|number|#)|i-?94\s*(?:record\s*)?(?:no\.?|number|#))\s*[:\-]?\s*([0-9]{3}[ -][0-9]{4}[ -][0-9]{4}|[0-9OIlZSBGQ]{9,13})/i) || "").replace(/[ -]/g, "");
     if (admRaw) set(out.i94, "admissionNo", admRaw.toUpperCase().replace(/[OQ]/g, "0").replace(/[IL]/g, "1")
       .replace(/Z/g, "2").replace(/S/g, "5").replace(/G/g, "6").replace(/B/g, "8"), "admission number");
     // CBP I-94 printout labels the passport number "Document Number"
@@ -2880,7 +2906,11 @@
       if (dn && /\d/.test(dn)) set(out.i94, "passportNo", dn.toUpperCase(), "passport number (I-94 Document Number)");
       set(out.i94, "dob", parseDate(grab(/(?:birth date|date of birth|dob)\s*[:\-]?\s*([0-9]{4}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{1,2}|[0-9\/\-]{8,12}|[0-9]{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},?\s+[0-9]{4})/i)), "I-94 birth date");
     }
-    set(out.i797, "receipt", (grab(/(?:receipt|uscis receipt)\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Z]{3}[0-9]{10})/i) || "").toUpperCase(), "USCIS receipt");
+    // Receipts print dashed (EAC-26-123-45678) and OCR swaps digits for
+    // letters in the numeric part — normalise both to AAA + 10 digits.
+    const recRaw = grab(/(?:receipt|uscis receipt)\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Z]{3}[- ]?[0-9OIlZSBG]{2}[- ]?[0-9OIlZSBG]{3}[- ]?[0-9OIlZSBG]{5}|[A-Z]{3}[0-9OIlZSBG]{10})/i);
+    if (recRaw) { const flat = recRaw.toUpperCase().replace(/[- ]/g, "");
+      set(out.i797, "receipt", flat.slice(0,3) + flat.slice(3).replace(/[OQ]/g,"0").replace(/[IL]/g,"1").replace(/Z/g,"2").replace(/S/g,"5").replace(/G/g,"6").replace(/B/g,"8"), "USCIS receipt"); }
     set(out.ead, "category", normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)), "EAD category");
     set(out.candidate, "submittingEmployer", grab(/(?:submitting employer|employer|client employer)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 .,&'-]{2,60})/i), "submitting employer");
     const aNum = grab(/(?:uscis\s*#|a-?number|alien number)\s*[:\-]?\s*(A?\d{8,9})/i);
@@ -3817,16 +3847,28 @@
         captcha: "CEAC's image code must be typed by a human — Veridict never reads or bypasses it. Do it in one sitting; the code expires if the page sits idle.",
         copyFields: cf([["Application / DS-160 ID", ds160], ["Passport number", p.number || v.passportNo || i94.passportNo]]) }
     ];
+    // Outcome, not mere recording: a Denied/Refused status is evidence
+    // recorded but adverse (conclusion WRONG, stage failed); a pending
+    // status (Received/RFE/Administrative Processing) is recorded but
+    // NOT complete — counting it done made the gate claim finality.
+    for (const s of steps) {
+      const st = s.id === "uscis" ? (gov.uscisStatus || "") : s.id === "ceac" ? (gov.ceacStatus || "") : "";
+      s.outcome = s.state === "mismatch" ? "adverse" : s.state === "match" ? "pass"
+        : /denied|rejected|withdrawn|refused|intent to deny/i.test(st) ? "adverse"
+        : /approved|issued|card was (?:produced|mailed|delivered)|motion was granted|appeal was sustained/i.test(st) ? "pass"
+        : st ? "pending" : "";
+    }
     const needed = steps.filter(s => s.needed);
-    // A partial fresh CBP record (e.g. class only) is recorded, not done:
-    // CBP counts only on match. USCIS/CEAC count when a status is recorded.
-    const done = needed.filter(s => s.state === "match" || (s.id !== "cbp" && s.state === "recorded"));
-    const next = needed.find(s => !["match", "recorded"].includes(s.state)) || null;
+    const done = needed.filter(s => s.outcome === "pass" || s.outcome === "adverse");
+    const adverse = needed.some(s => s.outcome === "adverse");
+    // Partial CBP (recorded, not match) is still the next step.
+    const next = needed.find(s => s.outcome !== "pass" && s.outcome !== "adverse") || null;
     return { basis, steps, neededCount: needed.length, doneCount: done.length,
-      complete: needed.length > 0 && done.length === needed.length,
+      complete: needed.length > 0 && done.length === needed.length && !adverse, adverse,
       nextStep: next ? next.id : "",
       gate: needed.length === 0 ? "No government check is generated yet — drop documents first; checks appear only for identifiers actually in the pack."
         : needed.some(s => s.state === "mismatch") ? "Government record MISMATCHES the submitted copy — conclusion is WRONG until the original/fresh record resolves it."
+        : adverse ? "Government evidence is ADVERSE (denied/refused/withdrawn) — conclusion is WRONG. Do not submit on this record."
         : done.length === needed.length ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
         : "Conclusion stays INSUFFICIENT EVIDENCE until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it WRONG." };
   }
@@ -3835,11 +3877,15 @@
   function parseGovPaste(text) {
     const t = String(text || "");
     const out = { freshI94: {}, gov: {}, found: [] };
-    const uscis = t.match(/Case Was (?:Approved|Denied|Received|Rejected|Withdrawn|Reopened|Transferred)|Request for (?:Additional )?Evidence (?:Was Sent|Received)|Notice of Intent to Deny|Case Is Being Actively Reviewed|Card Was (?:Produced|Mailed|Delivered|Returned)|Notice Was Returned|Interview Was Scheduled|Biometrics Appointment Was Scheduled|Motion Was (?:Granted|Dismissed)|Appeal Was (?:Sustained|Dismissed)|Decision Notice Mailed|Case Was Updated/i);
-    if (uscis) { out.gov.uscisStatus = uscis[0].replace(/\s+/g, " ").trim(); out.found.push("USCIS status"); }
-    const ceac = t.match(/\b(Administrative Processing|Issued|Refused|Ready|No Status)\b/i);
+    // Last status in the paste wins: a history page lists old statuses
+    // first; taking the first turned a later Denied into Approved.
+    const uscisAll = [...t.matchAll(/Case Was (?:Approved|Denied|Received|Rejected|Withdrawn|Reopened|Transferred)|Request for (?:Additional )?Evidence (?:Was Sent|Received)|Notice of Intent to Deny|Case Is Being Actively Reviewed|Card Was (?:Produced|Mailed|Delivered|Returned)|Notice Was Returned|Interview Was Scheduled|Biometrics Appointment Was Scheduled|Motion Was (?:Granted|Dismissed)|Appeal Was (?:Sustained|Dismissed)|Decision Notice Mailed|Case Was Updated/gi)];
+    const uscis = uscisAll[uscisAll.length - 1];
+    if (uscis) { out.gov.uscisStatus = uscis[0].replace(/\s+/g, " ").trim().replace(/\b\w/g, ch => ch.toUpperCase()); out.found.push("USCIS status"); }
+    const ceacAll = [...t.matchAll(/\b(Administrative Processing|Issued|Refused|Ready|No Status)\b/gi)];
+    const ceac = ceacAll[ceacAll.length - 1];
     if (ceac && /ceac|visa|application id|ds-?160|consular|embassy/i.test(t)) {
-      out.gov.ceacStatus = ceac[1].replace(/\s+/g, " ").trim(); out.found.push("CEAC status");
+      out.gov.ceacStatus = ceac[1].replace(/\s+/g, " ").trim().replace(/\b\w/g, ch => ch.toUpperCase()); out.found.push("CEAC status");
     }
     // CBP result pages also paste as bare field lines ("Class of
     // Admission: H1B", "Admit Until Date: 09/30/2028") with no I-94
@@ -4401,7 +4447,11 @@
     if (ext === "jpg" || ext === "jpeg") return starts([0xff,0xd8,0xff]) ? {ok:true,kind:"jpeg"} : {ok:false,kind:"jpeg",reason:"file does not start with a JPEG header"};
     if (ext === "png") return starts([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]) ? {ok:true,kind:"png"} : {ok:false,kind:"png",reason:"file does not start with a PNG header"};
     if (ext === "webp") return (starts([0x52,0x49,0x46,0x46]) && b[8]===0x57 && b[9]===0x45 && b[10]===0x42 && b[11]===0x50) ? {ok:true,kind:"webp"} : {ok:false,kind:"webp",reason:"file does not start with a WEBP header"};
-    if (ext === "heic" || ext === "heif") return (b[4]===0x66 && b[5]===0x74 && b[6]===0x79 && b[7]===0x70) ? {ok:true,kind:"heic"} : {ok:false,kind:"heic",reason:"file does not start with a HEIC header"};
+    if (ext === "heic" || ext === "heif") {
+      const brand = String.fromCharCode(b[8]||0,b[9]||0,b[10]||0,b[11]||0);
+      const okBrand = ["heic","heix","hevc","heim","heis","hevm","hevs","mif1","mif2","msf1","heif"].includes(brand);
+      return (b[4]===0x66 && b[5]===0x74 && b[6]===0x79 && b[7]===0x70 && okBrand) ? {ok:true,kind:"heic"} : {ok:false,kind:"heic",reason:"file does not start with a HEIC header"};
+    }
     if (ext === "txt" || ext === "md") {
       const sample = b.subarray(0, Math.min(b.length, 8192));
       return sample.includes(0) ? {ok:false,kind:"text",reason:"text file contains binary data"} : {ok:true,kind:"text"};
