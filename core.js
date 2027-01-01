@@ -1968,9 +1968,9 @@
           "Check USCIS case status from the receipt in the pack and record the exact wording.",
           OFFICIAL.uscisStatus, ["approved vs pending/denied", "form type", "petitioner", "validity dates"],
           gov.uscisStatus ? "done" : "needed");
-      if (v.applicationId || v.class)
+      if (v.applicationId || (docs.ds160 || {}).applicationId)
         step("ceac-visa-status", "Visa application / DS-160 ID", v.applicationId || "",
-          "Record CEAC visa (application )?status for the application ID in the pack. Covers the application, not current stay.",
+          "Record CEAC visa application status for the application ID in the pack. Covers the application, not current stay.",
           OFFICIAL.ceac, ["issued vs refused/processing", "visa class"],
           gov.ceacStatus ? "done" : "needed");
       if (e.receipt)
@@ -2109,13 +2109,15 @@
       if (!seen.has(id)) { seen.add(id); nodes.push({ id, label, kind, status: status || "" }); }
     };
     const present = new Set(docs.presentTypes || []);
+    for (const x of docs.classified || []) if (x.type) present.add(x.type);
     for (const [type, label] of Object.entries(DOC_LABELS)) {
       if (type === "unknown") continue;
       const doc = docs[type] || {};
       const has = present.has(type) || Object.values(doc).some(v => v !== "" && v != null && v !== false);
       if (!has) continue;
-      addNode("doc:" + type, label, "document", "done");
-      edges.push({ from: "candidate", to: "doc:" + type, label: "supplied", status: "done" });
+      const filed = present.has(type);
+      addNode("doc:" + type, filed ? label : label + " (text fields, no file)", "document", filed ? "done" : "needed");
+      edges.push({ from: "candidate", to: "doc:" + type, label: filed ? "supplied file" : "text fields only — copy still needed", status: filed ? "done" : "needed" });
     }
     for (const st of documentChain(docs, todayStr)) {
       addNode("from:" + st.from, st.from, "identifier", st.status);
@@ -3962,7 +3964,7 @@
   function govCompare(docs) {
     docs = docs || {};
     const i = docs.i94 || {}, fr = docs.freshI94 || {}, gov = docs.gov || {},
-      c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {};
+      c = docs.candidate || {}, p = docs.passport || {}, v = docs.visa || {}, n = docs.i797 || {};
     const row = (field, sub, fresh, masked) => {
       const a = String(sub || "").trim(), b = String(fresh || "").trim();
       const norm = v => v.toUpperCase().replace(/[\s-]/g, "");
@@ -3975,7 +3977,7 @@
     // Birth date compared in full, shown as year only in this table.
     if (dobRow.submitted !== "—") dobRow.submitted = dobRow.submitted.slice(0, 4);
     if (dobRow.fresh !== "—") dobRow.fresh = dobRow.fresh.slice(0, 4);
-    return [row("Class of admission", i.class, fr.class),
+    return [row("Class of admission", i.class || v.class || n.class, fr.class),
       row("Admit until", i.admitUntil, fr.admitUntil),
       row("Passport number", i.passportNo || p.number || v.passportNo, fr.passportNo, true),
       row("Admission number", i.admissionNo, fr.admissionNo, true),
@@ -4072,7 +4074,7 @@
         : needed.some(s => s.state === "mismatch") ? "Government record MISMATCHES the submitted copy — conclusion is WRONG until the original/fresh record resolves it."
         : adverse ? "Government evidence is ADVERSE (denied/refused/withdrawn) — conclusion is WRONG. Verification failed on this record."
         : done.length === needed.length ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
-        : "Conclusion stays INSUFFICIENT EVIDENCE until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it WRONG." };
+        : "Government evidence is incomplete — conclusion cannot become RIGHT until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it WRONG." };
   }
 
   // Autofill packet for the Veridict Gov Helper extension: semantic fields

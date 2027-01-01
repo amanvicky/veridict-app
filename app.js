@@ -124,7 +124,8 @@
     if (note) {
       note.hidden = false;
       note.textContent = reason === "limit"
-        ? "You have reached the free limit for this feature. Premium pricing:"
+        ? "You have reached the free-check limit. Premium pricing:"
+        : reason === "feature" ? "This is a premium feature. Premium pricing:"
         : "Direct purchase — premium pricing:";
     }
   }
@@ -132,7 +133,7 @@
   async function requirePremium(feature) {
     const v = await verifiedLicence(); // fresh signature check on every use
     if (DocTrust.licenceAllows(v, feature)) return true;
-    revealPrice("limit"); // free limit reached — only now show price
+    revealPrice("feature"); // premium feature — only now show price
     await renderLicenceStatus();
     $("licenceCard").scrollIntoView({ block: "center" });
     $("lic_key").focus();
@@ -250,7 +251,7 @@
       visa: { name: val("v_name"), class: val("v_class"), expiry: val("v_expiry"), passportNo: val("v_passport") },
       i94: { name: val("i_name"), class: val("i_class"), admitUntil: val("i_until"),
         passportNo: val("i_passport"), admissionNo: val("i_admission") },
-      freshI94: { class: val("f_class"), admitUntil: val("f_until"), passportNo: val("f_passport"),
+      freshI94: { name: val("f_name"), dob: val("f_dob"), class: val("f_class"), admitUntil: val("f_until"), passportNo: val("f_passport"),
         admissionNo: val("f_admission"), retrievedOn: val("f_on") },
       i797: { name: val("n_name"), class: val("n_class"), validFrom: val("n_from"),
         validTo: val("n_to"), receipt: val("n_receipt"), employer: val("n_employer") },
@@ -285,6 +286,7 @@
     set("v_expiry", s.visa.expiry); set("v_passport", s.visa.passportNo);
     set("i_name", s.i94.name); set("i_class", s.i94.class); set("i_until", s.i94.admitUntil);
     set("i_passport", s.i94.passportNo); set("i_admission", s.i94.admissionNo);
+    set("f_name", s.freshI94.name); set("f_dob", s.freshI94.dob);
     set("f_class", s.freshI94.class); set("f_until", s.freshI94.admitUntil);
     set("f_passport", s.freshI94.passportNo); set("f_admission", s.freshI94.admissionNo);
     set("f_on", s.freshI94.retrievedOn);
@@ -584,7 +586,8 @@
   let pasteTimer = null;
   $("pasteBox").addEventListener("input", () => {
     clearTimeout(pasteTimer);
-    pasteTimer = setTimeout(() => { if ($("pasteBox").value.trim()) $("pasteBtn").click(); }, 600);
+    if ($("pasteBox").value.trim()) $("pasteOut").textContent = "Extracting automatically…";
+    pasteTimer = setTimeout(() => { if ($("pasteBox").value.trim()) $("pasteBtn").click(); }, 250);
   });
 
   // On-device OCR only, multi-pass. Fast path: browser TextDetector where it
@@ -902,14 +905,14 @@
   // trust comes from seeing the work, not from a spinner. Stages map
   // to completeVerification so the live view and the final record agree.
   const SCAN_STAGES = [
-    ["receive", "Documents received", "Files counted and checked for type and size."],
     ["intake", "Reading documents (OCR)", "Scans read on this device; fields extracted, never guessed."],
     ["forensics", "File + pixel forensics", "Editor traces, re-saves, pasted patches, metadata."],
     ["identity", "Identity cross-check", "Name, birth date, passport, MRZ and barcode across documents."],
     ["status", "Status, class + dates", "Class, validity and admit-until judged against today."],
     ["chain", "Document chain + fetch routes", "Every detail maps to the next document or official check."],
     ["gov", "Government evidence", "CBP / USCIS / CEAC — guided; your CAPTCHA, automatic compare."],
-    ["conclusion", "Final conclusion", "RIGHT, WRONG, or INSUFFICIENT EVIDENCE — with reasons."]
+    ["conclusion", "Final conclusion", "RIGHT, WRONG, or INSUFFICIENT EVIDENCE — with reasons."],
+    ["packet", "Report / packet", "Download the report with reasons and hash."]
   ];
   let scan = null;
   const scanTick = () => new Promise(r => setTimeout(r, 40));
@@ -949,7 +952,7 @@
   function scanStart(now, files) {
     scan = { running: true, percent: 2, now: now || "Starting verification…", stages: {}, yours: "",
       files: files || [], currentFile: -1, stamp: "", finishKind: "" };
-    scan.stages.receive = { state: "active" };
+    scan.stages.intake = { state: "active" };
     renderScan();
   }
   function scanStage(id, state, detail, percent, now) {
@@ -961,7 +964,7 @@
   }
   function scanWaiting(files) {
     scanStart(files + " file(s) received — waiting for your attestation tick. Nothing has been read yet.");
-    scanStage("receive", "done", files + " file(s) received, held unread.", 5);
+    scanStage("intake", "blocked", files + " file(s) received, held unread — no file was read yet.", 0);
     scan.running = false; scan.yours = "Your part: tick “Received for verification” above — reading starts automatically.";
     renderScan();
   }
@@ -969,23 +972,18 @@
     if (!scan) scanStart();
     let cv = null;
     try { cv = DocTrust.completeVerification(docs, result); } catch {}
-    if (cv) for (const s of cv.stages) {
-      if (s.id === "packet") continue;
+    if (cv) for (const s of cv.stages)
       scan.stages[s.id] = { state: s.state, detail: s.detail };
-    }
-    if (!scan.stages.receive || scan.stages.receive.state === "active")
-      scan.stages.receive = (scan.files || []).length
-        ? { state: "done", detail: "Documents in this pack were received and counted." }
-        : { state: "blocked", detail: "No file dropped — fields were pasted/typed, so nothing was received or read as a file." };
+    if (!(scan.files || []).length && scan.stages.intake)
+      scan.stages.intake = { state: "blocked", detail: "No file dropped — fields were pasted/typed, so nothing was received or read as a file." };
     scan.running = false;
     scan.currentFile = (scan.files || []).length;
     const verdict = String(result.verdict || "").toLowerCase();
     scan.finishKind = verdict === "ready" ? "ok" : verdict === "hold" ? "bad" : "wait";
     scan.stamp = verdict === "ready" ? "REAL" : verdict === "hold" ? "FAKE / WRONG" : "NOT PROVEN YET";
-    // Percent from the 8 scan stages actually shown (packet excluded):
-    // cv.percent caps at 88 and the running 97% stuck even when stages
-    // were blocked — both misled. Done stages / 8 is the honest number.
-    scan.percent = Math.round(SCAN_STAGES.filter(([id]) =>
+    // One progress number everywhere: scanner stages are exactly the
+    // Complete Verification stages, so percent/count cannot disagree.
+    scan.percent = cv ? cv.percent : Math.round(SCAN_STAGES.filter(([id]) =>
       (scan.stages[id] || {}).state === "done").length / SCAN_STAGES.length * 100);
     const label = (result.conclusion || {}).label || result.verdict || "";
     scan.now = "Verification sequence finished — " + label + ".";
@@ -1014,6 +1012,7 @@
     for (const id of ["received","verdict","simpleVerdict","summaryOut","completeOut","orderOut","detailTabsOut",
       "genuinenessOut","fetchOut","bgOut","missingOut","alternativesOut","chainOut","chainGraphOut",
       "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg"]) { const el = $(id); if (el) el.innerHTML = ""; }
+    if ($("lic_key")) $("lic_key").value = ""; // key never stays on a shared screen
     govCopyValues = []; for (const k of Object.keys(govQueue)) delete govQueue[k];
     govAwaitingReturn = false;
     try { renderGovFlow(collect()); } catch {}
@@ -1060,8 +1059,7 @@
     }
     processing = true; setBusy(true);
     scanStart("Received " + files.length + " file(s). Verifying in sequence — watch each stage complete.", files.map(f => f.name));
-    scanStage("receive", "done", files.length + " file(s) received; type and size checked.", 13);
-    scanStage("intake", "active", null, 13, "Reading documents on this device…");
+    scanStage("intake", "active", files.length + " file(s) received; reading on this device…", 2, "Reading documents on this device…");
     await scanTick();
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = true;
     const items = [], failed = [];
@@ -1123,8 +1121,8 @@
         checkedAt: new Date().toISOString() },
       today: today()
     };
-    scanStage("intake", "done", items.length + " file(s) read; fields extracted where readable.", 25);
-    scanStage("forensics", "active", null, 25, "Stage 3 of 8 · Checking file and pixel traces…");
+    scanStage("intake", "done", items.length + " file(s) read; fields extracted where readable.", 13);
+    scanStage("forensics", "active", null, 13, "Stage 2 of 8 · Checking file and pixel traces…");
     await scanTick();
     try { intake = DocTrust.intakePack(packItems, intakeOpts); }
     catch {
@@ -1158,17 +1156,17 @@
       "Verify names, dates and numbers before submitting.";
     // Reveal the finished stages in sequence with their real counts,
     // so the user sees identity → status → chain → government → conclusion.
-    scanStage("forensics", "done", null, 38, "Stage 4 of 8 · Cross-checking identity across documents…");
+    scanStage("forensics", "done", null, 25, "Stage 3 of 8 · Cross-checking identity across documents…");
     await scanTick();
-    scanStage("identity", "active", null, 38);
+    scanStage("identity", "active", null, 25);
     await scanTick();
-    scanStage("status", "active", null, 50, "Stage 5 of 8 · Judging class, validity and dates…");
+    scanStage("status", "active", null, 38, "Stage 4 of 8 · Judging class, validity and dates…");
     await scanTick();
-    scanStage("chain", "active", null, 63, "Stage 6 of 8 · Mapping every detail to its fetch route…");
+    scanStage("chain", "active", null, 50, "Stage 5 of 8 · Mapping every detail to its fetch route…");
     await scanTick();
-    scanStage("gov", "active", null, 75, "Stage 7 of 8 · Government evidence — what is recorded, what is yours to fetch…");
+    scanStage("gov", "active", null, 63, "Stage 6 of 8 · Government evidence — what is recorded, what is yours to fetch…");
     await scanTick();
-    scanStage("conclusion", "active", null, 88, "Stage 8 of 8 · Concluding…");
+    scanStage("conclusion", "active", null, 75, "Stage 7 of 8 · Concluding…");
     await scanTick();
     render(intake.docs, intake.result);
     scanFinish(intake.docs, intake.result);
@@ -1507,7 +1505,7 @@
   });
   // Typing/pasting a government result updates the conclusion by itself.
   let govTimer = null;
-  for (const id of ["f_class","f_until","f_passport","f_admission","f_on","g_uscis","g_ceac"]) {
+  for (const id of ["f_name","f_dob","f_class","f_until","f_passport","f_admission","f_on","g_uscis","g_ceac"]) {
     const el = $(id); if (!el) continue;
     el.addEventListener("input", () => {
       clearTimeout(govTimer);
@@ -1585,10 +1583,12 @@
   const govPasteBox = $("govPaste");
   if (govPasteBox) govPasteBox.addEventListener("input", () => {
     clearTimeout(govPasteTimer);
+    if (govPasteBox.value.trim()) $("govPasteMsg").textContent = "Recording automatically…";
     govPasteTimer = setTimeout(() => {
       if (govPasteBox.value.trim() && DocTrust.parseGovPaste(govPasteBox.value).found.length
         && govPasteBtn) govPasteBtn.click();
-    }, 600);
+      else if (govPasteBox.value.trim()) $("govPasteMsg").textContent = "Nothing recognized yet — paste the full government result page.";
+    }, 250);
   });
   if (govPasteBtn) govPasteBtn.addEventListener("click", async () => {
     const x = DocTrust.parseGovPaste($("govPaste").value);
@@ -1597,6 +1597,7 @@
       return;
     }
     const put = (id, v) => { if (v) set(id, v); };
+    put("f_name", x.freshI94.name); put("f_dob", x.freshI94.dob);
     put("f_class", x.freshI94.class); put("f_until", x.freshI94.admitUntil);
     put("f_passport", x.freshI94.passportNo); put("f_admission", x.freshI94.admissionNo);
     put("f_on", x.freshI94.retrievedOn || (x.found.length ? today() : "")); // retrieved-on fills itself
