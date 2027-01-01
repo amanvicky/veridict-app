@@ -505,12 +505,28 @@
         if (key && !seen.has(key)) { seen.add(key); lines.push(line.trim()); } } };
       const first = await worker.recognize(preprocess(bmp, "contrast"));
       add(first && first.data && first.data.text);
-      if (lines.join(" ").length < 600) {
+      // Original cards/IDs often read only a few hundred chars on the first
+      // pass (glare, small print, white-on-colour text). Keep trying other
+      // passes until enough text is read — stopping early was leaving
+      // genuine documents unread and scoring them low.
+      const enough = () => lines.join(" ").length >= 1200;
+      if (!enough()) {
         const crop = contentCrop(bmp);
         if (crop) { const r = await worker.recognize(crop); add(r && r.data && r.data.text); }
       }
-      if (lines.join(" ").length < 200) {
+      if (!enough()) {
         const r = await worker.recognize(preprocess(bmp, "threshold"));
+        add(r && r.data && r.data.text);
+      }
+      if (lines.join(" ").length < 600) {
+        for (const region of [[0, 0, 1, 0.55], [0, 0.45, 1, 0.55]]) {
+          const r = await worker.recognize(preprocess(bmp, "contrast", region));
+          add(r && r.data && r.data.text);
+          if (lines.join(" ").length >= 600) break;
+        }
+      }
+      if (lines.join(" ").length < 300) {
+        const r = await worker.recognize(preprocess(bmp, "invert"));
         add(r && r.data && r.data.text);
       }
       return lines.join("\n");
@@ -546,7 +562,7 @@
         if (lines.join(" ").length >= 40) break;
       }
     }
-    if (lines.join(" ").length < 200) {
+    if (lines.join(" ").length < 900) {
       // Browser OCR absent or read too little: bundled engine reads the scan.
       const bt = await bundledOcrText(bmp);
       for (const line of bt.split(/\r?\n/)) {

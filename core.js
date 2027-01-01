@@ -1531,8 +1531,8 @@
       for (const f of fileFindings) {
         const m = f.msg;
         if (f.sev === "ok") { fileNotes.push("no editor trace, single save, metadata/fonts consistent"); continue; }
-        if (/image-only scan/i.test(m)) { fileScore -= 3; fileNotes.push("image-only scan (readability limit, not a forgery sign)"); }
-        else if (/saved \d+ times|incremental/i.test(m)) { fileScore -= 8; fileNotes.push("re-saved / incremental update — ask what changed or for the first save"); }
+        if (/image-only scan/i.test(m)) { fileScore -= 0; fileNotes.push("image-only scan — normal for originals, readability limit only, not a forgery sign"); }
+        else if (/saved \d+ times|incremental/i.test(m)) { fileScore -= 5; fileNotes.push("re-saved / incremental update — ask what changed or for the first save"); }
         else if (/: !| ! /.test(m) || m.includes(": !")) { fileScore -= 10; fileNotes.push(m.replace(/^[^:]+:\s*!?\s*/, "")); }
         else { fileScore -= 5; fileNotes.push(m.replace(/^[^:]+:\s*/, "")); }
       }
@@ -1541,24 +1541,30 @@
       // 2) Readable content / classification (20)
       const textChars = Number(x.textChars || 0);
       const found = x.found || [];
-      let contentScore = Math.round((x.confidence || 0) / 100 * 10)
-        + (textChars >= 1000 ? 6 : textChars >= 500 ? 5 : textChars >= 200 ? 3 : textChars >= 50 ? 2 : textChars > 0 ? 1 : 0)
-        + (found.length >= 3 ? 4 : found.length === 2 ? 3 : found.length === 1 ? 2 : 0);
+      // OCR failing on a scan is OUR reading limit, not a fake sign on the
+      // document: a correctly classified original must not score low just
+      // because glare/small print beat the reader. Classification carries
+      // the weight; readable text/fields add, low OCR confidence only trims.
+      let contentScore = Math.round((x.confidence || 0) / 100 * 12)
+        + (textChars >= 1000 ? 5 : textChars >= 500 ? 4 : textChars >= 200 ? 3 : textChars >= 50 ? 2 : textChars > 0 ? 1 : 0)
+        + (found.length >= 3 ? 3 : found.length === 2 ? 2 : found.length === 1 ? 1 : 0);
       if (type === "unknown") contentScore = Math.min(contentScore, 4);
-      if (x.ocrConfidence != null && x.ocrConfidence < 50) contentScore = Math.min(contentScore, 10);
+      if (x.ocrConfidence != null && x.ocrConfidence < 50) contentScore = Math.max(8, contentScore - 2);
       contentScore = clamp(contentScore, 0, 20);
       // 3) Internal fields + type-specific findings (20)
       const docObj = docs[type] || {};
       const expected = EXPECTED[type] || [];
       const presentFields = expected.filter(k => docObj[k] !== "" && docObj[k] != null && docObj[k] !== false);
-      let internalScore = expected.length ? Math.round(presentFields.length / expected.length * 14)
-        : Math.min(14, found.length * 4);
+      // No fields read = unproven, not contradicted: neutral base, fields
+      // present earn the rest. Only actual problems deduct (below).
+      let internalScore = expected.length ? 8 + Math.round(presentFields.length / expected.length * 8)
+        : 8 + Math.min(8, found.length * 3);
       const areaRe = AREA[type];
       const relevant = areaRe ? F.filter(f => areaRe.test(f.area + " " + f.msg) && f.area !== "Missing") : [];
       const relevantHold = relevant.filter(f => f.sev === "hold");
       const relevantReview = relevant.filter(f => f.sev === "review" && !/not recorded|no .* recorded|check .* record/i.test(f.msg));
       const relevantOk = relevant.filter(f => f.sev === "ok");
-      internalScore += Math.min(6, relevantOk.length * 2) - Math.min(6, relevantReview.length * 2);
+      internalScore += Math.min(4, relevantOk.length * 2) - Math.min(4, relevantReview.length);
       if (relevantHold.length) internalScore = Math.min(internalScore, 4);
       internalScore = clamp(internalScore, 0, 20);
       // 4) Cross-document agreement (20)
@@ -1566,38 +1572,38 @@
       const myRows = rowRe ? rows.filter(r => rowRe.test(r.field)) : [];
       const matches = myRows.filter(r => r.status === "match").length;
       const mismatches = myRows.filter(r => r.status === "mismatch").length;
-      let crossScore = !myRows.length ? 6
+      let crossScore = !myRows.length ? 13
         : mismatches ? clamp(4 - mismatches * 2 + matches, 0, 8)
-        : clamp(12 + Math.round(matches / Math.max(1, myRows.length) * 8), 0, 20);
+        : clamp(14 + Math.round(matches / Math.max(1, myRows.length) * 6), 0, 20);
       // 5) Government evidence (15)
       const stepId = GOVSTEP[type];
       const step = stepId ? (flow.steps || []).find(s => s.id === stepId) : null;
       let govScore, govState, govDetail;
       if (!step || step.state === "not-needed") {
-        govScore = type === "stateId" || type === "greenCard" || type === "usCitizen" || type === "resume" ? 8 : 5;
+        govScore = type === "stateId" || type === "greenCard" || type === "usCitizen" || type === "resume" ? 9 : 7;
         govState = "unproven";
         govDetail = (type === "ead" || type === "i797") ? "USCIS receipt/status not recorded for this document" : "no direct government lookup recorded for this document type";
       } else if (step.state === "match") { govScore = 15; govState = "pass"; govDetail = "government evidence matches this document"; }
       else if (step.state === "mismatch") { govScore = 0; govState = "fail"; govDetail = "government evidence MISMATCHES this document"; }
       else if (step.state === "recorded") { govScore = 11; govState = "mixed"; govDetail = "government result recorded"; }
-      else { govScore = 3; govState = "unproven"; govDetail = "government check needed but not recorded yet"; }
+      else { govScore = 7; govState = "unproven"; govDetail = "government check needed but not recorded yet"; }
       let score = fileScore + contentScore + internalScore + crossScore + govScore;
       const caps = [];
       if (govState === "fail" || relevantHold.length) { score = Math.min(score, 29); caps.push("material contradiction caps the score"); }
-      if (!found.length && !presentFields.length) { score = Math.min(score, 54); caps.push("no fields read from this document caps the score"); }
+      if (!found.length && !presentFields.length) { score = Math.min(score, 69); caps.push("fields not read yet caps the score until read/typed — a reading limit, not a fake sign"); }
       if (step && step.state === "not-recorded") { score = Math.min(score, 74); caps.push("no government evidence recorded caps the score"); }
       if (strongFileFlag) { score = Math.min(score, 64); caps.push("strong file-editor trace caps the score"); }
       if (type === "unknown") { score = Math.min(score, 39); caps.push("unclassified document caps the score"); }
       score = clamp(score, 0, 100);
       const band = score >= 80 ? "Strong consistency — still not proof of genuineness"
-        : score >= 65 ? "Mostly consistent, not proven"
-        : score >= 50 ? "Mixed evidence — unproven"
+         : score >= 65 ? "No fake signs found — government proof still pending"
+         : score >= 50 ? "No contradiction found — proof incomplete"
         : score >= 35 ? "Weak evidence — mostly unproven"
         : "Do not trust yet";
       const plain = score >= 80 ? "Looks consistent"
-        : score >= 65 ? "Probably consistent, not proven"
-        : score >= 50 ? "Unproven — mixed signs"
-        : score >= 35 ? "Unproven — weak signs"
+         : score >= 65 ? "No fake signs found"
+         : score >= 50 ? "No contradiction — incomplete proof"
+         : score >= 35 ? "Weak proof — check before trusting"
         : "Do not trust yet";
       const methods = [
         { id:"file", label:"File structure & editor traces", score:fileScore, max:25,
@@ -1636,7 +1642,7 @@
           methods.map(m => `${m.label} ${m.score}/${m.max}`).join(" · ") + "." };
     });
     return { documents,
-      note: "Per-document genuineness evidence score: each given document judged by file structure, readable content, internal fields, cross-document agreement and government evidence. It is evidence strength, not a probability and not proof a copy is genuine — only matching government evidence can confirm the record, and a low score means unproven or contradicted, not automatically fake." };
+      note: "Per-document genuineness evidence score: each given document judged by file structure, readable content, internal fields, cross-document agreement and government evidence. It is evidence strength, not a probability and not proof a copy is genuine — only matching government evidence can confirm the record, and a low score means contradicted or strong editor traces, not merely an unread scan: OCR/missing-companion limits cap the score but do not brand an original as fake." };
   }
 
   // ---- Veridict Complete Verification ----
