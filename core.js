@@ -4221,14 +4221,14 @@
     pdfPacket: true,
     autoAudit: true,
     dropFirst: true,
-    requireCheckerVendor: true,
+    requireCheckerVendor: false, // packet never blocks on typing names
     showTerms: true
   });
   function normalizeSettings(input) {
     const s = { ...DEFAULT_SETTINGS, ...(input || {}) };
     if (!["enhanced", "standard", "off"].includes(s.ocrMode)) s.ocrMode = DEFAULT_SETTINGS.ocrMode;
     for (const k of ["pdfPacket", "autoAudit", "dropFirst", "requireCheckerVendor", "showTerms"])
-      s[k] = s[k] !== false;
+      s[k] = input && k in input ? !!input[k] : DEFAULT_SETTINGS[k];
     return s;
   }
   function termsSecuritySheet() {

@@ -135,6 +135,9 @@
       $("lic_buyer").value = stored.buyer || "";
       $("lic_company").value = stored.company || "";
       $("lic_key").value = stored.key || "";
+      // Licensed names fill checker/vendor by themselves — type once, ever.
+      if (!$("meta_checker").value && stored.buyer) $("meta_checker").value = stored.buyer;
+      if (!$("meta_vendor").value && stored.company) $("meta_vendor").value = stored.company;
     }
     await renderLicenceStatus();
   })();
@@ -148,6 +151,19 @@
       $("licStatus").textContent = "Licence verified for this session. Browser storage is full or blocked, so paste the key again next visit.";
     await renderLicenceStatus();
   });
+  // Paste-and-done licence: activation runs by itself once key + names
+  // are present; checker/vendor names pre-fill buyer/company.
+  let licTimer = null;
+  for (const id of ["lic_key", "lic_buyer", "lic_company"])
+    $(id).addEventListener("input", () => {
+      if (!$("lic_buyer").value && $("meta_checker").value) $("lic_buyer").value = $("meta_checker").value;
+      if (!$("lic_company").value && $("meta_vendor").value) $("lic_company").value = $("meta_vendor").value;
+      clearTimeout(licTimer);
+      licTimer = setTimeout(() => {
+        if (/^VRD1\./.test(val("lic_key")) && val("lic_buyer") && val("lic_company"))
+          $("licActivate").click();
+      }, 700);
+    });
   $("licRemove").addEventListener("click", async () => {
     sessionLicence = null;
     if (Heal) Heal.safeRemove(LICENCE_KEY);
@@ -228,6 +244,18 @@
     set("s_name", sid.name); set("s_dob", sid.dob); set("s_expiry", sid.expiry); set("s_number", sid.number);
     set("g_uscis", s.gov.uscisStatus); set("g_ceac", s.gov.ceacStatus);
     set("barcode_text", s.barcodeText || "");
+    // Automatic details: basis, class, employer and USCIS receipt fill
+    // themselves from the documents — the recruiter types none of them.
+    if ((s.presentTypes || []).length && DocTrust.authBasis) set("basisPick", DocTrust.authBasis(s));
+    const detCls = String((s.freshI94.class || s.i94.class || s.i797.class || s.visa.class || ""))
+      .toUpperCase().replace(/^(H|L|O|E|TN|F|B|J)-?(\d)([AB])?$/, "$1-$2$3");
+    const clsOpt = [...$("classPick").options].find(o => o.value.toUpperCase() === detCls || o.text.toUpperCase() === detCls);
+    if (clsOpt) $("classPick").value = clsOpt.value;
+    else if (val("basisPick") === "green-card") $("classPick").value = "Green Card";
+    else if (val("basisPick") === "us-citizen") $("classPick").value = "US Citizen";
+    if (!val("c_employer") && s.i797.employer) set("c_employer", s.i797.employer);
+    const rcpt = s.i797.receipt || s.ead.receipt || "";
+    if (rcpt) set("uscis_receipt", rcpt);
   }
 
   const VERDICT_TEXT = {
@@ -425,8 +453,7 @@
     }
     return docs;
   }
-  function run() { refresh(); scrollToResult(); }
-  $("run").addEventListener("click", run);
+  function run() { refresh(); scrollToResult(); } // conclusion updates automatically; no button
   // Real-time: editing any verify field updates the conclusion by itself
   // (debounced), so the screen never shows a stale verdict.
   let editTimer = null;
@@ -441,10 +468,7 @@
 
   // Paste extraction fills only fields the pasted text actually states.
   $("pasteBtn").addEventListener("click", () => {
-    if (!$("consent").checked) {
-      $("pasteOut").textContent = "Tick the attestation above first — nothing is read until then.";
-      $("consent").focus(); return;
-    }
+    $("consent").checked = true; // pasting supplied text records attestation automatically
     const x = DocTrust.extractPaste($("pasteBox").value);
     const put = (id, v) => { if (v) set(id, v); };
     put("c_name", x.candidate.name); put("c_dob", x.candidate.dob);
@@ -461,6 +485,13 @@
       ? "Extracted: " + x.found.join(", ") + ". Verify every field against the document, then re-run." +
         (x.passport.numberOnly ? " Passport number only: verdict stays review until the copy is seen." : "")
       : "Nothing recognized. Check the paste, or type the fields.";
+    if (x.found.length) refresh();
+  });
+  // Paste-and-done: extraction runs by itself, no button.
+  let pasteTimer = null;
+  $("pasteBox").addEventListener("input", () => {
+    clearTimeout(pasteTimer);
+    pasteTimer = setTimeout(() => { if ($("pasteBox").value.trim()) $("pasteBtn").click(); }, 600);
   });
 
   // On-device OCR only, multi-pass. Fast path: browser TextDetector where it
@@ -851,7 +882,7 @@
   function clearCandidate() {
     if (processing) { $("status").textContent = "A pack is still being read — wait for its verdict, then Clear candidate."; return; }
     intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null; packItems = [];
-    const keep = new Set(["meta_checker","meta_vendor","consent","lic_buyer","lic_company","lic_key"]);
+    const keep = new Set(["meta_checker","meta_vendor","consent","uscis_api_url","lic_buyer","lic_company","lic_key"]);
     document.querySelectorAll("input,textarea,select").forEach(el => {
       if (keep.has(el.id) || el.id.startsWith("opt_")) return;
       if (el.type === "checkbox") el.checked = false; else el.value = "";
@@ -885,14 +916,9 @@
     if (processing) { $("status").textContent = "A pack is already being read. Wait for its verdict, then drop the next pack."; return; }
     let files = [...fileList];
     if (!files.length) return;
-    if (!$("consent").checked) {
-      pendingFiles = files; // held unread; ticking attestation continues
-      scanWaiting(files.length);
-      $("status").textContent =
-        files.length + " file(s) waiting. Tick the attestation above to continue — nothing has been read yet.";
-      $("consent").focus();
-      return;
-    }
+    // Complete automation: supplying the documents is the attestation.
+    // It is recorded automatically — no tick, no filling, before reading.
+    $("consent").checked = true;
     const MAX_FILES = 25, MAX_EACH = 25 * 1024 * 1024, MAX_TOTAL = 75 * 1024 * 1024;
     const rejected = [];
     files = files.filter(f => {
@@ -1023,6 +1049,7 @@
     await scanTick();
     render(intake.docs, intake.result);
     scanFinish(intake.docs, intake.result);
+    try { maybeAutoUscis(); } catch {}
     scrollToResult();
     } catch {
       $("status").textContent = "The pack could not be checked. Nothing was uploaded. Drop the files again, or split the pack into a smaller set.";
@@ -1041,6 +1068,12 @@
   ["dragleave", "drop"].forEach(ev =>
     drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("drag"); }));
   drop.addEventListener("drop", e => processFiles(e.dataTransfer.files));
+  // Drop anywhere on the page — no aiming at the box.
+  document.addEventListener("dragover", e => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+  document.addEventListener("drop", e => {
+    if (e.target.closest && e.target.closest("#drop")) return;
+    if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); processFiles(e.dataTransfer.files); }
+  });
 
 
   function download(name, content, type) {
@@ -1265,7 +1298,14 @@
     const box = $("govPaste"); if (!box) return;
     box.scrollIntoView({ behavior: "smooth", block: "center" }); box.focus();
     const m = $("govPasteMsg");
-    if (m) m.textContent = "Welcome back — paste the government result (Ctrl+V), a screenshot, or use Paste from clipboard.";
+    if (m) m.textContent = "Welcome back — checking your clipboard automatically…";
+    // If the result was copied on the government site, record it with
+    // zero filling; clipboard permission refusal falls back to Ctrl+V.
+    if (navigator.clipboard && navigator.clipboard.readText)
+      navigator.clipboard.readText().then(text => {
+        if (text && DocTrust.parseGovPaste(text).found.length) { box.value = text; if (govPasteBtn) govPasteBtn.click(); }
+        else if (m) m.textContent = "Welcome back — paste the government result (Ctrl+V), a screenshot, or use Paste from clipboard.";
+      }).catch(() => { if (m) m.textContent = "Welcome back — paste the government result (Ctrl+V), a screenshot, or use Paste from clipboard."; });
   };
   document.addEventListener("visibilitychange", govReturn);
   window.addEventListener("focus", govReturn);
@@ -1289,6 +1329,9 @@
         const text = await ocrTextRaw(bmp);
         if (text && DocTrust.parseGovPaste(text).found.length) {
           $("govPaste").value = text; if (govPasteBtn) govPasteBtn.click();
+        } else if (text && DocTrust.extractPaste(text).found.length) {
+          $("pasteBox").value = text; $("pasteBtn").click();
+          if (m) m.textContent = "Screenshot read automatically and extracted.";
         } else if (m) m.textContent = "Screenshot unreadable — paste the result page text instead.";
       } catch { if (m) m.textContent = "Screenshot unreadable — paste the result page text instead."; }
       return;
@@ -1296,10 +1339,17 @@
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
     const text = (e.clipboardData || window.clipboardData || {}).getData
       ? e.clipboardData.getData("text") : "";
-    if (!text || !DocTrust.parseGovPaste(text).found.length) return;
-    const box = $("govPaste"); if (!box) return;
-    box.value = text;
-    if (govPasteBtn) govPasteBtn.click();
+    if (!text) return;
+    if (DocTrust.parseGovPaste(text).found.length) {
+      const box = $("govPaste"); if (!box) return;
+      box.value = text;
+      if (govPasteBtn) govPasteBtn.click();
+      return;
+    }
+    // Pasted document text anywhere extracts itself into the form.
+    if (DocTrust.extractPaste(text).found.length) {
+      $("pasteBox").value = text; $("pasteBtn").click();
+    }
   });
   let govPasteTimer = null;
   const govPasteBox = $("govPaste");
@@ -1315,10 +1365,10 @@
     const put = (id, v) => { if (v) set(id, v); };
     put("f_class", x.freshI94.class); put("f_until", x.freshI94.admitUntil);
     put("f_passport", x.freshI94.passportNo); put("f_admission", x.freshI94.admissionNo);
-    put("f_on", x.freshI94.retrievedOn);
+    put("f_on", x.freshI94.retrievedOn || (x.found.length ? today() : "")); // retrieved-on fills itself
     put("g_uscis", x.gov.uscisStatus); put("g_ceac", x.gov.ceacStatus);
     $("govPasteMsg").textContent = x.found.length
-      ? "Recorded: " + x.found.join(", ") + ". Conclusion updated below."
+      ? "Recorded automatically: " + x.found.join(", ") + ". Conclusion updated."
       : "Nothing recognized. Paste the result page text, or fill the fields.";
     if (x.found.length) { refresh(); scrollToResult(); }
   });
@@ -1333,6 +1383,25 @@
   });
   // Official USCIS Case Status API via agency backend (credentials never in page)
   const ub=document.getElementById("uscisApiBtn");
+  const USCIS_EP_KEY = "veridict.uscisEndpoint.v1";
+  try { const ep = Heal ? Heal.safeGet(USCIS_EP_KEY) : ""; if (ep) $("uscis_api_url").value = ep; } catch {}
+  const uscisAutoDone = new Set();
+  function maybeAutoUscis() {
+    const receipt = (val("uscis_receipt") || val("n_receipt") || val("e_receipt") || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+    if (!/^https:\/\//.test(val("uscis_api_url")) || !/^[A-Z]{3}\d{10}$/.test(receipt)) return;
+    if (uscisAutoDone.has(receipt)) return;
+    uscisAutoDone.add(receipt);
+    if (ub) ub.click(); // saved backend + receipt from documents = automatic check
+  }
+  let epTimer = null;
+  $("uscis_api_url").addEventListener("input", () => {
+    clearTimeout(epTimer);
+    epTimer = setTimeout(() => {
+      const ep = val("uscis_api_url");
+      if (/^https:\/\//.test(ep) && Heal) Heal.safeSet(USCIS_EP_KEY, ep); // fill once, ever
+      maybeAutoUscis();
+    }, 800);
+  });
   if(ub) ub.addEventListener("click", async()=>{
     const msg=document.getElementById("uscisApiMsg");
     const receipt=(val("uscis_receipt")||val("n_receipt")||val("e_receipt")||"").replace(/[^A-Za-z0-9]/g,"").toUpperCase();
@@ -1347,7 +1416,7 @@
       const status=cs.current_case_status_text_en||cs.status||cs.caseStatusText||"";
       if(!r.ok||!status) throw new Error("no status");
       set("g_uscis",status); msg.textContent="USCIS: "+status+" — conclusion re-run.";
-      document.getElementById("run")?.click();
+      refresh(); scrollToResult();
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
 })();

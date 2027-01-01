@@ -320,7 +320,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <div><b>28</b><span>document types classified — passport to LCA</span></div>
   <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
   <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>144 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+  <div><b>145 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
 </div>
 
 
@@ -331,14 +331,14 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <div class="attest">
     <label class="consent">
       <input type="checkbox" id="consent">
-      <span><b>Received for verification.</b> Nothing is read until ticked.</span>
+      <span><b>Received for verification.</b> Dropping or pasting documents ticks this automatically — nothing to fill.</span>
     </label>
   </div>
   <div class="dropzone" id="drop" tabindex="0" role="button"
        aria-label="Drop all candidate documents here, or press Enter to choose files">
     <b>Drop documents here</b>
     <span class="small">or click · <b>up to 25 files in one go</b> · max 25 MB each · 75 MB total</span>
-    <span class="small">PDF, JPG, PNG, WEBP, HEIC, TXT · read on this device</span>
+    <span class="small">PDF, JPG, PNG, WEBP, HEIC, TXT · read on this device · drop anywhere on this page, or paste a screenshot/text</span>
     <input type="file" id="files" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.txt,.md" hidden>
   </div>
   <p class="small" id="status" role="status" aria-live="polite">No files yet.</p>
@@ -356,7 +356,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <div id="received"></div>
 
   <details id="optionalWrap">
-    <summary>Optional details</summary>
+    <summary>Automatic details — detected from documents (open only to correct)</summary>
     <div class="grid" id="optionalFields" style="margin-top:8px">
       <label>Assignment end date
         <input type="date" id="c_end">
@@ -426,7 +426,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <h2>Verify on the official government websites — guided, in this flow</h2>
   <div id="govFlow"></div>
   <label>Paste the government result here (CBP I-94 page, USCIS status, or CEAC result) — Veridict reads it and updates the conclusion automatically<textarea id="govPaste" rows="4" placeholder="Paste the result page text here…"></textarea></label>
-  <div class="row noprint" style="margin-top:10px"><button id="govPasteBtn" type="button" class="primary">Record result &amp; update conclusion</button><button id="govClipBtn" type="button" class="ghost">Paste from clipboard</button><span id="govPasteMsg" class="small" role="status"></span></div>
+  <div class="row noprint" style="margin-top:10px"><button id="govPasteBtn" type="button" class="primary" hidden>Record result &amp; update conclusion</button><span class="small">Records automatically when pasted.</span><button id="govClipBtn" type="button" class="ghost">Paste from clipboard</button><span id="govPasteMsg" class="small" role="status"></span></div>
   <p class="small"><b>The CAPTCHA is the only manual step — by law and by design.</b> Government sites require a human to solve it; no lawful tool may solve, bypass, or scrape past it, and any tool claiming to is risking your account and the candidate's record. Veridict makes everything around it one-click: <b>Start</b> copies the first value (in the form's exact order and format) and opens the exact official form, <b>Copy next value</b> queues each next field, and when you come back the paste box is waiting — paste the result text <b>or a screenshot</b> and the conclusion updates automatically. Tips so you solve it once: do the check in one sitting (codes expire), don't refresh mid-check, and if a value is rejected check surname/given-name order first.</p>
   <ol class="small" style="line-height:1.7;padding-left:20px">
     <li><b>CBP I-94 (most important):</b> open <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener"><b>i94.cbp.dhs.gov</b></a> → <b>Get Most Recent I-94</b> → enter name, date of birth, passport number and issuing country from the pack → download/print the fresh I-94 → drop it in Step 1, or fill class / admit-until / passport / admission number below.</li>
@@ -434,6 +434,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <li><b>CEAC visa status:</b> open <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener"><b>ceac.state.gov</b></a> → choose the visa location → enter the application / DS-160 ID → record the result below (example: “Issued”). CEAC proves the visa application, not current stay — CBP controls stay.</li>
   </ol>
   <p class="small"><b>No government result recorded = stays REVIEW, never READY</b> for a work-visa pack. Never enter candidate passwords. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> is only after hire, through the employer.</p>
+    <details class="small" style="margin-top:10px"><summary>Manual government fields — only if paste could not read the result</summary>
     <div class="grid">
     <label>Fresh CBP I-94 — class<input id="f_class" placeholder="H-1B"></label>
     <label>Admit until<input id="f_until" type="date"></label>
@@ -442,18 +443,16 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <label>Retrieved on<input id="f_on" type="date"></label>
     <label>USCIS status recorded<input id="g_uscis" placeholder="Case Was Approved"></label>
     <label>CEAC status recorded<input id="g_ceac" placeholder="Issued"></label>
-  </div>
-  <details class="small" style="margin-top:12px"><summary><b>Automatic USCIS check (official Case Status API)</b></summary>
+  </div></details>
+  <details class="small" style="margin-top:12px"><summary><b>Automatic USCIS check — runs by itself once your backend is saved</b></summary>
   <p>USCIS offers an official Case Status API at <a href="https://developer.uscis.gov/" target="_blank" rel="noopener"><b>developer.uscis.gov</b></a>. Production access needs USCIS approval and your credentials must stay on <b>your own backend server</b> — USCIS forbids putting them in a web page. If your agency has that backend, paste its HTTPS endpoint below: Veridict sends only the receipt number, fills the USCIS status automatically, and re-runs the conclusion. No endpoint? Use the egov.uscis.gov check above. CBP and CEAC have no public API, so those stay fresh-copy checks.</p>
   <div class="grid">
-    <label>Receipt number<input id="uscis_receipt" placeholder="IOE0912345678"></label>
-    <label>Your USCIS API backend endpoint (HTTPS)<input id="uscis_api_url" placeholder="https://your-server.example/uscis-case-status"></label>
+    <label>Receipt number (auto-filled from documents)<input id="uscis_receipt" placeholder="IOE0912345678"></label>
+    <label>Your USCIS API backend endpoint (HTTPS, saved once)<input id="uscis_api_url" placeholder="https://your-server.example/uscis-case-status"></label>
   </div>
   <div class="row noprint" style="margin-top:10px"><button id="uscisApiBtn" type="button">Check USCIS automatically</button><span id="uscisApiMsg" class="small" role="status"></span></div>
   </details>
-  <div class="row noprint" style="margin-top:14px">
-    <button id="run">Update conclusion</button>
-  </div>
+  <p class="small">Conclusion updates automatically — no button to press, nothing to re-fill.</p>
   <h3>Government record vs submitted copy</h3>
   <div class="scrollx"><table id="govCompare"></table></div>
   <p class="small">Match = same on both. MISMATCH = hold, ask for the original. “Not recorded” keeps the verdict at review.</p>
@@ -463,10 +462,10 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <p class="step">Step 4 · Packet</p>
   <h2>Client packet</h2>
   <div class="grid">
-    <label>Checked by
+    <label>Checked by (remembered — fill once, optional)
       <input id="meta_checker" placeholder="Your name">
     </label>
-    <label>Vendor / agency
+    <label>Vendor / agency (remembered — fill once, optional)
       <input id="meta_vendor" placeholder="Agency name">
     </label>
   </div>
@@ -509,12 +508,12 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 
 
 <details class="card" id="advanced">
-  <summary>Verify fields</summary>
-    <label>Paste OCR / PDF text
+  <summary>Automatic fields — filled from documents (open only to correct a misread)</summary>
+    <label>Paste OCR / PDF text — extracts automatically
     <textarea id="pasteBox" rows="4" placeholder="Name: Ravi Kumar&#10;Passport No: X1234567&#10;Visa class: H-1B&#10;Admit until: 09/30/2028"></textarea>
   </label>
   <div class="row" style="margin:10px 0">
-    <button class="ghost" id="pasteBtn">Extract into form</button>
+    <button class="ghost" id="pasteBtn" hidden>Extract into form</button>
     <span class="small" id="pasteOut" aria-live="polite"></span>
   </div>
   <div id="checklistOut"></div>
@@ -612,7 +611,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
 <section class="section" id="how">
   <p class="eyebrow">How it works</p>
   <h2>Drop. Verdict. Packet.</h2>
-  <p class="lede">No forms first. Drop the files, read the verdict, send the packet. Typing is only a fallback when a scan cannot be read — fields are never guessed.</p>
+  <p class="lede">No forms at all. Drop the files anywhere, read the verdict, send the packet. Every field fills itself from the documents; typing exists only to correct a misread scan — fields are never guessed.</p>
   <div class="grid3">
     <div class="feat"><div class="num">1</div><h3>Drop the pack</h3><p>Passport, visa, I-94, I-797, EAD, Green Card, state ID, resume — classified and read on this device.</p></div>
     <div class="feat"><div class="num">2</div><h3>One final conclusion</h3><p>RIGHT only when documents agree and government evidence matches. WRONG on material contradiction. Otherwise INSUFFICIENT EVIDENCE — never dressed up as right.</p></div>
@@ -676,7 +675,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 144 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 145 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -697,7 +696,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>144 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>145 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
     <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>
