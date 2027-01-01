@@ -64,6 +64,7 @@ h1{font-size:30px;line-height:1.18;margin:0 0 8px;color:var(--navy)}
 h2{font-size:20px;margin:0 0 10px}
 h3{font-size:15px;margin:18px 0 6px}
 .small{font-size:13px;color:var(--mut)}
+.fineprint{font-size:11px;color:var(--mut);line-height:1.5}
 a{color:var(--navy2)}
 @media(prefers-color-scheme:dark){a{color:#8fc7ff}}
 ul{margin:6px 0;padding-left:20px}
@@ -319,7 +320,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <div><b>28</b><span>document types classified — passport to LCA</span></div>
   <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
   <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>143 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
+  <div><b>144 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
 </div>
 
 
@@ -493,7 +494,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <div class="price"><b>₹4,999</b><span>Single recruiter · one-time · 1 seat</span></div>
     <div class="price"><b>₹9,999</b><span>Team · one-time · up to 5 seats</span></div>
   </div>
-  <p class="small" id="payLine" hidden>Pay by UPI after emailing <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence">elugam.labs@gmail.com</a> with buyer name, company and plan. You get a signed licence key by email. Never send candidate documents. <strong>All sales are final — no refunds.</strong> Try the free check first; by paying you accept this.</p>
+  <p class="small" id="payLine" hidden>Pay by UPI after emailing <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence">elugam.labs@gmail.com</a> with buyer name, company and plan. You get a signed licence key by email. Never send candidate documents. <span class="fineprint">Purchase terms apply.</span></p>
   <div class="grid">
     <label>Licensed buyer name<input id="lic_buyer" autocomplete="name"></label>
     <label>Licensed company<input id="lic_company" autocomplete="organization"></label>
@@ -675,7 +676,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 143 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v3.2.0</b> · rules reviewed <b>2026-12-31</b> · 144 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -696,7 +697,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>143 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>144 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
     <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>
@@ -724,7 +725,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
   <details><summary>Is this AI judging the candidate?</summary><p>No. Veridict uses fixed, inspectable rules on this device. It checks document evidence for submission-readiness; it does not score, rank, or judge the person.</p></details>
   <details><summary>Why are there no customer logos or testimonials?</summary><p>Because Veridict is new and will not invent them. Judge it by what you can verify: the network tab, the packet/audit hash match, the ready contract, and the stated limits.</p></details>
   <details><summary>How do I verify a client packet later?</summary><p>Compare the SHA-256 hash printed on the packet with the packet hash in the audit log kept by the checking company. Matching hashes mean the packet is unchanged since the check. The hash is integrity evidence, not a signature and not proof a document is genuine.</p></details>
-  <details><summary>What does it cost?</summary><p>Single checks and the Markdown packet are free, no account or card. Premium team features (PDF packet, audit log, expiry watchlist, print) are one-time, priced at the premium gate inside the app. No monthly fee. All sales are final — no refunds.</p></details>
+  <details><summary>What does it cost?</summary><p>Single checks and the Markdown packet are free, no account or card. Premium team features (PDF packet, audit log, expiry watchlist, print) are one-time, priced at the premium gate inside the app. No monthly fee. Try the free check first.</p></details>
 </section>
 
 <div class="final-cta">
@@ -782,7 +783,7 @@ h1 .hl{color:var(--gold-d);white-space:nowrap}
     <li>Only options and checker/vendor names persist in this browser; candidate documents and verdicts are not stored. Clear them on a shared device.</li>
     <li>Keep packet, audit log and fresh official copies together only as long as company policy and counsel require; send the masked packet, not full identity documents, when it answers the client.</li>
     <li>Proprietary: © 2026 Aman Elugam, all rights reserved. Free official-site use only; no copy, host, mirror or resale.</li>
-    <li>All premium sales are final — no refunds, except where required by law. Use the free check before paying.</li>
+    <li class="fineprint">Premium purchases are completed on a final basis, subject to applicable law. The free check is available before purchase.</li>
     <li>Support: elugam.labs@gmail.com — never send candidate documents or identifiers. No SLA.</li>
   </ul>
   <button class="ghost noprint" id="termsBtn">Download terms sheet</button>
