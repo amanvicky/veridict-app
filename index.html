@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; frame-src blob:; base-uri 'none'; form-action 'none'">
-<meta name="veridict-version" content="4.1.10">
+<meta name="veridict-version" content="4.1.11">
 <meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
 <meta name="author" content="Aman Elugam">
 <title>Veridict — H-1B, I-94 & candidate document check for US staffing</title>
 <meta name="description" content="Free local check before you rely on them: compare passport, visa, I-94, I-797, EAD, Green Card or US citizen documents and get ready, review or hold. Nothing uploads.">
-<link rel="icon" href="logo.svg?v=4.1.10" type="image/svg+xml">
-<link rel="manifest" href="manifest.webmanifest?v=4.1.10">
+<link rel="icon" href="logo.svg?v=4.1.11" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest?v=4.1.11">
 <meta name="theme-color" content="#0b2440">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Veridict">
@@ -395,41 +395,81 @@ table{min-width:0}
 .state-chip{border-radius:0}
 #step1 .dropzone{border-radius:0}
 @media print{.exec-card{border:1px solid #000}.exec-card dl>div{border-bottom:1px solid #999}}
+
+/* v4.1.11 ledger reset: single calm surface, no box-on-box */
+:root{--bg:#F6F7F9;--card:#fff;--line:#e3e6ea}
+body{background:#F6F7F9}
+@media(prefers-color-scheme:dark){body{background:var(--bg)}}
+.wrap{max-width:880px;padding:0 20px 64px}
+.topbar{background:transparent;color:var(--ink);border-bottom:1px solid var(--line);position:static}
+.topbar-in{max-width:880px;padding:14px 20px;gap:12px}
+.ledger-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;width:100%}
+.ledger-head .wordmark{font-weight:800;letter-spacing:.14em;font-size:15px}
+.ledger-head .meta{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.ledger-head .spacer{flex:1}
+.ledger-head nav{display:flex;gap:14px;font-size:13.5px}
+.ledger-head nav a{color:var(--mut);text-decoration:none}
+.ledger-head nav a:hover{color:var(--ink)}
+#updateReload{padding:5px 12px;font-size:13px;border-radius:6px}
+.card,details.card{background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;padding:28px 0;margin:0;box-shadow:none}
+section.card+section.card{margin-top:0}
+.section{margin:28px 0 0;padding-top:28px;border-top:1px solid var(--line)}
+.grid3,.proof,.split,.fit{display:block}
+.feat,.proof div,.fit div,.faq details,.packet-pv,.preview,.final-cta{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:16px 0;box-shadow:none;color:inherit}
+.feat .num{display:none}
+.final-cta{text-align:left}.final-cta h2{color:inherit}.final-cta p{margin:0 0 14px;color:var(--mut)}
+.preview .pv-verdict,.preview .pv-reason,.preview .pv-counts span{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;color:inherit}
+.attest{background:transparent;border:0;padding:0;margin:0 0 18px}
+#step1 .dropzone{background:#fff;border:1.5px dashed #c3cad3;border-radius:12px;padding:44px 20px}
+@media(prefers-color-scheme:dark){#step1 .dropzone{background:var(--card)}}
+#step1 .dropzone b{font-size:21px;font-weight:650;color:var(--ink)}
+.drop-caption{font-size:13px;color:var(--mut);margin:12px 0 0;text-align:center}
+.sample-link{background:none;border:0;color:var(--teal);font-weight:600;padding:2px 4px;text-decoration:underline;text-underline-offset:3px}
+.sample-link:hover{background:none;color:var(--ink)}
+details.ledger{border-top:1px solid var(--line);padding:6px 0;margin:0}
+details.ledger>summary{font-size:14.5px;font-weight:600;padding:12px 0;color:var(--ink)}
+details.ledger .ledger-body{padding:4px 0 18px}
+.state-strip{display:block;margin:6px 0}
+.state-chip{display:block;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px 0;font-size:14px}
+.gov-step,.gov-pill,.chip,.pill,.counts span,.scan-files span{border-radius:4px;box-shadow:none}
+.gov-step{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:14px 0}
+.gov-step.next{box-shadow:none;border-bottom:2px solid var(--gold)}
+.actions{background:transparent;padding:14px 0}
+.actions button.ghost{color:var(--navy2);border-color:var(--line)}
+@media(prefers-color-scheme:dark){.actions button.ghost{color:#8fc7ff}}
+.simple-verdict,.binary-badge,.verdict,.stage-verdict{border-radius:8px;box-shadow:none}
+.scanpanel{border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;background:transparent;padding:20px 0}
+.sandbox{border:0;padding:10px 0;margin:0}
+.exec-card{border:0}
+.licence{border-top:1px solid var(--line)}
+.price{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:14px 0;background:transparent}
+footer{border-top:1px solid var(--line);padding-top:20px;margin-top:28px;text-align:left}
+@media print{.topbar{display:none!important}.card{border-top:1px solid #999}}
 </style>
 </head>
 <body>
 <a class="skip" href="#drop">Skip to document drop</a>
 
 <header class="topbar">
-  <div class="topbar-in">
-    <img src="logo.svg?v=4.1.10" alt="" width="52" height="52">
-    <div>
-      <div class="brand">Veri<span>dict</span></div>
-      <div class="tagline">Document verification · US staffing</div>
-    </div>
-    <nav class="nav" aria-label="Page">
-      <a href="#how">How it works</a><a href="#checks">What it catches</a><a href="#faq">FAQ</a><a href="#trust">Trust</a><a href="#pricing">Pricing</a>
-      <a class="cta" href="#step1">Drop documents</a>
-    </nav>
+  <div class="topbar-in ledger-head">
+    <span class="wordmark">VERIDICT</span>
+    <span class="meta">v4.1.11 · v67</span>
+    <span class="meta">0 B uploaded · local triage</span>
+    <span class="spacer"></span>
+    <nav aria-label="Page"><a href="#how">How</a><a href="#checks">Checks</a><a href="#faq">FAQ</a><a href="#trust">Trust</a><a href="#pricing">Pricing</a></nav>
+    <button type="button" class="primary" id="updateReload" hidden>Reload v67</button>
   </div>
 </header>
 
 <main class="wrap" id="main">
 
-<section class="hero simple-hero">
-    <h1>Veridict</h1>
-  <p class="telemetry">v4.1.10 · v66 · 0 B out</p>
-      </section>
 
-<div class="update-banner" id="updateBanner" hidden><b>Update ready (v66)</b><span>A newer Veridict shell is waiting.</span><button type="button" class="primary" id="updateReload">Reload</button></div>
-<p class="boundary">Local-only triage · 0 bytes uploaded · license pings only (gxmlrcowdrmdjloyovlv.supabase.co)</p>
-<p class="scope-note">Triage only — not legal adjudication or MRZ/forgery forensics</p>
+
 
 
 
 <section class="card" id="step1">
-  <p class="step">1 · Drop files</p>
-  <h2>Drop the candidate files</h2>
+  <h2>Check a candidate pack</h2>
   <div class="attest">
     <label class="consent">
       <input type="checkbox" id="consent">
@@ -438,21 +478,20 @@ table{min-width:0}
   </div>
   <div class="dropzone" id="drop" tabindex="0" role="button"
        aria-label="Drop all candidate documents here, or press Enter to choose files">
-    <b>Drop Document Pack — tick above, drop files here, process starts itself</b>
+    <b>Drop pack</b>
     <span class="small">or click · <b>up to 25 files in one go</b> · max 25 MB each · 75 MB total</span>
     <span class="small">PDF, JPG, PNG, WEBP, HEIC, TXT · read on this device · drop anywhere on this page, or paste a screenshot/text</span>
     <input type="file" id="files" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.txt,.md" hidden>
   </div>
-  <div class="sandbox" aria-label="Try a tampered pack">
-    <button type="button" class="primary" id="trySampleBtn">Load Sample Pack</button> <span class="small">Synthetic sample packs — fictional person, zero real data, never use a free check. Watch the forensic stage below.</span>
-    <div class="row noprint" style="margin-top:8px">
+  <p class="drop-caption">Local OCR; heartbeats -&gt; gxmlrcowdrmdjloyovlv.supabase.co; triage only · or <button type="button" class="sample-link" id="trySampleBtn">Sample pack</button></p>
+  <details class="ledger" aria-label="Sample packs"><summary>Sample packs — synthetic, fictional person, zero real data, never use a free check</summary><div class="ledger-body"><div class="row noprint">
       <button type="button" class="ghost sandbox-btn" data-pack="clean">Clean H-1B Pack → READY</button>
       <button type="button" class="ghost sandbox-btn" data-pack="altered">Altered I-94 Admit-Until → HOLD</button>
       <button type="button" class="ghost sandbox-btn" data-pack="badmrz">Bad MRZ / Passport-Number-Only → REVIEW</button>
-    </div>
-  </div>
+    </div></div>
+  </details>
   <div class="state-strip" id="intakeStates" aria-label="Intake states"><span class="state-chip">Verified / Matched: awaiting pack</span><span class="state-chip review">UNREADABLE \u2260 PASSED</span></div>
-  <p class="small telemetry" id="seatGraceStrip">7-day offline grace · blocked/revoked/expired never bypass · reset-license subject to reset_count cap</p>
+  <details class="ledger"><summary>Seat &amp; offline lease</summary><div class="ledger-body"><p class="small telemetry" id="seatGraceStrip">7-day offline grace · blocked/revoked/expired never bypass · reset-license subject to reset_count cap</p></div></details>
   <p class="small" id="status" role="status" aria-live="polite">No files yet.</p>
   <p class="small" id="ocrWarn" role="alert"></p>
   <p class="small">First 5 candidate checks are free in full; after that, verification itself locks until premium.</p>
@@ -512,7 +551,7 @@ table{min-width:0}
 
 <section class="card" id="resultCard" hidden>
     <p class="small" id="printLicenceStamp"></p>
-  <p class="step">3 · Real or fake?</p>
+  <h2>Verdict</h2>
   <div class="binary-badge" id="binaryBadge" role="status" aria-live="polite"></div>
   <div class="simple-verdict review" id="simpleVerdict" role="status" aria-live="polite"><b>Waiting for files</b><small>Drop files above — the answer appears here.</small></div>
   <div class="row noprint simple-actions"><button type="button" class="primary" id="simpleReportBtn" disabled>4 · Download report</button><a href="#step3">Government check</a><a href="#detailWrap">Full detail</a></div>
@@ -556,8 +595,7 @@ table{min-width:0}
 
 
 <section class="card" id="step3">
-  <p class="step">Step 3 · Government verification — one flow</p>
-  <h2>Verify on the official government websites — guided, in this flow</h2>
+  <h2>Gate 3 — government verification</h2>
   <div class="gov-tags" id="govTags" aria-label="Government evidence source tags"></div>
   <div id="govFlow"></div>
   <div class="row noprint" style="margin:10px 0"><button id="companionBtn" type="button" class="primary" disabled>Verify on Official Portals</button><span class="small" id="companionTip">Install the Veridict Companion extension (extension/ folder) for one-click portal autofill — or use the guided flow and paste box below, no extension needed.</span></div>
@@ -599,7 +637,7 @@ table{min-width:0}
 </section>
 
 <section class="card" id="packetCard">
-  <p class="step">Step 4 · Packet</p>
+  
   <h2>Submission Readiness Packet</h2>
   <div class="grid">
     <label>Checked by (remembered — fill once, optional)
@@ -625,13 +663,13 @@ table{min-width:0}
     <label class="consent" style="margin-top:8px"><input type="checkbox" id="signoff_confirm"> <span>I confirm this sign-off is mine and the reason above is true. Missing government evidence still blocks READY; this stamp does not change the automated verdict.</span></label>
     <p class="small" id="signoffMsg" aria-live="polite"></p>
   </details>
-  <div class="exec-card" id="execCard" aria-label="Executive packet summary">
+  <details class="ledger" id="execDetails"><summary>clientPacket receipt — buyer, company, fingerprint</summary><div class="ledger-body"><div class="exec-card" id="execCard" aria-label="Executive packet summary">
     <b>Audit slip</b>
     <dl>
       <div><dt>buyer</dt><dd id="execBuyer">Free check</dd></div>
       <div><dt>company</dt><dd id="execCompany">—</dd></div>
       <div><dt>fingerprint</dt><dd id="execFingerprint">—</dd></div>
-      <div><dt>version</dt><dd id="execBuild">v4.1.10 · v66</dd></div>
+      <div><dt>version</dt><dd id="execBuild">v4.1.11 · v67</dd></div>
       <div><dt>generated (UTC)</dt><dd id="execTime">—</dd></div>
       <div><dt>manual override</dt><dd id="execOverride">none</dd></div>
       <div><dt>Gate 1</dt><dd id="execGate1">Pending pack</dd></div>
@@ -640,7 +678,7 @@ table{min-width:0}
     </dl>
     <div class="row noprint"><button type="button" class="ghost" id="execPrintBtn" disabled>Print / PDF</button><button type="button" class="ghost" id="jsonReceiptBtn" disabled>JSON Receipt (PII-safe)</button></div>
     <p class="small">Receipt carries verdict, gates, licence stamp and hashes only — no candidate names or document numbers.</p>
-  </div>
+  </div></div></details>
   <div class="actions noprint">
     <button class="primary" id="packetBtn" disabled>Download Submission Readiness Packet</button>
     <button class="ghost" id="missingBtn" disabled>Copy missing list</button>
@@ -876,7 +914,7 @@ table{min-width:0}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v4.1.10</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v4.1.11</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -889,10 +927,10 @@ table{min-width:0}
     <div class="pp-head"><b>Sample packets</b><span>Made-up examples (Illustrative)</span></div>
     <table>
       <tr><td><b>Case</b></td><td><b>Verdict</b></td><td><b>Fingerprint (first 16)</b></td></tr>
-        <tr><td>Clean H-1B pack</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">fe547a3091114e19…</td></tr>
-        <tr><td>Edited I-94 (submitted 2028 vs fresh CBP 2026)</td><td><b>HOLD</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">33554768b75508e5…</td></tr>
-        <tr><td>Green Card basis</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">d21f4067cc1d48f7…</td></tr>
-        <tr><td>US citizen basis</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">cd1b1d001136b39f…</td></tr>
+        <tr><td>Clean H-1B pack</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">042bb8b035c65acf…</td></tr>
+        <tr><td>Edited I-94 (submitted 2028 vs fresh CBP 2026)</td><td><b>HOLD</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">7118f015c1d502c9…</td></tr>
+        <tr><td>Green Card basis</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">90273c940d0364c2…</td></tr>
+        <tr><td>US citizen basis</td><td><b>READY</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">57961cc334efaa5a…</td></tr>
     </table>
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
@@ -989,11 +1027,11 @@ table{min-width:0}
   <button class="ghost noprint" id="termsBtn">Download terms sheet</button>
 </details>
 
-<footer>Free to use · Local · © 2026 Aman Elugam. All rights reserved · v4.1.10 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
+<footer>Free to use · Local · © 2026 Aman Elugam. All rights reserved · v4.1.11 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
 
 </main>
-<script src="core.js?v=4.1.10"></script>
-<script src="heal.js?v=4.1.10"></script>
-<script src="app.js?v=4.1.10"></script>
+<script src="core.js?v=4.1.11"></script>
+<script src="heal.js?v=4.1.11"></script>
+<script src="app.js?v=4.1.11"></script>
 </body>
 </html>

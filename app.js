@@ -93,7 +93,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.1.10) ----
+  // ---- Online licence activation / heartbeat (v4.1.11) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -2458,7 +2458,7 @@
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.getRegistration().then(reg => {
       if (!reg) return;
-      const show = () => { const b = $("updateBanner"); if (b) b.hidden = false; };
+      const show = () => { const b = $("updateReload"); if (b) b.hidden = false; };
       if (reg.waiting && navigator.serviceWorker.controller) show();
       reg.addEventListener("updatefound", () => {
         const nw = reg.installing; if (!nw) return;
