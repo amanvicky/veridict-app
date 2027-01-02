@@ -209,7 +209,10 @@
       if (!$("meta_checker").value && stored.buyer) $("meta_checker").value = stored.buyer;
       if (!$("meta_vendor").value && stored.company) $("meta_vendor").value = stored.company;
     }
-    await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
+    const v = await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
+    // Already at the free limit on load: pricing shows immediately,
+    // no click needed and no copy contradicting the counter.
+    if (!DocTrust.licenceAllows(v, "unlimitedChecks") && freeState().reached) revealPrice("limit");
   })();
   $("licActivate").addEventListener("click", async () => {
     const key = val("lic_key"), buyer = val("lic_buyer"), company = val("lic_company");
@@ -1419,7 +1422,7 @@
     if (processing) { $("status").textContent = "A pack is already being read. Wait for its verdict, then drop the next pack."; return; }
     let files = [...fileList];
     if (!files.length) return;
-    if (!(await canVerifyNewCandidate())) return; // core locked at free limit
+    if (!sandboxRun && !(await canVerifyNewCandidate())) return; // core locked at free limit; sandbox always runs, never gated, never burns
     // Explicit attestation: a drop never ticks the box. Files are held
     // unread until the recruiter ticks "Received for verification".
     if (!$("consent").checked && !sandboxRun) {
@@ -1499,7 +1502,7 @@
         orientation: isImage ? lastOrientation : 0,
         kind: isImage ? "image" : /\.pdf$/i.test(f.name) ? "pdf" : "text",
         viewUrl: (isImage || /\.pdf$/i.test(f.name)) ? URL.createObjectURL(f) : "",
-        fileFindings: [...inspected.findings, ...pixels] });
+        fileFindings: [...inspected.findings, ...pixels, ...((sandboxOpts && sandboxOpts.fileFindingsByName && sandboxOpts.fileFindingsByName[f.name]) || [])] });
      } catch { failed.push(f.name + " (could not be read)"); }
     }
     if (!items.length) {
@@ -1577,7 +1580,7 @@
     render(intake.docs, intake.result);
     scanFinish(intake.docs, intake.result);
     if (!sandboxRun && DocTrust.freeCheckCountable(intake.classified)) countFreeCheck(); // sandbox never consumes a free check
-    else $("status").textContent += " No fields could be read, so this did not use a free check — drop a clearer scan or paste text.";
+    else if (!sandboxRun) $("status").textContent += " No fields could be read, so this did not use a free check — drop a clearer scan or paste text.";
     // one count per candidate; added documents are free
     try { maybeAutoUscis(); } catch {}
     scrollToResult();
