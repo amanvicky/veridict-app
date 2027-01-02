@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; frame-src blob:; base-uri 'none'; form-action 'none'">
-<meta name="veridict-version" content="4.3.0">
+<meta name="veridict-version" content="4.3.1">
 <meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
 <meta name="author" content="Aman Elugam">
 <title>Veridict — Catch edited I-94s &amp; fake candidate packs before client submission | US IT staffing</title>
 <meta name="description" content="For US IT staffing recruiters: drop a candidate pack, Veridict cross-checks passport, visa, I-94, I-797 and EAD against the fresh government record in your browser and answers LEGIT, FAKE or GOV CHECK PENDING. Nothing uploads. First 5 checks free.">
-<link rel="icon" href="favicon.svg?v=4.3.0" type="image/svg+xml">
-<link rel="icon" href="favicon-32.png?v=4.3.0" sizes="32x32" type="image/png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=4.3.0">
-<link rel="manifest" href="manifest.webmanifest?v=4.3.0">
+<link rel="icon" href="favicon.svg?v=4.3.1" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png?v=4.3.1" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=4.3.1">
+<link rel="manifest" href="manifest.webmanifest?v=4.3.1">
 <meta name="theme-color" content="#0e1620">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Veridict">
@@ -26,7 +26,7 @@
 <meta name="twitter:title" content="Veridict — candidate document check for US staffing">
 <meta name="twitter:description" content="Drop the pack. Get ready, review or hold. Free and local — nothing uploads.">
 <style>
-/* Veridict design system v4.3.0 — instrument ledger. One accent, hairlines, tabular telemetry. */
+/* Veridict design system v4.3.1 — instrument ledger. One accent, hairlines, tabular telemetry. */
 :root{
  --bg:#F6F7F9;--surface:#fff;--ink:#0e1620;--mut:#5b6774;--faint:#8a95a1;
  --line:#e1e6ec;--line2:#cdd5de;--accent:#0b6e63;--accent2:#084f47;--gold:#9a7b14;
@@ -348,7 +348,7 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:22px;color:v
  .region span{max-width:calc(100% - 8px);white-space:normal;line-height:1.3}
  .stage-chip{overflow-wrap:anywhere;text-align:left}}
 
-/* v4.3.0 elevation: job flow dominant, calmer type, touch + focus */
+/* v4.3.1 elevation: job flow dominant, calmer type, touch + focus */
 .skip-link{position:absolute;left:-9999px;top:0;background:var(--ink);color:var(--bg);padding:10px 16px;z-index:200;border-radius:0 0 10px 0}
 .skip-link:focus{left:0}
 button,.btn,.btn-link,summary{min-height:44px}
@@ -377,7 +377,7 @@ details.collapse[open]>summary::after{content:" \2212"}
 dialog#unlockModal{border:1px solid var(--line2);border-radius:16px;background:var(--surface);color:var(--ink);max-width:420px;width:calc(100% - 40px);padding:24px}
 dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 
-/* v4.3.0 marketing: pain, before/after, comparison, use cases */
+/* v4.3.1 marketing: pain, before/after, comparison, use cases */
 .qualifier{font-size:14px;color:var(--mut);margin:14px 0 0}.qualifier b{color:var(--ink)}
 .mkt{margin:64px 0 0}.mkt h2{font-size:29px;letter-spacing:-.02em}
 .compare{border-top:2px solid var(--ink);margin-top:8px}
@@ -393,11 +393,11 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 <body>
 <a class="skip" href="#drop">Skip to document drop</a>
 <header class="topbar"><div class="topbar-in">
-  <span class="brand"><img class="brand-mark" src="logo.svg?v=4.3.0" alt="" width="32" height="32"><span class="wordmark">VERIDICT<i>.</i></span></span>
-  <span class="meta">v4.3.0 · v73</span>
+  <span class="brand"><img class="brand-mark" src="logo.svg?v=4.3.1" alt="" width="32" height="32"><span class="wordmark">VERIDICT<i>.</i></span></span>
+  <span class="meta">v4.3.1 · v74</span>
   <span class="meta">0 B uploaded · local triage</span>
   <nav aria-label="Page"><a href="#how">How</a><a href="#checks">Checks</a><a href="#proofs">Proofs</a><a href="#faq">FAQ</a><a href="#trust">Trust</a></nav>
-  <button type="button" class="primary" id="updateReload" hidden>Reload v73</button>
+  <button type="button" class="primary" id="updateReload" hidden>Reload v74</button>
 </div></header>
 <a class="skip-link" href="#step1">Skip to the checker</a>
 <main class="wrap" id="main">
@@ -617,7 +617,7 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
       <div><dt>buyer</dt><dd id="execBuyer">Free check</dd></div>
       <div><dt>company</dt><dd id="execCompany">—</dd></div>
       <div><dt>fingerprint</dt><dd id="execFingerprint">—</dd></div>
-      <div><dt>version</dt><dd id="execBuild">v4.3.0 · v73</dd></div>
+      <div><dt>version</dt><dd id="execBuild">v4.3.1 · v74</dd></div>
       <div><dt>generated (UTC)</dt><dd id="execTime">—</dd></div>
       <div><dt>manual override</dt><dd id="execOverride">none</dd></div>
       <div><dt>Gate 1</dt><dd id="execGate1">Pending pack</dd></div>
@@ -800,6 +800,19 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
   <div class="cta-repeat"><a class="btn" href="#step1">Drop a pack — first 5 checks free</a><span class="small">Run the synthetic sample first — fictional person, zero real data, never uses a free check</span></div>
 </section>
 
+
+<section class="mkt" id="credentials">
+  <p class="eyebrow">Who built this</p>
+  <h2>Built by one person, from the desk where the problem happens.</h2>
+  <p class="lede">Veridict was built by <b>Aman Elugam</b> (<a href="https://github.com/amanvicky" target="_blank" rel="noopener">github.com/amanvicky</a>) after checking US candidate documents by hand — tab-switching between passport copies, I-94 printouts and government portals, with a client submission waiting. That daily pain is the product spec: drop the pack, get one answer, keep the evidence.</p>
+  <div class="grid3">
+    <div class="feat"><span class="tag">Proof, not claims</span><h3>221 automated tests</h3><p>Run before every release, including false-ready and false-hold cases. Sample evidence packets with SHA-256 fingerprints are published in <a href="#proofs">Proofs</a> — check one yourself.</p></div>
+    <div class="feat"><span class="tag">Architecture</span><h3>Local-only by design</h3><p>OCR and every check run inside your browser tab. No account, no analytics, no third-party scripts, candidate documents never stored. Verify it in your network tab.</p></div>
+    <div class="feat"><span class="tag">Record</span><h3>Versioned, dated, reachable</h3><p>Current build <b>v4.3.1 · cache v74</b> · rules reviewed <b>2026-12-31</b>. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with version, browser and document types — never attach candidate documents.</p></div>
+  </div>
+  <p class="lede">No degrees, certifications, client logos or user counts are claimed here, because none are needed to judge Veridict: run the synthetic sample, watch the network tab, compare the packet hash. The evidence is the credential.</p>
+</section>
+
 <details class="card collapse" id="how"><summary>Drop files → live process → LEGIT / FAKE → report.</summary>
 
   <p class="eyebrow">How it works</p>
@@ -872,7 +885,7 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v4.3.0</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v4.3.1</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026–2027 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 
@@ -1021,10 +1034,10 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 
 
 <dialog id="unlockModal" aria-labelledby="unlockTitle"><h2 id="unlockTitle">Free limit reached</h2><p class="small" id="unlockText">Your free candidate checks are used. Premium unlocks unlimited verification, the PDF packet, audit log, history and exports.</p><div class="row" style="margin-top:14px"><button type="button" class="primary" id="unlockGo">Unlock premium</button><button type="button" class="ghost" id="unlockClose">Not now</button></div></dialog>
-<footer>Free to use · Local · © 2026–2027 Aman Elugam. All rights reserved · v4.3.0 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
+<footer>Free to use · Local · © 2026–2027 Aman Elugam. All rights reserved · v4.3.1 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
 </main>
-<script src="core.js?v=4.3.0"></script>
-<script src="heal.js?v=4.3.0"></script>
-<script src="app.js?v=4.3.0"></script>
+<script src="core.js?v=4.3.1"></script>
+<script src="heal.js?v=4.3.1"></script>
+<script src="app.js?v=4.3.1"></script>
 </body>
 </html>
