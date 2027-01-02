@@ -214,6 +214,17 @@
     // no click needed and no copy contradicting the counter.
     if (!DocTrust.licenceAllows(v, "unlimitedChecks") && freeState().reached) revealPrice("limit");
   })();
+  // bfcache restore / tab return / SW controller change: counter may have
+  // reached the limit elsewhere — pricing and status must not go stale.
+  async function refreshPricingOnReturn() {
+    const v = await verifiedLicence();
+    await renderFreeStatus();
+    if (!DocTrust.licenceAllows(v, "unlimitedChecks") && freeState().reached) revealPrice("limit");
+  }
+  window.addEventListener("pageshow", refreshPricingOnReturn);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshPricingOnReturn();
+  });
   $("licActivate").addEventListener("click", async () => {
     const key = val("lic_key"), buyer = val("lic_buyer"), company = val("lic_company");
     const v = await DocTrust.verifyLicence(key, { buyer, company });

@@ -4522,6 +4522,8 @@
       `Binary verdict: ${(result.binary || binaryVerdict(docs, result, intake)).badge} — ${(result.binary || binaryVerdict(docs, result, intake)).reason}`,
       ...(((result.binary || binaryVerdict(docs, result, intake)).hardBlock)
         ? [(result.binary || binaryVerdict(docs, result, intake)).hardBlock] : []),
+      ...((intake.classified || []).some(x => x.status === "LOW_CONFIDENCE")
+        ? ["Manual review recommended: a card document (driver's licence / EAD) was read with low confidence. Check every field against the document before relying on this packet."] : []),
       `Verdict: ${result.verdict.toUpperCase()} — document verification only, not a legal determination or a decision for you`,
       "Internal gatekeeper check (single operator): candidate consent via call/email before internal submission to manager.",
       `Candidate: ${oneLine((docs.candidate || {}).name) || "—"}`,
