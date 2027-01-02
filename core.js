@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.3";
+  const VERSION = "4.1.4";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -3301,7 +3301,7 @@
         const tok = (lineAfter(/passport\s*number/i).match(/\b[A-Z0-9]{6,12}\b/i) || [])[0] || "";
         if (tok && /\d/.test(tok) && /[A-Z]/i.test(tok)) foilPass = tok.toUpperCase();
       }
-      const allDates = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/g)]
+      const allDates = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}\b/g)]
         .map(m => parseDate(m[0])).filter(Boolean))].sort();
       const recent = allDates.filter(x => x >= "2010-01-01");
       let expiry = firstDateAfter(t, ["expiration date", "visa expiry", "expiry", "expires"]);
@@ -3375,7 +3375,7 @@
           "(" + grab(/\(([A-Z])\)\s*\(\d{1,2}\)/) + ")(" +
           (t.match(/\([A-Z]\)\s*\((\d{1,2})\)/) || [])[1] + ")" : "");
       if (!out.ead.validTo || !out.ead.validFrom) {
-        const ds = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/g)]
+        const ds = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}\b/g)]
           .map(m => parseDate(m[0])).filter(x => x && x >= "2015-01-01"))].sort();
         if (!out.ead.validTo && ds.length) out.ead.validTo = ds[ds.length - 1];
         if (!out.ead.validFrom && ds.length > 1) out.ead.validFrom = ds[ds.length - 2];
@@ -3409,12 +3409,13 @@
           // as the card's long digit/letter-digit token.
           || grab(/\blic\b[^A-Za-z0-9]{0,4}(?:[A-Za-z]{2,10}\s+){0,3}([A-Z]{0,2}\d{7,13})\b/i)
           || grab(/\b([A-Z]{1,2}\d{7,10})\b/)
-          || grab(/\b(\d{9,13})\b/) };
+          || grab(/\b(\d{9,13})\b/)
+          || grab(/\b(\d{8})\b/) };
       // Card OCR often merges the 3/4a/4b labels into the values; when
       // labelled dates miss, order the printed dates: birth earliest,
       // expiry latest, issue in between.
       if (!out.stateId.dob || !out.stateId.expiry) {
-        const ds = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/g)]
+        const ds = [...new Set([...t.matchAll(/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}\b/g)]
           .map(m => parseDate(m[0])).filter(Boolean))].sort();
         if (!out.stateId.dob) out.stateId.dob = ds.find(x => x < "2010-01-01") || "";
         if (!out.stateId.expiry) {
@@ -5334,11 +5335,12 @@
   // Minimal-exposure checkout: copyable UPI ID only when a VPA is configured
   // and verified. Blank (default) = ID hidden, mailto fallback shown. A VPA
   // is never invented or guessed.
-  const UPI_VPA = "";
+  const UPI_VPA = "shop9912@ybl"; // owner-confirmed 2027-01-02
   function upiFallback(vpa) {
     const id = String(vpa == null ? UPI_VPA : vpa).trim();
     const configured = /^[A-Za-z0-9._-]{2,}@[A-Za-z]{2,}$/.test(id);
     return { configured, vpa: configured ? id : "",
+      uri: configured ? "upi://pay?pa=" + id + "&pn=Veridict&am=4999&cu=INR" : "",
       mailto: "mailto:elugam.labs@gmail.com?subject=" +
         encodeURIComponent("Veridict premium licence payment") +
         "&body=" + encodeURIComponent("Buyer name:\nCompany:\nUPI transaction ID:\n") };
@@ -5383,7 +5385,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v57-4.1.3";
+  const CACHE_VERSION = "veridict-v58-4.1.4";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],

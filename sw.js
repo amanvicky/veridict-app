@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
-// Veridict offline cache v4.1.3, self-healing: same-origin app shell only,
+// Veridict offline cache v4.1.4, self-healing: same-origin app shell only,
 // no document data cached. Install never fails on one missing asset, code
 // is network-first with a timeout so a slow/low-end connection falls back
 // to the cached shell instead of hanging, and old caches are purged.
-const CACHE = "veridict-v57-4.1.3";
-const ASSETS = ["./", "index.html", "core.js?v=4.1.3", "heal.js?v=4.1.3",
-  "app.js?v=4.1.3", "logo.svg?v=4.1.3", "manifest.webmanifest?v=4.1.3"];
+const CACHE = "veridict-v58-4.1.4";
+const ASSETS = ["./", "index.html", "core.js?v=4.1.4", "heal.js?v=4.1.4",
+  "app.js?v=4.1.4", "logo.svg?v=4.1.4", "manifest.webmanifest?v=4.1.4"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE)
     .then(c => Promise.allSettled(ASSETS.map(a =>

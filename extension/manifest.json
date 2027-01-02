@@ -12,7 +12,8 @@
     "https://egov.uscis.gov/*",
     "https://ceac.state.gov/*",
     "https://amanvicky.github.io/veridict-app/*",
-    "http://localhost:*/*"
+    "http://localhost:*/*",
+    "http://127.0.0.1:*/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -25,7 +26,8 @@
     {
       "matches": [
         "https://amanvicky.github.io/veridict-app/*",
-        "http://localhost:*/*"
+        "http://localhost:*/*",
+        "http://127.0.0.1:*/*"
       ],
       "js": [
         "content_veridict.js"

@@ -741,6 +741,7 @@
       let g = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
       g = mode === "threshold" ? (g > 165 ? 255 : 0)
         : mode === "invert" ? 255 - g
+        : mode === "gamma" ? 255 * Math.pow(g / 255, 1.8)
         : Math.max(0, Math.min(255, (g - 128) * 1.45 + 128));
       px[k] = px[k + 1] = px[k + 2] = g;
     }
@@ -914,6 +915,19 @@
       if (!enough()) {
         try { await worker.setParameters({ tessedit_pageseg_mode: "6" }); } catch {}
         await pass(() => preprocess(bmp, "adaptive", null, 2400), 45);
+        try { await worker.setParameters({ tessedit_pageseg_mode: "3" }); } catch {}
+      }
+      // Region passes: composite card scans (front + back on one page)
+      // and small-print cards read per-half / MRZ-strip far better than
+      // as one page; gamma darkens mid-grey guilloche backgrounds so
+      // print separates. Budget-guarded like every other pass.
+      if (!enough()) {
+        try { await worker.setParameters({ tessedit_pageseg_mode: "11" }); } catch {}
+        if (!enough()) await pass(() => preprocess(bmp, "contrast", [0, 0, 1, 0.55], 2400), 46);
+        if (!enough()) await pass(() => preprocess(bmp, "contrast", [0, 0.45, 1, 0.55], 2400), 47);
+        if (!enough()) await pass(() => preprocess(bmp, "gamma", null, 2400), 48);
+        try { await worker.setParameters({ tessedit_pageseg_mode: "6" }); } catch {}
+        if (!enough()) await pass(() => preprocess(bmp, "adaptive", [0, 0.7, 1, 0.3], 2400), 49);
         try { await worker.setParameters({ tessedit_pageseg_mode: "3" }); } catch {}
       }
       // Low-DPI retry: small/messenger-compressed images get one extra
@@ -1928,7 +1942,16 @@
         " result recorded from the portal (" + e.data.status + ").";
     }
   });
-  window.postMessage({ marker: "VERIDICT-COMPANION-PING" }, location.origin);
+  const companionPing = () =>
+    window.postMessage({ marker: "VERIDICT-COMPANION-PING" }, location.origin);
+  companionPing();
+  // Content script injects at document_idle, possibly after this runs:
+  // re-ping briefly until the extension answers (then stop).
+  const companionPingTimer = setInterval(() => {
+    if (companionReady) { clearInterval(companionPingTimer); return; }
+    companionPing();
+  }, 700);
+  setTimeout(() => clearInterval(companionPingTimer), 10000);
   if (companionBtn) companionBtn.addEventListener("click", () => {
     if (!companionReady) return;
     if (!$("consent").checked) {
