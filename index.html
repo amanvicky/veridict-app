@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; frame-src blob:; base-uri 'none'; form-action 'none'">
-<meta name="veridict-version" content="4.2.3">
+<meta name="veridict-version" content="4.2.4">
 <meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
 <meta name="author" content="Aman Elugam">
 <title>Veridict — H-1B, I-94 &amp; candidate document check for US staffing</title>
 <meta name="description" content="Drop the pack. Veridict reads candidate documents entirely in your browser, cross-checks them against each other and the fresh government record, and answers ready, review or hold. Nothing uploads.">
-<link rel="icon" href="favicon.svg?v=4.2.3" type="image/svg+xml">
-<link rel="icon" href="favicon-32.png?v=4.2.3" sizes="32x32" type="image/png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=4.2.3">
-<link rel="manifest" href="manifest.webmanifest?v=4.2.3">
+<link rel="icon" href="favicon.svg?v=4.2.4" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png?v=4.2.4" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=4.2.4">
+<link rel="manifest" href="manifest.webmanifest?v=4.2.4">
 <meta name="theme-color" content="#0e1620">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Veridict">
@@ -26,7 +26,7 @@
 <meta name="twitter:title" content="Veridict — candidate document check for US staffing">
 <meta name="twitter:description" content="Drop the pack. Get ready, review or hold. Free and local — nothing uploads.">
 <style>
-/* Veridict design system v4.2.3 — instrument ledger. One accent, hairlines, tabular telemetry. */
+/* Veridict design system v4.2.4 — instrument ledger. One accent, hairlines, tabular telemetry. */
 :root{
  --bg:#F6F7F9;--surface:#fff;--ink:#0e1620;--mut:#5b6774;--faint:#8a95a1;
  --line:#e1e6ec;--line2:#cdd5de;--accent:#0b6e63;--accent2:#084f47;--gold:#9a7b14;
@@ -290,12 +290,6 @@ img,iframe,pre{max-width:100%}
 .exec-card .row{padding:14px 18px}
 .exec-card p{padding:0 18px 14px;margin:0}
 
-/* pricing */
-.price-row[hidden],#payLine[hidden],#priceGateNote[hidden]{display:none!important}
-.price-row{margin:16px 0}
-.price{border:1px solid var(--line2);border-radius:12px;padding:20px;background:var(--bg)}
-.price b{font-size:34px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.price span{display:block;color:var(--mut);font-size:14px;margin-top:2px}
 .seller{border:1px solid var(--line);border-radius:12px;padding:20px 22px;background:var(--bg);margin:20px 0}
 .seller dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin:14px 0 0}
 .seller dt{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--mut);font-family:var(--mono)}
@@ -345,21 +339,16 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:22px;color:v
  .reveal{opacity:1;transform:none}
 }
 
-.pay-grid{display:grid;grid-template-columns:220px 1fr;gap:22px;align-items:start;margin:14px 0}
-.pay-grid img{border:1px solid var(--line);border-radius:12px;background:#fff}
-.pay-caption{font-size:15px}.pay-caption b{font-size:18px}
-.pay-steps{margin:10px 0;padding-left:22px;line-height:1.7}
 .btn-link{display:inline-block;background:var(--accent);color:#fff!important;font-weight:660;text-decoration:none;padding:12px 20px;border-radius:10px}
 .disabled-reason{font-size:13px;color:var(--mut);margin:8px 0 0}
 .stage-legend{font-size:13.5px;line-height:1.6;color:var(--mut);overflow-wrap:anywhere}
-@media(max-width:640px){.pay-grid{grid-template-columns:1fr}.pay-grid img{margin:0 auto}
- section[id],details[id],a[id]{scroll-margin-top:132px}
+@media(max-width:640px){ section[id],details[id],a[id]{scroll-margin-top:132px}
  .stage-doc{height:auto;max-height:72vh;min-height:220px}iframe.stage-doc{height:72vh}
  .stage-viewer{min-height:0}.stage-text{min-height:0;overflow-wrap:anywhere}
  .region span{max-width:calc(100% - 8px);white-space:normal;line-height:1.3}
  .stage-chip{overflow-wrap:anywhere;text-align:left}}
 
-/* v4.2.3 elevation: job flow dominant, calmer type, touch + focus */
+/* v4.2.4 elevation: job flow dominant, calmer type, touch + focus */
 .skip-link{position:absolute;left:-9999px;top:0;background:var(--ink);color:var(--bg);padding:10px 16px;z-index:200;border-radius:0 0 10px 0}
 .skip-link:focus{left:0}
 button,.btn,.btn-link,summary{min-height:44px}
@@ -385,16 +374,18 @@ details.collapse[open]>summary::after{content:" \2212"}
  .exec-card{border:1px solid #000}
  a{color:#000;text-decoration:none}
 }
+dialog#unlockModal{border:1px solid var(--line2);border-radius:16px;background:var(--surface);color:var(--ink);max-width:420px;width:calc(100% - 40px);padding:24px}
+dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 </style>
 </head>
 <body>
 <a class="skip" href="#drop">Skip to document drop</a>
 <header class="topbar"><div class="topbar-in">
-  <span class="brand"><img class="brand-mark" src="logo.svg?v=4.2.3" alt="" width="32" height="32"><span class="wordmark">VERIDICT<i>.</i></span></span>
-  <span class="meta">v4.2.3 · v71</span>
+  <span class="brand"><img class="brand-mark" src="logo.svg?v=4.2.4" alt="" width="32" height="32"><span class="wordmark">VERIDICT<i>.</i></span></span>
+  <span class="meta">v4.2.4 · v72</span>
   <span class="meta">0 B uploaded · local triage</span>
-  <nav aria-label="Page"><a href="#how">How</a><a href="#checks">Checks</a><a href="#proofs">Proofs</a><a href="#faq">FAQ</a><a href="#trust">Trust</a><a href="#pricing">Pricing</a></nav>
-  <button type="button" class="primary" id="updateReload" hidden>Reload v71</button>
+  <nav aria-label="Page"><a href="#how">How</a><a href="#checks">Checks</a><a href="#proofs">Proofs</a><a href="#faq">FAQ</a><a href="#trust">Trust</a></nav>
+  <button type="button" class="primary" id="updateReload" hidden>Reload v72</button>
 </div></header>
 <a class="skip-link" href="#step1">Skip to the checker</a>
 <main class="wrap" id="main">
@@ -409,7 +400,7 @@ details.collapse[open]>summary::after{content:" \2212"}
     <div><b>Fail-closed</b><span>unreadable or unproven never becomes LEGIT. Missing evidence stays unproven.</span></div>
     <div><b>Local-first</b><span>works offline after the first load · rules reviewed 2026-12-31.</span></div>
   </div>
-  <p class="boundary">Privacy boundary: local OCR &amp; checks · only licence heartbeats contact the licence server (details in Pricing) · triage only — not legal adjudication or forgery forensics</p>
+  <p class="boundary">Privacy boundary: local OCR &amp; checks · only licence heartbeats contact the licence server · triage only — not legal adjudication or forgery forensics</p>
 </section>
 <section class="card" id="step1">
   <h2>Check a candidate pack</h2>
@@ -613,7 +604,7 @@ details.collapse[open]>summary::after{content:" \2212"}
       <div><dt>buyer</dt><dd id="execBuyer">Free check</dd></div>
       <div><dt>company</dt><dd id="execCompany">—</dd></div>
       <div><dt>fingerprint</dt><dd id="execFingerprint">—</dd></div>
-      <div><dt>version</dt><dd id="execBuild">v4.2.3 · v71</dd></div>
+      <div><dt>version</dt><dd id="execBuild">v4.2.4 · v72</dd></div>
       <div><dt>generated (UTC)</dt><dd id="execTime">—</dd></div>
       <div><dt>manual override</dt><dd id="execOverride">none</dd></div>
       <div><dt>Gate 1</dt><dd id="execGate1">Pending pack</dd></div>
@@ -658,46 +649,6 @@ details.collapse[open]>summary::after{content:" \2212"}
   <div id="historyOut"></div>
 </section>
 
-<section class="card licence" id="licenceCard"><a id="pricing"></a>
-  <p class="step">Pricing · Premium · one-time</p>
-  <h2>Unlimited verification</h2>
-  <p class="small">Your first 5 candidate checks are free in full — reading, forensics, cross-checks, government evidence, verdict and report. After that, verification itself locks: premium is unlimited candidate checks, plus the PDF Submission Readiness Packet, audit log, expiry watchlist, print packet, batch queue, saved history, expiry alerts and exports. The price stays hidden until you reach the free limit — if you already have, it is shown below. Want it now? Buy directly from this pricing section. One-time payment, no monthly fee. Licence is signed and issued to one named recruiter (single seat). Documents stay on your device; only licence activation/heartbeat contacts the licence server (see below). Need seats for more recruiters? Each recruiter gets their own licence — there is no shared team workspace, history stays on each recruiter's device.</p>
-  <button type="button" class="ghost" id="priceReveal">Buy premium directly</button>
-  <p class="small" id="priceGateNote" hidden></p>
-  <div class="price-row" id="priceRow" hidden>
-    <div class="price"><b>₹4,999</b><span>Single recruiter seat · one-time</span></div>
-  </div>
-  <div class="small" id="payLine" hidden>
-      <div class="pay-grid">
-        <figure style="margin:0"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAASgAAAEoAQAAAADDfFG0AAABeklEQVR42u2awY7DQAhDrf3/f2a1yWA8hKbRqrd6qkiTZk5PBgwJ4smCT/nUf0/hXH/78+7YQJ/84Mn6hlNIsLUB93xiXhuv1NTB6rgOefGJec28oKEM83qrryJ0isy8bvLXeQMpFc5fI6+1GX6ujwMvtRaptFUlc5lXz18ltMj/IgjUvPb8lak9MukHFeZ8P8UjwVV5pPu3vq76QgYllB1VZ16bvtRHSBTS5ZtX58WKWJmLYjOv2X8tNUm/zUbSvDqvfTKx4zOvPR7FdUVFZHkN82r6kiCUVjvg/vGmPtbsK2skVWZeF79a15bpYX8/5a+AxqLkssXTvFp9DKKSSTRpmte1H2pTfCmT1tdlnsN3HXoXqS7zGuY5nIKxN6rH5tXrY1QnxOBEdeLmNfeP5VwBqZrm1eJRyiObRyma5tXyPar9gZov5687Xkz1lb6WoTCvF7xis/x8qWZeQ/4KoE0o0q6a11QfIR9NpFVdCjOvwX/5y0Gf+vipXw6uMwBuVYjtAAAAAElFTkSuQmCC" alt="UPI payment QR code" width="220" height="220" loading="lazy">
-          <figcaption class="small" style="text-align:center;margin-top:8px">Payee: <b>Veridict</b> · Amount: <b>₹4,999</b> one-time</figcaption>
-        </figure>
-        <div class="pay-caption">
-          <p style="margin-top:0"><b>Pay ₹4,999 to Veridict by UPI</b> — scan the QR or use the button. Check the payee name and amount in your UPI app before confirming.</p>
-          <p><a class="btn-link" href="upi://pay?pa=shop9912@ybl&amp;pn=Veridict&amp;am=4999&amp;cu=INR">Pay in UPI app</a></p>
-          <p class="small" id="upiIdRow" hidden>UPI ID: <code id="upiIdText"></code> <button type="button" class="ghost" id="upiIdCopy">Copy UPI ID</button></p>
-          <ol class="pay-steps">
-            <li>Pay ₹4,999 by UPI (QR or button above).</li>
-            <li>Email the UPI transaction ID (UTR) + buyer name + company to <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence%20payment&amp;body=Buyer%20name%3A%0ACompany%3A%0AUPI%20transaction%20ID%3A%0A">elugam.labs@gmail.com</a> — never send candidate documents.</li>
-            <li>Your signed licence key is emailed back usually within 24 hours on working days. Activate it below with the same buyer + company.</li>
-          </ol>
-          <p class="small"><b>Refund:</b> 7-day refund window from payment, subject to applicable law. <b>Changed device?</b> Email from the licensed address and the seat is reset for the new device. <b>Lost the key?</b> Email the UTR + buyer/company and it is re-issued to the licensed buyer.</p>
-          <p class="small" id="qrFallback" hidden>QR image did not load. Use Pay in UPI app above, or email <a href="mailto:elugam.labs@gmail.com?subject=Veridict%20premium%20licence%20payment">elugam.labs@gmail.com</a> for the UPI payment details — never send candidate documents.</p>
-        </div>
-      </div>
-      <p class="fineprint">One named recruiter, single seat. Privacy: candidate documents and OCR never leave this device. Licence activation and periodic heartbeat send only your licence key (stored server-side only as a SHA-256 hash), a random device ID, and the licensed buyer/company names to our licence server (gxmlrcowdrmdjloyovlv.supabase.co), so one key cannot be shared across devices. If the server is unreachable, premium stays active for up to 7 days from the last successful check.</p>
-    </div>
-  <div class="grid">
-    <label>Licensed buyer name<input id="lic_buyer" autocomplete="name"></label>
-    <label>Licensed company<input id="lic_company" autocomplete="organization"></label>
-  </div>
-  <label style="margin-top:10px">Licence key<textarea id="lic_key" rows="3" spellcheck="false" placeholder="VRD1.…"></textarea></label>
-  <div class="row noprint" style="margin-top:12px">
-    <button type="button" class="primary" id="licActivate">Activate licence</button>
-    <button type="button" class="ghost" id="licRemove">Remove licence</button>
-  </div>
-  <p class="small" id="licStatus" aria-live="polite">Free plan active.</p>
-</section>
 
 
 <details class="card" id="advanced">
@@ -873,7 +824,7 @@ details.collapse[open]>summary::after{content:" \2212"}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v4.2.3</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v4.2.4</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026–2027 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 
@@ -928,12 +879,10 @@ details.collapse[open]>summary::after{content:" \2212"}
     <div class="trustrow never"><span class="tag">Never</span><h3>Never bypasses a CAPTCHA</h3><p>Government checks stay human-solved on official portals. No scraping, no candidate passwords, no lawful-looking shortcuts.</p></div>
   </div>
   <div class="seller" aria-label="Seller identity">
-    <b>Who you are buying from</b>
+    <b>Who made Veridict</b>
     <dl>
       <div><dt>Seller</dt><dd>Aman Elugam (amanvicky) — personal project</dd></div>
       <div><dt>Contact</dt><dd><a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a></dd></div>
-      <div><dt>Licence delivery</dt><dd>Usually within 24 hours on working days</dd></div>
-      <div><dt>Refund</dt><dd>7-day refund window from payment</dd></div>
     </dl>
     <p class="small">No customer logos, no testimonials, no invented users. Judge Veridict by what you can verify: the network tab, the sandbox packs, the packet/audit hash match, and the limits above.</p>
   </div>
@@ -942,7 +891,7 @@ details.collapse[open]>summary::after{content:" \2212"}
 <section class="section faq" id="faq">
   <p class="eyebrow">FAQ</p>
   <h2>Straight answers</h2>
-  <details><summary>Do documents upload anywhere?</summary><p>No. Files are read in this browser tab and never sent anywhere. The only network call the app makes is the licence activation/heartbeat described in Pricing — licence key hash, random device ID and licensed names only, never candidate data.</p></details>
+  <details><summary>Do documents upload anywhere?</summary><p>No. Files are read in this browser tab and never sent anywhere. The only network call the app makes is the licence activation/heartbeat — licence key hash, random device ID and licensed names only, never candidate data.</p></details>
   <details><summary>Candidate gave a passport number, no copy. Ready?</summary><p>No — review. A number alone cannot verify name, birth date, or expiry. The chain lists what closes the gap.</p></details>
   <details><summary>Does a flag mean the document is fake?</summary><p>No. Strong traces are flagged <b>!</b> for review. Hold is reserved for material disagreement — barcode vs print, submitted vs fresh government record, expired or denied status.</p></details>
   <details><summary>Green Card and US citizen candidates?</summary><p>Different rules, no visa/I-94 demands. An expired 10-year Green Card or citizen passport is review for evidence strength, not a work-authorization hold.</p></details>
@@ -951,11 +900,10 @@ details.collapse[open]>summary::after{content:" \2212"}
   <details><summary>Is this AI judging the candidate?</summary><p>No. Veridict uses fixed, inspectable rules on this device. It checks document evidence for document verification; it does not score, rank, or judge the person.</p></details>
   <details><summary>Why are there no customer logos or testimonials?</summary><p>Because Veridict is new and will not invent them. Judge it by what you can verify: the network tab, the packet/audit hash match, the ready contract, and the stated limits.</p></details>
   <details><summary>How do I verify a client packet later?</summary><p>Compare the SHA-256 hash printed on the packet with the packet hash in the audit log kept by the checking company. Matching hashes mean the packet is unchanged since the check. The hash is integrity evidence, not a signature and not proof a document is genuine.</p></details>
-  <details><summary>What does it cost?</summary><p>Your first 5 candidate checks are free in full, no account or card — the complete verification and report, not a demo. After that, premium unlocks unlimited verification plus PDF packet, audit log, expiry watchlist, print, batch queue, saved history, expiry alerts and exports, for a one-time payment. Price is shown only when you reach the free limit, or here in Pricing if you buy directly. No monthly fee.</p></details>
-  <details><summary>When do I see the price, and what happens after 5 free checks?</summary><p>Price appears only when you reach the free limit, or in Pricing if you buy directly — never on the landing page. After 5 full free checks, verification locks until a one-time premium licence (no monthly fee) unlocks unlimited checks plus packet, audit, history and exports.</p></details>
+  <details><summary>What happens after the free checks?</summary><p>Your first 5 candidate checks are free in full, no account needed — the complete verification and report, not a demo. After that, verification pauses until premium is activated: unlimited checks plus PDF packet, audit log, expiry watchlist, print, batch queue, saved history, expiry alerts and exports.</p></details>
+  <details><summary>What happens when I reach the free limit?</summary><p>After 5 full free checks, verification locks until premium is activated. Sandbox sample packs keep working and never consume a free check.</p></details>
   <details><summary>What if I am offline, or my licence is blocked?</summary><p>Premium stays active for a 7-day offline grace from the last successful licence heartbeat. A blocked, revoked or expired licence is never bypassed by grace — premium locks with a clear message and a reset route.</p></details>
-  <details><summary>What is the refund and delivery promise?</summary><p>Signed licence keys are emailed usually within 24 hours on working days after payment confirmation. Premium purchases carry a 7-day refund window from payment, subject to applicable law.</p></details>
-</section>
+  </section>
 
 <div class="final-cta">
   <h2>Check the pack before the client does.</h2>
@@ -1012,7 +960,6 @@ details.collapse[open]>summary::after{content:" \2212"}
     <li>Only options, checker/vendor names and your free-check count persist in this browser; candidate documents and verdicts are not stored. Clear them on a shared device.</li>
     <li>Keep packet, audit log and fresh official copies together only as long as company policy and counsel require; send the masked packet, not full identity documents, when it answers the client.</li>
     <li>Proprietary: © 2026–2027 Aman Elugam, all rights reserved. Free official-site use only; no copy, host, mirror or resale.</li>
-    <li class="fineprint">Premium purchases: 7-day refund window from payment, subject to applicable law. The free checks are available before purchase.</li>
     <li>Support: elugam.labs@gmail.com — never send candidate documents or identifiers. No SLA.</li>
   </ul>
   <button class="ghost noprint" id="termsBtn">Download terms sheet</button>
@@ -1020,10 +967,11 @@ details.collapse[open]>summary::after{content:" \2212"}
 
 
 
-<footer>Free to use · Local · © 2026–2027 Aman Elugam. All rights reserved · v4.2.3 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
+<dialog id="unlockModal" aria-labelledby="unlockTitle"><h2 id="unlockTitle">Free limit reached</h2><p class="small" id="unlockText">Your free candidate checks are used. Premium unlocks unlimited verification, the PDF packet, audit log, history and exports.</p><div class="row" style="margin-top:14px"><button type="button" class="primary" id="unlockGo">Unlock premium</button><button type="button" class="ghost" id="unlockClose">Not now</button></div></dialog>
+<footer>Free to use · Local · © 2026–2027 Aman Elugam. All rights reserved · v4.2.4 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
 </main>
-<script src="core.js?v=4.2.3"></script>
-<script src="heal.js?v=4.2.3"></script>
-<script src="app.js?v=4.2.3"></script>
+<script src="core.js?v=4.2.4"></script>
+<script src="heal.js?v=4.2.4"></script>
+<script src="app.js?v=4.2.4"></script>
 </body>
 </html>

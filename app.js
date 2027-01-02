@@ -98,7 +98,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.2.3) ----
+  // ---- Online licence activation / heartbeat (v4.2.4) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -206,7 +206,8 @@
   }
   async function renderLicenceStatus() {
     const v = await verifiedLicence();
-    $("licStatus").textContent = v.ok
+    const licEl = $("licStatus"); if (!licEl) return v;
+    licEl.textContent = v.ok
       ? `Premium active — ${v.plan} plan, ${v.seats} seat(s), licensed to ${v.payload.buyer} (${v.payload.company}). ` +
         DocTrust.licenceOnlineDecision(onlineLicence.status, onlineLicence.error, onlineLicence).label
       : v.reason + " Premium features are locked.";
@@ -222,29 +223,23 @@
         fingerprint: stored ? await licenceFingerprint(stored.key) : "" } : null };
     return v;
   }
-  // Price stays hidden during free use. It appears only when a premium
-  // limit is reached, or when the user opens Pricing to buy directly.
-  function revealPrice(reason) {
-    const row = $("priceRow"), pay = $("payLine"), btn = $("priceReveal"), note = $("priceGateNote");
-    if (row) row.hidden = false;
-    if (pay) pay.hidden = false;
-    if (btn) btn.hidden = true;
-    if (note) {
-      note.hidden = false;
-      note.textContent = reason === "limit"
-        ? "You have reached the free-check limit. Premium pricing:"
-        : reason === "feature" ? "This is a premium feature. Premium pricing:"
-        : "Direct purchase — premium pricing:";
-    }
+  // Front page carries no checkout: at the free limit (or a premium
+  // feature) an unlock modal links to the separate pricing page.
+  function showUnlock(reason) {
+    const dlg = $("unlockModal"); if (!dlg) return;
+    const t = $("unlockText");
+    if (t) t.textContent = reason === "feature"
+      ? "This is a premium feature. Premium unlocks unlimited verification, the PDF packet, audit log, history and exports."
+      : "Your free candidate checks are used. Premium unlocks unlimited verification, the PDF packet, audit log, history and exports.";
+    if (!dlg.open) { try { dlg.showModal(); } catch { dlg.setAttribute("open", ""); } }
   }
-  if ($("priceReveal")) $("priceReveal").addEventListener("click", () => revealPrice("direct"));
+  if ($("unlockGo")) $("unlockGo").addEventListener("click", () => { location.href = "pricing.html"; });
+  if ($("unlockClose")) $("unlockClose").addEventListener("click", () => { const d = $("unlockModal"); if (d) d.close(); });
   async function requirePremium(feature) {
     const v = await verifiedLicence(); // fresh signature check on every use
     if (DocTrust.licenceAllows(v, feature)) return true;
-    revealPrice("feature"); // premium feature — only now show price
+    showUnlock("feature");
     await renderLicenceStatus();
-    $("licenceCard").scrollIntoView({ block: "center" });
-    $("lic_key").focus();
     return false;
   }
   // ---- Free limit: first checks free in full, then core locks ----
@@ -280,12 +275,11 @@
     if (DocTrust.licenceAllows(v, "unlimitedChecks")) return true;
     const s = freeState();
     if (!s.reached) return true;
-    revealPrice("limit");
+    showUnlock("limit");
     await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
     $("status").textContent = s.tampered
-      ? "Verification locked: the free-check record was edited. Activate a valid premium licence below to continue."
-      : "Free limit reached (" + s.limit + " candidate checks). Premium unlocks unlimited verification — pricing is shown below.";
-    $("licenceCard").scrollIntoView({ block: "center" });
+      ? "Verification locked: the free-check record was edited. Activate a valid premium licence to continue."
+      : "Free limit reached (" + s.limit + " candidate checks). Premium unlocks unlimited verification.";
     return false;
   }
   async function countFreeCheck() {
@@ -299,72 +293,30 @@
   }
   (async () => {
     const stored = storedLicence();
-    if (stored) {
+    if (stored && $("lic_buyer")) {
       $("lic_buyer").value = stored.buyer || "";
       $("lic_company").value = stored.company || "";
       $("lic_key").value = stored.key || "";
-      // Licensed names fill checker/vendor by themselves — type once, ever.
+    }
+    if (stored) { // Licensed names fill checker/vendor — type once, ever
       if (!$("meta_checker").value && stored.buyer) $("meta_checker").value = stored.buyer;
       if (!$("meta_vendor").value && stored.company) $("meta_vendor").value = stored.company;
     }
     if (stored) await checkLicenceOnline(stored, true);
-    const v = await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
-    // Already at the free limit on load: pricing shows immediately,
-    // no click needed and no copy contradicting the counter.
-    if (!DocTrust.licenceAllows(v, "unlimitedChecks") && freeState().reached) revealPrice("limit");
+    await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
   })();
-  // bfcache restore / tab return / SW controller change: counter may have
-  // reached the limit elsewhere — pricing and status must not go stale.
-  async function refreshPricingOnReturn() {
+  // bfcache restore / tab return: counter may have reached the limit
+  // elsewhere — status must not go stale.
+  async function refreshOnReturn() {
     const stored = storedLicence();
     if (stored) { await checkLicenceOnline(stored, false);
       await renderLicenceStatus(); }
-    const v = await verifiedLicence();
     await renderFreeStatus();
-    if (!DocTrust.licenceAllows(v, "unlimitedChecks") && freeState().reached) revealPrice("limit");
   }
-  window.addEventListener("pageshow", refreshPricingOnReturn);
+  window.addEventListener("pageshow", refreshOnReturn);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") refreshPricingOnReturn();
+    if (document.visibilityState === "visible") refreshOnReturn();
   });
-  $("licActivate").addEventListener("click", async () => {
-    const key = val("lic_key"), buyer = val("lic_buyer"), company = val("lic_company");
-    const v = await DocTrust.verifyLicence(key, { buyer, company });
-    if (!v.ok) { $("licStatus").textContent = v.reason; return; }
-    const online = await checkLicenceOnline({ key, buyer, company }, true);
-    if (!DocTrust.licenceOnlineDecision(online.status, online.error).allow) {
-      sessionLicence = null;
-      if (Heal) Heal.safeRemove(LICENCE_KEY);
-      $("licStatus").textContent =
-        DocTrust.licenceOnlineDecision(online.status, online.error).label;
-      await renderFreeStatus(); renderHistory(); return;
-    }
-    sessionLicence = { key, buyer, company };
-    const how = Heal ? Heal.safeSet(LICENCE_KEY, JSON.stringify(sessionLicence)) : "session";
-    if (how !== "saved")
-      $("licStatus").textContent = "Licence verified for this session. Browser storage is full or blocked, so paste the key again next visit.";
-    await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
-  });
-  // Paste-and-done licence: activation runs by itself once key + names
-  // are present; checker/vendor names pre-fill buyer/company.
-  let licTimer = null;
-  for (const id of ["lic_key", "lic_buyer", "lic_company"])
-    $(id).addEventListener("input", () => {
-      if (!$("lic_buyer").value && $("meta_checker").value) $("lic_buyer").value = $("meta_checker").value;
-      if (!$("lic_company").value && $("meta_vendor").value) $("lic_company").value = $("meta_vendor").value;
-      clearTimeout(licTimer);
-      licTimer = setTimeout(() => {
-        if (/^VRD1\./.test(val("lic_key")) && val("lic_buyer") && val("lic_company"))
-          $("licActivate").click();
-      }, 700);
-    });
-  $("licRemove").addEventListener("click", async () => {
-    sessionLicence = null; onlineLicence = { status: "pending", key: "" };
-    if (Heal) Heal.safeRemove(LICENCE_KEY);
-    $("lic_key").value = "";
-    await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
-  });
-
   let fileFindings = [];
   let intake = null;      // last drop: classified files + missing list
   let connectingDocs = {}; // connecting docs from the drop (I-129/LCA/I-140/...), kept across re-runs
@@ -2430,24 +2382,6 @@
     const s = $("status");
     if (s) s.textContent = "Browser storage is blocked (private mode or full): settings, licence and free-check count work for this session only and reset when the tab closes. Verification itself is unaffected.";
   }
-  // QR failure fallback (public unlock): data-URI QR, mailto fallback.
-  (() => { // Copyable UPI ID only when a verified VPA is configured.
-    const fb = DocTrust.upiFallback(), row = $("upiIdRow");
-    if (row && fb.configured) {
-      row.hidden = false;
-      const code = $("upiIdText"); if (code) code.textContent = fb.vpa;
-      const btn = $("upiIdCopy");
-      if (btn) btn.addEventListener("click", () => {
-        if (navigator.clipboard) navigator.clipboard.writeText(fb.vpa).catch(() => {});
-        btn.textContent = "Copied";
-      });
-    }
-  })();
-  (() => { const img = document.querySelector('img[alt="UPI payment QR code"]');
-    const fb = $("qrFallback"); if (!img || !fb) return;
-    const show = () => { fb.hidden = false; };
-    img.addEventListener("error", show);
-    if (img.complete && img.naturalWidth === 0) show(); })();
   const trySample = $("trySampleBtn");
   if (trySample) trySample.addEventListener("click", () => {
     const b = document.querySelector('.sandbox-btn[data-pack="clean"]'); if (b) b.click(); });
@@ -2565,7 +2499,7 @@
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
 
-  // v4.2.3 trust UI: restrained reveal-on-scroll + verdict stamp.
+  // v4.2.4 trust UI: restrained reveal-on-scroll + verdict stamp.
   try {
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const els = document.querySelectorAll(".reveal");
