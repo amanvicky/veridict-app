@@ -7,7 +7,7 @@
 // of a dead page, and updates never reload away a loaded candidate pack.
 (function () {
   "use strict";
-  const VERSION = "4.2.4";
+  const VERSION = "4.3.0";
   const memory = new Map(); // fallback when storage is blocked/full
   let storageOk = null;
 
