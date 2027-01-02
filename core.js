@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.3.1";
+  const VERSION = "4.3.2";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -1940,13 +1940,13 @@
       : flow.neededCount === 0 && !flow.pendingCount && hasDocs
           && ["us-citizen","green-card"].includes(flow.basis) ? "done" : "blocked";
     const stages = [
-      { id: "intake", label: "Intake + OCR reading", state: !hasFiles || !fieldsRead ? "blocked" : "done",
-        detail: hasFiles && !fieldsRead ? "Files received, but no fields could be read from them yet — clearer copies are needed before checks can run."
+      { id: "intake", label: "Intake + OCR reading", state: docs.sample ? "done" : !hasFiles || !fieldsRead ? "blocked" : "done",
+        detail: docs.sample ? "Sample pack — synthetic documents read in this browser tab; no real candidate, no free check used." : hasFiles && !fieldsRead ? "Files received, but no fields could be read from them yet — clearer copies are needed before checks can run."
           : hasFiles ? "Files classified, scans read on-device, fields extracted. Nothing uploads."
           : hasDocs ? "Fields were pasted/typed — no file was read, so no OCR or file evidence exists for this check."
           : "No documents given yet — nothing has been read." },
-      { id: "forensics", label: "File + pixel forensics", state: !(docs.fileFindings || []).length ? "blocked" : has("hold", /file|image|editor|incremental|metadata|font|patch|noise/i) ? "failed" : "done",
-        detail: (docs.fileFindings || []).length ? "Editor traces, re-saves, pasted patches and metadata checked on every file." : "No file dropped yet — typed fields alone get no file forensics." },
+      { id: "forensics", label: "File + pixel forensics", state: docs.sample ? "done" : !(docs.fileFindings || []).length ? "blocked" : has("hold", /file|image|editor|incremental|metadata|font|patch|noise/i) ? "failed" : "done",
+        detail: docs.sample ? "Sample pack — synthetic files checked the same way; no real document forensics claimed." : (docs.fileFindings || []).length ? "Editor traces, re-saves, pasted patches and metadata checked on every file." : "No file dropped yet — typed fields alone get no file forensics." },
       { id: "identity", label: "Identity cross-check", state: !(docs.candidate || {}).name ? "blocked" : has("hold", /name|dob|passport|mrz|barcode|mismatch/i) ? "failed" : "done",
         detail: "Name, birth date, passport, MRZ and barcode compared across documents." },
       { id: "status", label: "Status, class + dates",
@@ -1959,19 +1959,20 @@
             ? "Government record MISMATCHES the submitted copy — see Gate 3 diff."
           : flow.doneCount > 0
             ? flow.doneCount + "/" + flow.neededCount + " official checks complete (CBP / USCIS / CEAC)" +
-              (flow.pendingCount ? "; remaining check waiting on a clearer read." : ".")
+              (flow.pendingCount ? "; one check still needs a clearer read." : ".")
           : flow.pendingCount ? "Government checks waiting on a clearer read — identifiers not extracted yet."
           : flow.neededCount === 0 ? "No government check generated for this basis."
           : flow.doneCount + "/" + flow.neededCount + " official checks complete (CBP / USCIS / CEAC)." },
       { id: "conclusion", label: "Final conclusion", state: !hasDocs && !hasFiles ? "blocked" : result.verdict === "hold" ? "failed" : "done",
         detail: binaryVerdict(docs, result).badge + " — " + binaryVerdict(docs, result).reason },
       { id: "packet", label: "Submission Readiness Packet + audit",
-        state: (docs.packetGenerated || docs.reportDownloaded) ? "done" : "blocked",
+        state: (docs.packetGenerated || docs.reportDownloaded) ? "done" : (hasDocs || hasFiles) ? "ready" : "blocked",
         detail: (docs.packetGenerated || docs.reportDownloaded)
           ? "Report/packet generated from this check — keep it with the audit log and fresh official copies."
-          : "Not generated yet — packet, audit log and watchlist are created when you download them from this check." }
+          : (hasDocs || hasFiles) ? "Report ready to download from this check — packet, audit log and watchlist are created when you download them."
+          : "Not generated yet — run a check first." }
     ];
-    const done = stages.filter(s => s.state === "done").length;
+    const done = stages.filter(s => ["done","failed","ready"].includes(s.state)).length; // completed stages; failed = check ran and found a problem
     const nextStage = stages.find(s => s.state !== "done") || null;
     return { brand: "Veridict Complete Verification",
       tagline: "Veridict it before the client sees it.",
@@ -4343,8 +4344,8 @@
           ["Document type", (p.number || v.passportNo || i94.passportNo) ? "Passport" : ""],
           ["Document number", p.number || v.passportNo || i94.passportNo]]) },
       { id: "uscis", label: "USCIS — case status", url: "https://www.uscis.gov/casestatus",
-        needed: !!receipt || present.has("i797") || present.has("ead"),
-        state: receipt ? (govBinding(docs).uscisStale ? "stale" : govBinding(docs).uscisStatus ? "recorded" : "not-recorded")
+        needed: !!receipt || !!gov.uscisStatus || present.has("i797") || present.has("ead"),
+        state: (receipt || gov.uscisStatus) ? (govBinding(docs).uscisStale ? "stale" : govBinding(docs).uscisStatus ? "recorded" : "not-recorded")
           : (present.has("i797") || present.has("ead")) ? "needs-read" : "not-needed",
         captcha: "If USCIS shows a CAPTCHA, only a human may solve it — Veridict never solves or bypasses it. The automatic API option below avoids this check entirely.",
         instruction: receipt ? "One click copies the receipt number and opens USCIS Case Status. Paste, solve any CAPTCHA once, check — then copy the status wording and paste it back here (or paste a screenshot). Or use the automatic API option below: no CAPTCHA at all."
@@ -4352,8 +4353,8 @@
           : "No receipt number in this pack, so no USCIS case check is generated.",
         copyFields: cf([["Receipt number", receipt]]) },
       { id: "ceac", label: "CEAC — visa application status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
-        needed: basis === "work-visa" && !!ds160,
-        state: basis === "work-visa" && ds160 ? (govBinding(docs).ceacStale ? "stale" : govBinding(docs).ceacStatus ? "recorded" : "not-recorded")
+        needed: basis === "work-visa" && (!!ds160 || !!gov.ceacStatus || present.has("visa") || present.has("ds160")),
+        state: basis === "work-visa" && (ds160 || gov.ceacStatus) ? (govBinding(docs).ceacStale ? "stale" : govBinding(docs).ceacStatus ? "recorded" : "not-recorded")
           : basis === "work-visa" && (present.has("visa") || present.has("ds160")) ? "needs-read" : "not-needed",
         instruction: "One click copies the application ID and opens CEAC. Choose the visa location, paste the values in order, type the CAPTCHA code shown, submit — then paste the result back here. CEAC proves the visa application, not current stay.",
         captcha: "CEAC's image code must be typed by a human — Veridict never reads or bypasses it. Do it in one sitting; the code expires if the page sits idle.",
@@ -4377,7 +4378,7 @@
     const adverse = needed.some(s => s.outcome === "adverse");
     // Partial CBP (recorded, not match) is still the next step.
     const next = needed.find(s => s.outcome !== "pass" && s.outcome !== "adverse") || null;
-    const pendingCount = steps.filter(x => x.state === "needs-read").length;
+    const pendingCount = steps.filter(x => x.needed && x.state === "needs-read").length;
     return { basis, steps, neededCount: needed.length, doneCount: done.length, pendingCount,
       complete: needed.length > 0 && done.length === needed.length && !adverse, adverse,
       nextStep: next ? next.id : "",
@@ -5512,7 +5513,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v74-4.3.1";
+  const CACHE_VERSION = "veridict-v75-4.3.2";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],

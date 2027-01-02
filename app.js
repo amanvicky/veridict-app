@@ -98,7 +98,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.3.1) ----
+  // ---- Online licence activation / heartbeat (v4.3.2) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -255,7 +255,18 @@
   async function renderFreeStatus() {
     const el = $("freeStatus"); if (!el) return;
     const v = await verifiedLicence();
-    if (DocTrust.licenceAllows(v, "unlimitedChecks")) {
+    const premium = DocTrust.licenceAllows(v, "unlimitedChecks");
+    const srb = $("simpleReportBtn");
+    if (srb) srb.textContent = premium ? "4 · Download report" : "4 · Download report (free)";
+    const pb = $("packetBtn");
+    if (pb) pb.textContent = settings.pdfPacket && !premium
+      ? "Unlock full packet (PDF)" : settings.pdfPacket
+      ? "Download client packet (.pdf)" : "Download client packet (.md)";
+    const hh = $("historyHint");
+    if (hh) hh.textContent = premium
+      ? "Premium active — history, alerts and exports are unlocked."
+      : "Premium history and exports unlock with a licence; Save also needs a finished check, exports need saved history or alerts.";
+    if (premium) {
       el.textContent = "Premium active — unlimited candidate checks.";
       return;
     }
@@ -330,6 +341,7 @@
   function collect() {
     return {
       ...connectingDocs,
+      sample: sandboxActive,
       recruiterAttested: $("consent").checked || sandboxActive, consent: $("consent").checked || sandboxActive,
       packetGenerated: packetEpoch === candidateEpoch,
       meta: { checker: val("meta_checker"), vendor: val("meta_vendor"),
@@ -1369,7 +1381,7 @@
     panel.classList.toggle("running", scan.running);
     for (const c of ["finished-ok", "finished-bad", "finished-wait"])
       panel.classList.toggle(c, !scan.running && scan.finishKind === c.slice(9));
-    const doneCount = SCAN_STAGES.filter(([id]) => (scan.stages[id] || {}).state === "done").length;
+    const doneCount = SCAN_STAGES.filter(([id]) => ["done","failed","ready"].includes((scan.stages[id] || {}).state)).length;
     scan.percent = Math.round(doneCount / SCAN_STAGES.length * 100);
     if ($("scanCount")) $("scanCount").textContent = doneCount + " of " + SCAN_STAGES.length + " stages";
     if ($("scanLive")) $("scanLive").textContent = scan.running ? "Live" : "Finished";
@@ -1389,7 +1401,7 @@
     $("scanSteps").innerHTML = SCAN_STAGES.map(([id, label, hint], i) => {
       const st = scan.stages[id] || {};
       const state = st.state || "waiting";
-      const mark = state === "done" ? "✓" : state === "failed" ? "✕" : state === "blocked" ? "!" : String(i + 1);
+      const mark = state === "done" || state === "ready" ? "✓" : state === "failed" ? "✕" : state === "blocked" ? "!" : String(i + 1);
       return `<li class="${state}"><span class="dot">${mark}</span><span><b>${esc(label)}</b>` +
         `<small>${esc(st.detail || hint)}</small></span></li>`;
     }).join("");
@@ -1426,7 +1438,7 @@
     try { cv = DocTrust.completeVerification(docs, result); } catch {}
     if (cv) for (const s of cv.stages)
       scan.stages[s.id] = { state: s.state, detail: s.detail };
-    if (!(scan.files || []).length && scan.stages.intake)
+    if (!sandboxActive && !(scan.files || []).length && scan.stages.intake)
       scan.stages.intake = { state: "blocked", detail: "No file dropped — fields were pasted/typed, so nothing was received or read as a file." };
     scan.running = false;
     scan.currentFile = (scan.files || []).length;
@@ -1438,7 +1450,7 @@
     const label = scan.stamp;
     emitStage("verdict-lock", "Verdict lock \u00b7 " + label);
     scan.now = "Verification sequence finished — " + label + " (" +
-      SCAN_STAGES.filter(([id]) => (scan.stages[id] || {}).state === "done").length +
+      SCAN_STAGES.filter(([id]) => ["done","failed","ready"].includes((scan.stages[id] || {}).state)).length +
       " of " + SCAN_STAGES.length + " stages done).";
     scan.yours = cv ? ("Your part next: " + cv.nextAction) : "";
     renderScan();
@@ -1468,7 +1480,7 @@
     // passport/receipt values for the previous candidate.
     for (const id of ["received","verdict","simpleVerdict","summaryOut","completeOut","orderOut","detailTabsOut",
       "genuinenessOut","fetchOut","bgOut","missingOut","alternativesOut","chainOut","chainGraphOut",
-      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg","stageOut","diagOut","govTags","pullTray","signoffMsg","binaryBadge"]) { const el = $(id); if (el) el.innerHTML = ""; }
+      "govCompare","govPasteMsg","pasteOut","shareStatus","uscisApiMsg","stageOut","diagOut","govTags","pullTray","signoffMsg","binaryBadge","govFlow","completeOut","execOverride"]) { const el = $(id); if (el) el.innerHTML = ""; }
     document.querySelectorAll("canvas").forEach(c => { try { c.width = 0; c.height = 0; } catch {} });
     if ($("lic_key")) $("lic_key").value = ""; // key never stays on a shared screen
     govCopyValues = []; for (const k of Object.keys(govQueue)) delete govQueue[k];
@@ -1478,6 +1490,8 @@
     $("resultCard").hidden = true;
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn","simpleReportBtn"]) { const el = $(id); if (el) el.disabled = true; }
     $("packetHint").textContent = "Run a check first. Packet carries the verdict, evidence, and a SHA-256 hash.";
+    for (const [id, txt] of [["execGate1","Pending pack"],["execGate2","Pending pack"],["execGate3","GOV CHECK PENDING"],["execTime","—"],["simpleReportReason","Report unlocks after a check runs."]]) { const el = $(id); if (el) el.textContent = txt; }
+    renderFreeStatus();
     $("status").textContent = "Candidate cleared from this page. Checker, vendor and options were kept.";
     scanReset();
     $("step1").scrollIntoView({ block: "start" });
@@ -2499,7 +2513,7 @@
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
 
-  // v4.3.1 trust UI: restrained reveal-on-scroll + verdict stamp.
+  // v4.3.2 trust UI: restrained reveal-on-scroll + verdict stamp.
   try {
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const els = document.querySelectorAll(".reveal");
