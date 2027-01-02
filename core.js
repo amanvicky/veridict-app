@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.2";
+  const VERSION = "4.1.3";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -3310,7 +3310,8 @@
       if (!issue && recent.length > 1) issue = recent[recent.length - 2];
       if (issue && expiry && issue >= expiry) issue = "";
       const dobLine = lineAfter(/birth\s*date/i);
-      const dob = (dobLine.match(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/) || [])[0];
+      const dob = (dobLine.match(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/) || [])[0]
+        || (t.match(/birth\s*date\s*[:\-]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})/i) || [])[1];
       out.visa = { name, class: bareCls, passportNo: foilPass, expiry, issueDate: issue,
         dob: dob ? parseDate(dob) : "" };
       if (out.visa.dob && !out.candidate.dob) out.candidate.dob = out.visa.dob;
@@ -3361,7 +3362,10 @@
       }
       found(out.i797.receipt && "receipt"); found(out.i797.validTo && "valid to");
     } else if (type === "ead") {
-      out.ead = { name, category: base.ead.category || normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i)),
+      out.ead = { name, category: base.ead.category || normalizeCategory(grab(/category\s*[:\-]?\s*(\(?[A-Z]\)?\s*\(?\d{1,2}\)?(?:\s*\([A-Z]\)|[A-Z](?![A-Za-z]))?)/i))
+        || normalizeCategory((() => { const m = t.match(/category[^A-Za-z0-9]{0,6}\(?\s*([A-Z])\s*\)?\s*\(?\s*(\d{1,2})\s*\)?/i)
+            || t.match(/category[^\n]{0,24}?\(\s*([A-Z])\s*\)\s*\(\s*(\d{1,2})\s*\)/i);
+            return m ? "(" + m[1] + ")(" + m[2] + ")" : ""; })()),
         validFrom: firstDateAfter(t, ["valid from", "card valid from"]),
         validTo: firstDateAfter(t, ["card expires", "valid to", "expires", "expiry"]),
         cardNo: grab(/(?:card\s*(?:no\.?|number|#))\s*[:\-]?\s*([A-Z0-9-]{8,16})/i),
@@ -3376,15 +3380,36 @@
         if (!out.ead.validTo && ds.length) out.ead.validTo = ds[ds.length - 1];
         if (!out.ead.validFrom && ds.length > 1) out.ead.validFrom = ds[ds.length - 2];
       }
+      // Composite EAD scans (front + back / approval letter on one page)
+      // read the receipt token and TD1 card MRZ even when the small
+      // front-of-card labels garble; both are real fields on the pack.
+      out.ead.receipt = base.i797.receipt || (grab(/\b([A-Z]{3}\d{10})\b/) || "").toUpperCase();
+      const mrzLines = t.toUpperCase().split(/\r?\n/).map(x => x.replace(/\s+/g, ""))
+        .filter(x => x.length >= 24 && x.length <= 36 && /^[A-Z0-9<]+$/.test(x));
+      out.ead.mrz = mrzLines.filter(x => x.includes("<<")).length >= 2
+        ? mrzLines.slice(0, 3).join("\n") : "";
       found(out.ead.category && "category"); found(out.ead.validTo && "card expiry");
+      found(out.ead.validFrom && "card valid from"); found(out.ead.cardNo && "card number");
+      found(out.ead.aNumber && "A-number"); found(out.ead.receipt && "receipt");
+      found(out.ead.mrz && "card MRZ (back)");
     } else if (type === "stateId") {
       // AAMVA-style card OCR: "1 SURNAME 2 GIVEN NAMES 3 DOB .. 4b EXP .. 4d LIC# .."
-      const sur = grab(/\b1\s+([A-Z][A-Z' -]{1,40}?)\s+2\s+/), giv = grab(/\b2\s+([A-Z][A-Z' -]{1,40}?)\s+3\s+(?:DOB|D\.O\.B)/i);
+      const cleanCardName = v => { const x = String(v || "").replace(/\s+/g, " ").trim();
+        return x && !/driver|licen[cs]e|state|identification|department|motor|vehicle/i.test(x)
+          && /[A-Za-z]{2}/.test(x) ? x : ""; };
+      const sur = cleanCardName(grab(/\b1\s+([A-Za-z][A-Za-z' -]{1,40}?)\s+2\s+/)),
+        giv = cleanCardName(grab(/\b2\s+([A-Za-z][A-Za-z' -]{1,40}?)\s+3\s+(?:DOB|D\.O\.B)/i));
       out.stateId = { name: (giv && sur ? giv + " " + sur : name).replace(/\s+/g, " ").trim(),
         dob: firstDateAfter(t, ["3 dob", "dob", "date of birth"]),
         expiry: firstDateAfter(t, ["4b exp", "exp", "expires", "expiration"]),
         issueDate: firstDateAfter(t, ["4a iss", "iss", "issue date", "issued"]),
-        number: grab(/(?:lic#?|license\s*(?:no\.?|number)|id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i) };
+        number: grab(/(?:lic#?|license\s*(?:no\.?|number)|id\s*(?:no\.?|number))\s*[:\-]?\s*([A-Z0-9-]{6,20})/i)
+          // OCR merges the LIC label into the header line; the number
+          // token then sits a few words after the label, or stands alone
+          // as the card's long digit/letter-digit token.
+          || grab(/\blic\b[^A-Za-z0-9]{0,4}(?:[A-Za-z]{2,10}\s+){0,3}([A-Z]{0,2}\d{7,13})\b/i)
+          || grab(/\b([A-Z]{1,2}\d{7,10})\b/)
+          || grab(/\b(\d{9,13})\b/) };
       // Card OCR often merges the 3/4a/4b labels into the values; when
       // labelled dates miss, order the printed dates: birth earliest,
       // expiry latest, issue in between.
@@ -3412,7 +3437,8 @@
         found("barcode payload");
       }
       if (out.stateId.name && !out.candidate.name) out.candidate.name = out.stateId.name;
-      found(out.stateId.name && "state ID name"); found(out.stateId.dob && "state ID DOB"); found(out.stateId.expiry && "state ID expiry");
+      found(out.stateId.name && "state ID name"); found(out.stateId.dob && "state ID DOB");
+      found(out.stateId.expiry && "state ID expiry"); found(out.stateId.number && "state ID number");
     } else if (type === "greenCard") {
       const { sur, giv } = surnameGiven(t);
       out.greenCard = {
@@ -5107,19 +5133,67 @@
     }
     return out;
   }
+  // Outlined-text PDFs (CBP I-94 printouts saved via some browsers):
+  // every glyph is a filled vector path, there is no text layer, and
+  // the only embedded images are a header strip and icons — image-only
+  // OCR read 0 fields. Detect that shape so the app can rasterize the
+  // page paths to a canvas and OCR the rendering instead.
+  function pdfMediaBox(bytes) {
+    const s = Array.from(bytes || [], b => String.fromCharCode(b)).join("");
+    const m = s.match(/\/(?:MediaBox|CropBox)\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/);
+    if (!m) return { width: 612, height: 792 };
+    const width = Math.abs(+m[3] - +m[1]), height = Math.abs(+m[4] - +m[2]);
+    return width > 50 && height > 50 ? { width, height } : { width: 612, height: 792 };
+  }
+  // True when inflated content streams carry glyph-outline path work
+  // (hundreds of fill ops) rather than a scanned page image.
+  function pdfVectorWorth(contentTexts) {
+    let fills = 0, curves = 0;
+    for (const t of contentTexts || []) {
+      fills += (String(t).match(/(?:^|\s)f\*?(?:\s|$)/g) || []).length;
+      curves += (String(t).match(/(?:^|\s)c(?:\s|$)/g) || []).length;
+    }
+    return fills >= 80 && curves >= 200;
+  }
+  // Tokenize one content stream into [operator, numericArgs, nameArg]
+  // rows for the path/colour/state operators the rasterizer draws.
+  // Text-showing and image operators are reported so callers can skip.
+  function pdfPathOps(text) {
+    const rows = [], stack = [];
+    const tokens = String(text || "").match(/\/[A-Za-z0-9]+|-?\d*\.?\d+|[A-Za-z*'"]+|\[[^\]]*\]|\([^)]*\)/g) || [];
+    for (const tok of tokens) {
+      if (/^-?\d*\.?\d+$/.test(tok)) { stack.push(+tok); continue; }
+      if (tok[0] === "/") { stack.push(tok); continue; }
+      if (tok[0] === "[" || tok[0] === "(") { stack.push(tok); continue; }
+      rows.push([tok, stack.splice(0)]);
+    }
+    return rows;
+  }
   // Stop OCR passes once fields are actually read — a card with every
   // field in 400 chars must not run seven passes chasing 1200 chars
   // (the real-time stall on genuine packs).
+  // Fields a clean read of each document should yield. OCR passes keep
+  // running (budget-guarded) until the target is met: stopping at a
+  // char count left real driver licences at 2 fields and visa foils at
+  // 3, because the first pass already read 450+ chars of card furniture.
+  const OCR_FIELD_TARGETS = { passport: 4, passportCard: 4, visa: 5, i94: 6,
+    freshI94: 6, i797: 2, ead: 3, stateId: 4, greenCard: 4 };
   function ocrEnough(text, type, mode) {
     const chars = String(text || "").replace(/\s/g, "").length;
     // Anchor-aware: gibberish from a rotated page can exceed the char
     // threshold with zero document anchors — that must never stop OCR
     // passes or block the rotation fallback (v4.1.2 blocker fix).
-    if (chars >= (mode === "standard" ? 450 : 650) && anchorScore(text) > 0) return true;
     if (type && type !== "unknown") {
-      try { return extractDocumentFields(type, text || "").found.length >= 3; } catch { return false; }
+      let fields = 0;
+      try { fields = extractDocumentFields(type, text || "").found.length; } catch { return false; }
+      const target = OCR_FIELD_TARGETS[type] || 3;
+      if (fields >= target) return true;
+      // One field short with plenty of anchored text: further passes of
+      // the same image rarely add it; do not burn the whole budget.
+      return fields >= target - 1 && chars >= (mode === "standard" ? 650 : 900)
+        && anchorScore(text) > 0;
     }
-    return false;
+    return chars >= (mode === "standard" ? 450 : 650) && anchorScore(text) > 0;
   }
   // A free check is spent only when verification actually read fields.
   // An unreadable scan (OCR failed / no fields) must not burn one.
@@ -5309,7 +5383,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v56-4.1.2";
+  const CACHE_VERSION = "veridict-v57-4.1.3";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
@@ -5620,13 +5694,86 @@
         files: [F("email.txt",
           "Candidate email: my passport number is L898902C3. MRZ: P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<< L898902C30UTO7408122F3204153ZE184226B<<<<<16 (check digit altered in this synthetic sample)")] }];
   }
+// ---- Veridict Companion extension bridge (zero-copy portal bridge) ----
+  // Pure logic only: payload schema, origin lock, runId, TTL, result
+  // parsing/merging. The extension moves data tab-to-tab inside the
+  // browser (chrome.storage.session, RAM-only); nothing is uploaded.
+  const COMPANION_TTL_MS = 10 * 60 * 1000;
+  const COMPANION_PORTALS = {
+    cbp: { label: "CBP I-94", url: "https://i94.cbp.dhs.gov/",
+      fields: ["surname", "givenName", "dob", "passportNumber", "country"] },
+    uscis: { label: "USCIS Case Status", url: "https://egov.uscis.gov/casestatus/",
+      fields: ["receiptNumber"] },
+    ceac: { label: "CEAC Visa Status",
+      url: "https://ceac.state.gov/ceacstattracker/status.aspx",
+      fields: ["caseNumber", "location"] } };
+  function companionOriginOk(origin) {
+    const o = String(origin || "");
+    return o === "https://amanvicky.github.io" ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+  }
+  // Minimal per-portal payload: whitelist only, never the whole pack.
+  function companionPayload(docs, portal, runId, nowMs) {
+    const spec = COMPANION_PORTALS[portal];
+    if (!spec || !runId) return null;
+    const packet = govAutofillPacket(docs, portal) || { fields: {} };
+    const src = { ...packet.fields };
+    if (portal === "cbp" && src.documentNumber) src.passportNumber = src.documentNumber;
+    if (portal === "ceac" && src.applicationId) src.caseNumber = src.applicationId;
+    const fields = {};
+    for (const k of spec.fields) if (src[k]) fields[k] = String(src[k]);
+    if (!Object.keys(fields).length) return null;
+    const issued = Number(nowMs) || Date.now();
+    return { marker: "VERIDICT-COMPANION-V1", runId: String(runId), portal,
+      url: spec.url, fields, issuedAt: issued, expiresAt: issued + COMPANION_TTL_MS };
+  }
+  function companionSessionValid(entry, nowMs) {
+    return !!(entry && entry.marker === "VERIDICT-COMPANION-V1" && entry.runId &&
+      COMPANION_PORTALS[entry.portal] && entry.fields &&
+      Number(entry.expiresAt) > (Number(nowMs) || Date.now()));
+  }
+  // Result callback gate: exact one-time runId + known portal, else reject.
+  function companionResultCheck(expectedRunId, msg) {
+    return !!(expectedRunId && msg && msg.marker === "VERIDICT-COMPANION-RESULT" &&
+      msg.runId === expectedRunId && COMPANION_PORTALS[msg.portal] &&
+      msg.extractedFields && typeof msg.extractedFields === "object");
+  }
+  // Parse an official result page's text into a callback result. Status is
+  // VERIFIED only when the page actually states a result; MISMATCH is
+  // decided against the submitted copy after merging (govPortalStates),
+  // never guessed from the page alone.
+  function parsePortalResult(portal, text, checkedAtUtc) {
+    if (!COMPANION_PORTALS[portal]) return null;
+    const x = parseGovPaste(text);
+    const extractedFields = portal === "cbp" ? { ...x.freshI94 }
+      : portal === "uscis" ? (x.gov.uscisStatus ? { uscisStatus: x.gov.uscisStatus } : {})
+      : (x.gov.ceacStatus ? { ceacStatus: x.gov.ceacStatus } : {});
+    const found = Object.keys(extractedFields).length > 0;
+    return { marker: "VERIDICT-COMPANION-RESULT", portal,
+      status: found ? "VERIFIED" : "GOV CHECK PENDING", extractedFields,
+      checkedAtUtc: checkedAtUtc || new Date().toISOString() };
+  }
+  // Merge a validated callback into docs (new object; input untouched) so
+  // one refresh() renders badge+reason+tags+compare atomically.
+  function companionMerge(docs, result) {
+    const d = { ...(docs || {}), freshI94: { ...((docs || {}).freshI94 || {}) },
+      gov: { ...((docs || {}).gov || {}) } };
+    const f = (result && result.extractedFields) || {};
+    if (result && result.portal === "cbp")
+      for (const k of ["name", "dob", "class", "admitUntil", "passportNo", "admissionNo", "retrievedOn"])
+        if (f[k]) d.freshI94[k] = f[k];
+    if (f.uscisStatus) d.gov.uscisStatus = f.uscisStatus;
+    if (f.ceacStatus) d.gov.ceacStatus = f.ceacStatus;
+    return d;
+  }
   const api = { parseMRZ, parseCardMRZ, findCardMRZ, checkDigit, inspectBytes, check, verdict, conclusion, bgOfficer, parseDate, extractPaste,
     extractDocumentFields, classifyDocument, parseBarcode, analyzeImagePixels, normalizeCategory, missingDocuments, intakePack, mismatchTable,
     redactText, clientPacket, report, checklistFor, CHECKLISTS, extractBytesText, mask, norm,
     hashString, sha256Hex, normalizeOcrText, auditLog, missingRequest,
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
-    CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback };
+
+CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

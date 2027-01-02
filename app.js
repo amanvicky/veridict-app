@@ -665,11 +665,11 @@
       return blocks.map(b => b.rawValue).join("\n");
     } catch { return ""; }
   }
-  function preprocess(bmp, mode, region) {
+  function preprocess(bmp, mode, region, target) {
     const sx = region ? region[0] * bmp.width : 0, sy = region ? region[1] * bmp.height : 0;
     const sw = region ? region[2] * bmp.width : bmp.width;
     const sh = region ? region[3] * bmp.height : bmp.height;
-    const scale = Math.min(2.5, Math.max(1, 1600 / Math.max(sw, sh)));
+    const scale = Math.min(3.5, Math.max(1, (target || 1600) / Math.max(sw, sh)));
     const w = Math.round(sw * scale), h = Math.round(sh * scale);
     const canvas = document.createElement("canvas");
     canvas.width = w; canvas.height = h;
@@ -785,7 +785,7 @@
   }
   // Crop to the non-white content box (a card photographed on a page reads
   // far better cropped + upscaled than as a full page).
-  function contentCrop(bmp) {
+  function contentCrop(bmp, target) {
     try {
       const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
       const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
@@ -805,7 +805,7 @@
       const rx = Math.max(0, x0 / w - pad), ry = Math.max(0, y0 / h - pad);
       const rw = Math.min(1 - rx, (x1 - x0) / w + pad * 2), rh = Math.min(1 - ry, (y1 - y0) / h + pad * 2);
       if (rw > 0.97 && rh > 0.97) return null; // already fills the frame
-      return preprocess(bmp, "contrast", [rx, ry, rw, rh]);
+      return preprocess(bmp, "contrast", [rx, ry, rw, rh], target);
     } catch { return null; }
   }
   async function recognizeTimed(worker, src, ms) {
@@ -898,6 +898,23 @@
       if (settings.ocrMode !== "standard") {
         if (!enough()) await pass(() => preprocess(bmp, "glare"), 4);
         if (!enough()) await pass(() => preprocess(bmp, "threshold"), 5);
+      }
+      // Sparse-text pass: card layouts (EAD/DL/visa foil) scatter small
+      // label/value blocks that page-segmentation mode 3 merges into
+      // furniture. PSM 11 + a 2400px upscale reads those blocks; this
+      // was the difference between 0 and several fields on real cards.
+      if (!enough()) {
+        try { await worker.setParameters({ tessedit_pageseg_mode: "11" }); } catch {}
+        await pass(() => contentCrop(bmp, 2400) || preprocess(bmp, "contrast", null, 2400), 44);
+        try { await worker.setParameters({ tessedit_pageseg_mode: "3" }); } catch {}
+      }
+      // Adaptive-binarized uniform-block pass: composite card scans
+      // (front + back on one page, guilloche backgrounds) read their
+      // anchors/receipt/MRZ here when contrast passes garble them.
+      if (!enough()) {
+        try { await worker.setParameters({ tessedit_pageseg_mode: "6" }); } catch {}
+        await pass(() => preprocess(bmp, "adaptive", null, 2400), 45);
+        try { await worker.setParameters({ tessedit_pageseg_mode: "3" }); } catch {}
       }
       // Low-DPI retry: small/messenger-compressed images get one extra
       // adaptive-binarized pass (local-mean threshold) before scoring.
@@ -1023,6 +1040,98 @@
     c.getContext("2d").drawImage(full, 0, 0, cw, ch);
     return c;
   }
+
+  // Outlined-text PDF rasterizer: CBP I-94 printouts saved through some
+  // browsers carry every glyph as a filled vector path — no text layer,
+  // only a header-strip image. Image-only OCR read 0 fields on those.
+  // Inflate the content streams, replay path/colour operators onto a
+  // canvas at OCR scale, and let the normal OCR pipeline read it.
+  async function pdfVectorCanvas(bytes) {
+    const texts = [];
+    const s = Array.from(bytes, b => String.fromCharCode(b)).join("");
+    let idx = 0;
+    while (texts.length < 24) {
+      const at = s.indexOf("stream", idx); if (at < 0) break;
+      let start = at + 6;
+      if (s[start] === "\r") start++;
+      if (s[start] === "\n") start++;
+      const end = s.indexOf("endstream", start); if (end < 0) break;
+      idx = end + 9;
+      let stop = end;
+      while (stop > start && (bytes[stop - 1] === 10 || bytes[stop - 1] === 13)) stop--;
+      const inflated = await inflatePdf(bytes.subarray(start, stop));
+      if (!inflated || inflated.length < 200) continue;
+      let ascii = 0;
+      for (let i = 0; i < inflated.length; i += 7)
+        if (inflated[i] === 9 || inflated[i] === 10 || inflated[i] === 13 ||
+            (inflated[i] >= 32 && inflated[i] < 127)) ascii++;
+      if (ascii / Math.ceil(inflated.length / 7) < 0.92) continue; // image data
+      texts.push(new TextDecoder("latin1").decode(inflated));
+    }
+    if (!DocTrust.pdfVectorWorth(texts)) return null;
+    const box = DocTrust.pdfMediaBox(bytes);
+    const scale = Math.min(3, 1700 / Math.max(box.width, box.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(box.width * scale);
+    canvas.height = Math.round(box.height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // CTM as [a b c d e f]; canvas point = scale * flipY(page) * CTM * p.
+    const mul = (m, n) => [m[0]*n[0] + m[2]*n[1], m[1]*n[0] + m[3]*n[1],
+      m[0]*n[2] + m[2]*n[3], m[1]*n[2] + m[3]*n[3],
+      m[0]*n[4] + m[2]*n[5] + m[4], m[1]*n[4] + m[3]*n[5] + m[5]];
+    let ctm = [1, 0, 0, 1, 0, 0], fill = "#000000", stroke = "#000000";
+    const stack = [];
+    let path = new Path2D(), cur = null;
+    const pt = (x, y) => [scale * (ctm[0]*x + ctm[2]*y + ctm[4]),
+      scale * (box.height - (ctm[1]*x + ctm[3]*y + ctm[5]))];
+    const rgb = (r, g, b) => "rgb(" + [r, g, b].map(v =>
+      Math.max(0, Math.min(255, Math.round(v * 255)))).join(",") + ")";
+    let drawn = 0;
+    for (const text of texts) {
+      for (const [op, args] of DocTrust.pdfPathOps(text)) {
+        const a = args.filter(v => typeof v === "number");
+        if (op === "q") stack.push([ctm, fill, stroke]);
+        else if (op === "Q") { const v = stack.pop(); if (v) [ctm, fill, stroke] = v; }
+        else if (op === "cm" && a.length >= 6) ctm = mul(ctm, a.slice(0, 6));
+        else if (op === "rg" && a.length >= 3) fill = rgb(a[0], a[1], a[2]);
+        else if (op === "RG" && a.length >= 3) stroke = rgb(a[0], a[1], a[2]);
+        else if (op === "g" && a.length >= 1) fill = rgb(a[0], a[0], a[0]);
+        else if (op === "G" && a.length >= 1) stroke = rgb(a[0], a[0], a[0]);
+        else if (op === "k" && a.length >= 4)
+          fill = rgb(1 - Math.min(1, a[0] + a[3]), 1 - Math.min(1, a[1] + a[3]),
+            1 - Math.min(1, a[2] + a[3]));
+        else if (op === "m" && a.length >= 2) { cur = pt(a[0], a[1]); path.moveTo(cur[0], cur[1]); }
+        else if (op === "l" && a.length >= 2) { cur = pt(a[0], a[1]); path.lineTo(cur[0], cur[1]); }
+        else if (op === "c" && a.length >= 6) {
+          const p1 = pt(a[0], a[1]), p2 = pt(a[2], a[3]), p3 = pt(a[4], a[5]);
+          path.bezierCurveTo(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]); cur = p3;
+        } else if (op === "v" && a.length >= 4 && cur) {
+          const p2 = pt(a[0], a[1]), p3 = pt(a[2], a[3]);
+          path.bezierCurveTo(cur[0], cur[1], p2[0], p2[1], p3[0], p3[1]); cur = p3;
+        } else if (op === "y" && a.length >= 4) {
+          const p1 = pt(a[0], a[1]), p3 = pt(a[2], a[3]);
+          path.bezierCurveTo(p1[0], p1[1], p3[0], p3[1], p3[0], p3[1]); cur = p3;
+        } else if (op === "h") path.closePath();
+        else if (op === "re" && a.length >= 4) {
+          const p1 = pt(a[0], a[1]), p2 = pt(a[0] + a[2], a[1] + a[3]);
+          path.rect(Math.min(p1[0], p2[0]), Math.min(p1[1], p2[1]),
+            Math.abs(p2[0] - p1[0]), Math.abs(p2[1] - p1[1]));
+        } else if (op === "f" || op === "f*" || op === "B" || op === "B*" || op === "b" || op === "b*") {
+          ctx.fillStyle = fill;
+          ctx.fill(path, op.includes("*") ? "evenodd" : "nonzero");
+          if (op[0] === "B" || op[0] === "b") { ctx.strokeStyle = stroke; ctx.stroke(path); }
+          path = new Path2D(); drawn++;
+        } else if (op === "S" || op === "s") {
+          ctx.strokeStyle = stroke; ctx.lineWidth = Math.max(1, scale * 0.75);
+          ctx.stroke(path); path = new Path2D(); drawn++;
+        } else if (op === "n") path = new Path2D();
+        // W/W* clip and Do/Tj text/image ops: glyph outlines carry the
+        // text; clips only bound header art, safe to ignore for OCR.
+      }
+    }
+    return drawn >= 80 ? canvas : null;
+  }
   async function pdfImageText(bytes, hintType) {
     const images = DocTrust.pdfImageXObjects(bytes);
     const texts = [];
@@ -1044,6 +1153,21 @@
         if (DocTrust.ocrEnough(texts.join("\n"), hintType, settings.ocrMode)
             && texts.join(" ").length > 500) break;
       } catch { /* undecodable page image; try next */ }
+    }
+    // Outlined-text page (no usable page image, or image OCR found no
+    // document anchors): rasterize the vector glyph paths and OCR the
+    // rendering. Only replaces image text when it reads anchors the
+    // image pass missed.
+    if (DocTrust.anchorScore(texts.join("\n")) === 0) {
+      try {
+        const page = await pdfVectorCanvas(bytes);
+        if (page) {
+          const vt = await ocrText(page, hintType,
+            Math.max(5000, fileDeadline - Date.now()));
+          if (vt && DocTrust.anchorScore(vt) > DocTrust.anchorScore(texts.join("\n")))
+            return vt;
+        }
+      } catch { /* vector replay is best-effort; image text stands */ }
     }
     if (texts.length || images.length) return texts.join("\n");
     // Fallback only when no XObject page was found — re-OCR-ing the same
@@ -1771,6 +1895,62 @@
       govTimer = setTimeout(() => { if (lastDocs) refresh(); else renderGovFlow(collect()); }, 450);
     });
   }
+  // Veridict Companion bridge: origin-locked postMessage to the local
+  // extension. Button stays disabled until the extension answers PING;
+  // manual paste/screenshot below always works without it.
+  const companionRuns = {};
+  let companionReady = false;
+  const companionBtn = $("companionBtn");
+  window.addEventListener("message", e => {
+    if (e.source !== window || e.origin !== location.origin || !e.data) return;
+    if (e.data.marker === "VERIDICT-COMPANION-PONG") {
+      companionReady = true;
+      if (companionBtn) companionBtn.disabled = false;
+      const tip = $("companionTip");
+      if (tip) tip.textContent = "Companion connected: opens the official portal autofilled. You solve the CAPTCHA and click Submit; the result returns here automatically.";
+      return;
+    }
+    if (e.data.marker === "VERIDICT-COMPANION-RESULT") {
+      const runId = Object.keys(companionRuns).find(id =>
+        DocTrust.companionResultCheck(id, e.data));
+      if (!runId) return; // wrong/expired run token: ignore
+      delete companionRuns[runId];
+      const f = e.data.extractedFields || {};
+      const put = (id, v) => { if (v) set(id, v); };
+      put("f_name", f.name); put("f_dob", f.dob); put("f_class", f.class);
+      put("f_until", f.admitUntil); put("f_passport", f.passportNo);
+      put("f_admission", f.admissionNo);
+      put("f_on", f.retrievedOn || today());
+      put("g_uscis", f.uscisStatus); put("g_ceac", f.ceacStatus);
+      refresh(); // one atomic render: badge+reason+tags+compare together
+      const m = $("govPasteMsg");
+      if (m) m.textContent = "Official " + e.data.portal.toUpperCase() +
+        " result recorded from the portal (" + e.data.status + ").";
+    }
+  });
+  window.postMessage({ marker: "VERIDICT-COMPANION-PING" }, location.origin);
+  if (companionBtn) companionBtn.addEventListener("click", () => {
+    if (!companionReady) return;
+    if (!$("consent").checked) {
+      const m = $("govPasteMsg");
+      if (m) m.textContent = "Tick \u201cReceived for verification\u201d first — portal fields are not sent until you tick.";
+      return;
+    }
+    const docs = collect();
+    let started = 0;
+    for (const portal of Object.keys(DocTrust.COMPANION_PORTALS)) {
+      const runId = (crypto.randomUUID ? crypto.randomUUID()
+        : Date.now() + "-" + Math.random().toString(36).slice(2));
+      const payload = DocTrust.companionPayload(docs, portal, runId, Date.now());
+      if (!payload) continue;
+      companionRuns[runId] = portal; started++;
+      window.postMessage({ marker: "VERIDICT-COMPANION-START", payload }, location.origin);
+    }
+    const m = $("govPasteMsg");
+    if (m) m.textContent = started
+      ? "Official portal tab opening autofilled — solve the CAPTCHA and click Submit there."
+      : "No portal fields extracted yet — drop the pack first, or use the paste box below.";
+  });
   const govPasteBtn = $("govPasteBtn");
   // Paste anywhere on the page: if the clipboard text looks like a
   // government result, route it into the gov box and record it — the

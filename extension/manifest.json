@@ -1,13 +1,48 @@
 {
   "manifest_version": 3,
-  "name": "Veridict Gov Helper",
+  "name": "Veridict Companion",
   "version": "1.0.0",
-  "description": "Autofills CBP I-94, USCIS and CEAC forms from your Veridict packet. You solve the CAPTCHA and submit. Nothing is sent anywhere.",
-  "permissions": ["clipboardRead"],
-  "action": { "default_popup": "popup.html", "default_title": "Veridict Gov Helper" },
-  "content_scripts": [{
-    "matches": ["https://i94.cbp.dhs.gov/*", "https://www.uscis.gov/*", "https://egov.uscis.gov/*", "https://ceac.state.gov/*"],
-    "js": ["autofill-core.js", "content.js"],
-    "run_at": "document_idle"
-  }]
+  "description": "Autofills official CBP I-94, USCIS and CEAC forms from your local Veridict pack. You solve the CAPTCHA and submit. Nothing is uploaded anywhere.",
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://i94.cbp.dhs.gov/*",
+    "https://egov.uscis.gov/*",
+    "https://ceac.state.gov/*",
+    "https://amanvicky.github.io/veridict-app/*",
+    "http://localhost:*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Veridict Companion"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://amanvicky.github.io/veridict-app/*",
+        "http://localhost:*/*"
+      ],
+      "js": [
+        "content_veridict.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://i94.cbp.dhs.gov/*",
+        "https://egov.uscis.gov/*",
+        "https://ceac.state.gov/*"
+      ],
+      "js": [
+        "autofill-core.js",
+        "content_portal.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }
