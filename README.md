@@ -1,6 +1,6 @@
 # Veridict
 
-![Veridict shield logo](logo.svg)
+![Veridict logo](logo.svg)
 
 Candidate document check for US staffing, before you rely on them.
 Drop the pack — passport, visa, I-94, I-797, EAD, Green Card or US
