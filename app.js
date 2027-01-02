@@ -40,7 +40,7 @@
       $("opt_" + k).checked = !!settings[k];
     $("termsCard").hidden = !settings.showTerms;
     const step = $("step1"), dropZone = $("drop"), fields = $("optionalWrap");
-    if (settings.dropFirst) step.insertBefore(dropZone, fields);
+    if (settings.dropFirst) step.insertBefore(dropZone, step.querySelector(".drop-caption") || fields);
     else step.insertBefore(fields, dropZone);
     for (const id of ["meta_checker", "meta_vendor"]) {
       $(id).required = settings.requireCheckerVendor;
@@ -93,7 +93,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.1.11) ----
+  // ---- Online licence activation / heartbeat (v4.2.0) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -2557,4 +2557,21 @@
       refresh(); scrollToResult();
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
+
+  // v4.2.0 trust UI: restrained reveal-on-scroll + verdict stamp.
+  try {
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const els = document.querySelectorAll(".reveal");
+    if (reduce || !("IntersectionObserver" in window)) els.forEach(e => e.classList.add("in"));
+    else {
+      const io = new IntersectionObserver(es => es.forEach(en => {
+        if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); }
+      }), { threshold: 0.08 });
+      els.forEach(e => io.observe(e));
+    }
+    const badge = $("binaryBadge");
+    if (badge && "MutationObserver" in window) new MutationObserver(() => {
+      if (badge.textContent.trim()) { badge.classList.remove("stamped"); void badge.offsetWidth; badge.classList.add("stamped"); }
+    }).observe(badge, { childList: true, characterData: true, subtree: true });
+  } catch { /* motion is decoration only */ }
 })();

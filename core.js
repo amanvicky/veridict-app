@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.11";
+  const VERSION = "4.2.0";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -5505,7 +5505,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v67-4.1.11";
+  const CACHE_VERSION = "veridict-v68-4.2.0";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
