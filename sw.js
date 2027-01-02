@@ -3,7 +3,7 @@
 // no document data cached. Install never fails on one missing asset, code
 // is network-first with a timeout so a slow/low-end connection falls back
 // to the cached shell instead of hanging, and old caches are purged.
-const CACHE = "veridict-v58-4.1.4";
+const CACHE = "veridict-v59-4.1.4";
 const ASSETS = ["./", "index.html", "core.js?v=4.1.4", "heal.js?v=4.1.4",
   "app.js?v=4.1.4", "logo.svg?v=4.1.4", "manifest.webmanifest?v=4.1.4"];
 self.addEventListener("install", e => {
