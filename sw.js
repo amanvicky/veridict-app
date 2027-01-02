@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Aman Elugam. All rights reserved. Proprietary — see LICENSE.
-// Veridict offline cache v4.3.3, self-healing: same-origin app shell only,
+// Veridict offline cache v4.3.4, self-healing: same-origin app shell only,
 // no document data cached. Install never fails on one missing asset, code
 // is network-first with a timeout so a slow/low-end connection falls back
 // to the cached shell instead of hanging, and old caches are purged.
-const CACHE = "veridict-v76-4.3.3";
-const ASSETS = ["./", "index.html", "core.js?v=4.3.3", "heal.js?v=4.3.3",
-  "app.js?v=4.3.3", "logo.svg?v=4.3.3", "favicon.svg?v=4.3.3", "manifest.webmanifest?v=4.3.3", "pricing.html", "pricing.js?v=4.3.3"];
+const CACHE = "veridict-v77-4.3.4";
+const ASSETS = ["./", "index.html", "core.js?v=4.3.4", "heal.js?v=4.3.4",
+  "app.js?v=4.3.4", "logo.svg?v=4.3.4", "favicon.svg?v=4.3.4", "manifest.webmanifest?v=4.3.4", "pricing.html", "pricing.js?v=4.3.4"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE)
     .then(c => Promise.allSettled(ASSETS.map(a =>
@@ -41,8 +41,11 @@ self.addEventListener("fetch", e => {
       })));
     return;
   }
+  // Cache-poisoning guard: only the known shell assets are stored;
+  // arbitrary same-origin URLs/query strings are never cached.
+  const CACHEABLE = /\/(index\.html|pricing\.html|core\.js|app\.js|heal\.js|pricing\.js|logo\.svg|favicon\.svg|manifest\.webmanifest)?$/;
   const network = fetch(e.request, { cache: "no-cache" }).then(res => {
-    if (res.ok) {
+    if (res.ok && CACHEABLE.test(url.pathname)) {
       const copy = res.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
     }

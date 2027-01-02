@@ -7,7 +7,14 @@
 // of a dead page, and updates never reload away a loaded candidate pack.
 (function () {
   "use strict";
-  const VERSION = "4.3.3";
+  // Clickjacking guard (GitHub Pages cannot set X-Frame-Options):
+  // never render the checker/pricing inside another site's frame.
+  const frameGuard = () => { try { return window.top !== window.self; } catch { return true; } };
+  if (frameGuard()) {
+    document.documentElement.style.display = "none";
+    try { window.top.location = window.self.location.href; } catch { /* stay hidden */ }
+  }
+  const VERSION = "4.3.4";
   const memory = new Map(); // fallback when storage is blocked/full
   let storageOk = null;
 
