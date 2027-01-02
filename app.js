@@ -46,6 +46,11 @@
       $(id).required = settings.requireCheckerVendor;
       $(id).setAttribute("aria-required", String(settings.requireCheckerVendor));
     }
+    const reqWord = settings.requireCheckerVendor ? "required" : "optional";
+    if ($("checkerLabel")) $("checkerLabel").textContent =
+      "Checked by (remembered — fill once, " + reqWord + ")";
+    if ($("vendorLabel")) $("vendorLabel").textContent =
+      "Vendor / agency (remembered — fill once, " + reqWord + ")";
     const ow = $("ocrWarn");
     if (ow) ow.textContent = settings.ocrMode === "off"
       ? "⚠ OCR is OFF — dropped photos/scans will not be read. Tap here to turn OCR on."
@@ -93,7 +98,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.2.0) ----
+  // ---- Online licence activation / heartbeat (v4.2.1) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -484,19 +489,22 @@
       intake ? intake.detectedClass : (docs.visa.class || docs.i94.class || "")]
       .filter(x => x && x !== "Not detected").join(" · ");
     // Simple direct answer first: Real / Fake-Wrong / Not proven yet.
-    const SIMPLE = {
-      ready: ["\u2713 REAL \u2014 verified", "Documents agree and required government evidence matches."],
-      hold: ["\u2715 FAKE / WRONG \u2014 verification failed", "Fake signs or a material problem found. Reasons are in the report."],
-      review: ["? NOT PROVEN YET \u2014 verification incomplete", "No fake proof, but proof is incomplete. Finish the item below, then it re-runs itself."]
+    const bin0 = result.binary || (DocTrust.binaryVerdict
+      ? DocTrust.binaryVerdict(docs, result, intake || {}) : null);
+    const NEXT = {
+      ready: "Next: download the report, or clear candidate for the next pack.",
+      hold: "Next: get fresh/original copies for the red reasons below, then re-run.",
+      review: "Next: finish the amber item below — the verdict re-runs itself."
     };
     const sv = $("simpleVerdict");
     if (sv) { sv.className = "simple-verdict " + result.verdict;
-      sv.innerHTML = "<b>" + esc(SIMPLE[result.verdict][0]) + "</b><small>" +
-        esc((result.conclusion && result.conclusion.detail) || SIMPLE[result.verdict][1]) + "</small>"; }
-    const srb = $("simpleReportBtn"); if (srb) srb.disabled = false;
-    v.innerHTML = esc((result.conclusion && result.conclusion.label) || VERDICT_TEXT[result.verdict][0]) +
-      (who ? " · " + esc(who) : "") +
-      "<small>" + esc((result.conclusion && result.conclusion.detail) || VERDICT_TEXT[result.verdict][1]) + "</small>";
+      sv.innerHTML = "<small>" + esc(NEXT[result.verdict] || NEXT.review) + "</small>"; }
+    const srb = $("simpleReportBtn"); if (srb) { srb.disabled = false; srb.removeAttribute("title"); }
+    const srr = $("simpleReportReason"); if (srr) srr.textContent =
+      "Report ready — premium packet/audit/print unlock with a licence.";
+    v.innerHTML = (who ? esc(who) : "Candidate pack") +
+      "<small>" + esc((bin0 && bin0.reason) ||
+        (result.conclusion && result.conclusion.detail) || "") + "</small>";
 
     const n = sev => result.findings.filter(f => f.sev === sev).length;
     const nMiss = intake ? intake.missing.length : 0;
@@ -645,8 +653,8 @@
       result.timeline.map(t =>
         `<tr><td>${esc(t.date)}</td><td>${esc(t.label)}</td><td>${t.daysFromToday < 0 ? "expired " + Math.abs(t.daysFromToday) + " days ago" : "in " + t.daysFromToday + " days"}</td></tr>`).join("");
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = false;
-    $("packetHint").textContent = ((result.conclusion && result.conclusion.label) || result.verdict.toUpperCase()) +
-      " · Packet + audit log carry checker, vendor, version, and hash.";
+    $("packetHint").textContent = ((result.binary && result.binary.badge) || result.verdict.toUpperCase()) +
+      " · Packet + audit log carry checker, vendor, version, and hash. Premium packet/audit/print/batch unlock with a licence.";
     renderChecklist(); try { renderExecCard(); } catch {}
   }
   function renderChecklist() {
@@ -1361,19 +1369,19 @@
     ["status", "Status, class + dates", "Class, validity and admit-until judged against today."],
     ["chain", "Document chain + fetch routes", "Every detail maps to the next document or official check."],
     ["gov", "Government evidence", "CBP / USCIS / CEAC — guided; your CAPTCHA, automatic compare."],
-    ["conclusion", "Final conclusion", "RIGHT, WRONG, or INSUFFICIENT EVIDENCE — with reasons."],
+    ["conclusion", "Final conclusion", "LEGIT, FAKE, NEEDS_UNMASK, or GOV CHECK PENDING — with reasons."],
     ["packet", "Report / packet", "Download the report with reasons and hash."]
   ];
   let scan = null;
   const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches
     || navigator.webdriver; // headless/test runs bypass animation
-  const scanTick = () => new Promise(r => setTimeout(r, reducedMotion() ? 0 : 40));
+  const scanTick = () => new Promise(r => setTimeout(r, reducedMotion() ? 0 : 150));
   // Stage-driven live layer: emitted from real pipeline events only,
   // never artificial timers. Pills highlight as each pass completes.
   const stageEvents = [];
   let runToken = 0, runAbort = null;
-  const STAGE_WEIGHTS = { "local-ocr": 15, "orientation-locked": 55,
-    "mask-check": 75, "gov-diff": 90, "verdict-lock": 100 };
+  // Percent is always stages-done/total (renderScan derives it);
+  // no separate weights that can disagree with the stage count.
   function setBar(pct, error) {
     const fill = $("scanFill"), bar = $("scanBar");
     if (fill) fill.style.width = pct + "%";
@@ -1391,11 +1399,7 @@
     // 15->55 divides across executed passes; sweep completion (locked
     // or intake done) jumps to 55 even on early-exit 0-degree pass.
     if (stage === "failed") setBar(scan ? scan.percent : 0, true);
-    else if (stage.startsWith("rotation-done-")) {
-      const done = new Set(stageEvents.filter(e =>
-        e.stage.startsWith("rotation-done-")).map(e => e.stage)).size;
-      setBar(Math.round(15 + Math.min(4, done) / 4 * 40));
-    } else if (STAGE_WEIGHTS[stage] != null) setBar(STAGE_WEIGHTS[stage]);
+    else if (scan) renderScan(); // percent re-derived from done stages
     const pills = $("orientPills");
     if (pills && /rotation|orientation/i.test(stage)) {
       const angles = [0, 90, 180, 270];
@@ -1414,7 +1418,8 @@
     for (const c of ["finished-ok", "finished-bad", "finished-wait"])
       panel.classList.toggle(c, !scan.running && scan.finishKind === c.slice(9));
     const doneCount = SCAN_STAGES.filter(([id]) => (scan.stages[id] || {}).state === "done").length;
-    if ($("scanCount")) $("scanCount").textContent = doneCount + " of 8 stages";
+    scan.percent = Math.round(doneCount / SCAN_STAGES.length * 100);
+    if ($("scanCount")) $("scanCount").textContent = doneCount + " of " + SCAN_STAGES.length + " stages";
     if ($("scanLive")) $("scanLive").textContent = scan.running ? "Live" : "Finished";
     const stamp = $("scanStamp");
     if (stamp) {
@@ -1441,7 +1446,7 @@
     yours.textContent = scan.yours || "";
   }
   function scanStart(now, files) {
-    scan = { running: true, percent: 2, now: now || "Starting verification…", stages: {}, yours: "",
+    scan = { running: true, percent: 0, now: now || "Starting verification…", stages: {}, yours: "",
       files: files || [], currentFile: -1, stamp: "", finishKind: "" };
     scan.stages.intake = { state: "active" };
     stageEvents.length = 0; window.__veridictStages = stageEvents;
@@ -1453,7 +1458,7 @@
   function scanStage(id, state, detail, percent, now) {
     if (!scan) scanStart();
     scan.stages[id] = { state, detail: detail || (scan.stages[id] || {}).detail };
-    if (percent != null) scan.percent = Math.max(scan.percent, Math.min(100, Math.round(percent)));
+    // percent argument ignored: renderScan derives done/total.
     if (now) scan.now = now;
     renderScan();
   }
@@ -1475,14 +1480,14 @@
     scan.currentFile = (scan.files || []).length;
     const verdict = String(result.verdict || "").toLowerCase();
     scan.finishKind = verdict === "ready" ? "ok" : verdict === "hold" ? "bad" : "wait";
-    scan.stamp = verdict === "ready" ? "REAL" : verdict === "hold" ? "FAKE / WRONG" : "NOT PROVEN YET";
+    scan.stamp = (result.binary && result.binary.badge) || (verdict === "ready" ? "LEGIT" : verdict === "hold" ? "FAKE" : "GOV CHECK PENDING");
     // One progress number everywhere: scanner stages are exactly the
     // Complete Verification stages, so percent/count cannot disagree.
-    scan.percent = cv ? cv.percent : Math.round(SCAN_STAGES.filter(([id]) =>
-      (scan.stages[id] || {}).state === "done").length / SCAN_STAGES.length * 100);
-    const label = (result.conclusion || {}).label || result.verdict || "";
+    const label = scan.stamp;
     emitStage("verdict-lock", "Verdict lock \u00b7 " + label);
-    scan.now = "Verification sequence finished — " + label + ".";
+    scan.now = "Verification sequence finished — " + label + " (" +
+      SCAN_STAGES.filter(([id]) => (scan.stages[id] || {}).state === "done").length +
+      " of " + SCAN_STAGES.length + " stages done).";
     scan.yours = cv ? ("Your part next: " + cv.nextAction) : "";
     renderScan();
   }
@@ -1624,7 +1629,7 @@
     if (!items.length) {
       scanStage("intake", "failed", "No file could be read — see the message above.", scan ? scan.percent : 10,
         "Stopped at reading: nothing could be read, so no verdict was given.");
-      if (scan) { scan.running = false; scan.finishKind = "wait"; scan.stamp = "NOT PROVEN YET"; scan.currentFile = scan.files.length; renderScan(); }
+      if (scan) { scan.running = false; scan.finishKind = "wait"; scan.stamp = "GOV CHECK PENDING"; scan.currentFile = scan.files.length; renderScan(); }
       $("status").textContent = "Nothing could be read: " + [...failed, ...rejected].join(", ") + ". Re-export the files as PDF, JPG, PNG or TXT and drop them again. HEIC photos that this browser cannot decode: share them as JPG first.";
       return;
     }
@@ -2227,29 +2232,30 @@
     }
     const overlays = Object.entries(boxes).map(([region, it]) =>
       `<button type="button" class="region ${it.sev}" data-region="${region}" style="${REGION_BOX[region]}" title="${esc(REGION_LABEL[region])}: ${esc(it.msg)}"><span>${it.sev === "review" ? "! " : ""}${esc(REGION_LABEL[region])}</span></button>`).join("");
-    const V = { ready: "READY", review: "REVIEW / NOT PROVEN YET", hold: "HOLD" };
+    const V = { ready: "LEGIT", review: "GOV CHECK PENDING", hold: "FAKE" };
+    const badgeNow = (result.binary && result.binary.badge) || V[result.verdict];
     const reasons = result.findings.filter(f => f.sev === (result.verdict === "ready" ? "ok" : result.verdict))
       .slice(0, 3).map(f => `<li>${esc(f.area)}: ${esc(f.msg)}</li>`).join("");
     el.innerHTML =
-      `<div class="stage-verdict ${result.verdict}"><b>${V[result.verdict]}</b>` +
+      `<div class="stage-verdict ${result.verdict}"><b>${esc(badgeNow)}</b>` +
       (sandboxActive ? ` <span class="pill">synthetic sample — not a real candidate</span>` : "") +
       `<ul>${reasons}</ul></div>` +
       (chain.diffs.length ? `<div class="diff-strip"><b>Before / after diff:</b> ` +
         chain.diffs.map(d => `${esc(d.field)}: submitted <s>${esc(d.submitted)}</s> → fresh government record <b>${esc(d.fresh)}</b>`).join(" · ") + `</div>` : "") +
       `<div class="gov-tags">` + chain.govTags.map(t =>
-        `<span class="pill ${t.state === "VERIFIED" ? "match" : "review"}" title="${esc(t.url)}">${esc(t.label)}: ${esc(t.state || t.tag)} (${esc(t.tag)})</span>`).join(" ") + `</div>` +
+        `<span class="pill ${t.state === "VERIFIED" ? "match" : t.state === "MISMATCH" ? "mismatch" : "missing"}" title="${esc(t.url)}">${esc(t.label)}: ${esc(t.state || t.tag)} (${esc(t.tag)})</span>`).join(" ") + `</div>` +
       `<div class="stage-grid"><div class="stage-left">` +
       `<div class="row">` + items.map((x, i) =>
         `<button type="button" class="ghost stage-chip" data-doc="${i}" aria-pressed="${i === stageDoc}">${esc(x.name)}</button>`).join("") + `</div>` +
       `<div class="stage-viewer">${viewer}${overlays}</div>` +
-      `<p class="small">Green = matched MRZ/barcode or cross-document fields · Amber (!) = re-save/editor trace or low-confidence read · Red = material contradiction. Boxes are honest regions, not pixel-precise OCR boxes. Click a finding on the right to highlight its region.</p></div>` +
+      `<p class="stage-legend">Legend: Green = matched MRZ/barcode or cross-document fields · Amber (!) = re-save/editor trace or low-confidence read · Red = material contradiction. Boxes are honest regions, not pixel-precise OCR boxes. Click a finding on the right to highlight its region.</p></div>` +
       `<div class="stage-rail">` + chain.stages.map(st =>
         `<div class="rail-stage"><b>${esc(st.label)}</b>` + st.items.map(it =>
           `<button type="button" class="rail-item ${it.sev}" data-region="${it.region}"><b>${esc(it.sev)} · ${esc(it.area)}</b><br>${esc(it.msg)}</button>`).join("") + `</div>`).join("") +
       `</div></div>`;
     const gt = $("govTags");
     if (gt) gt.innerHTML = chain.govTags.map(t =>
-      `<span class="pill ${t.state === "VERIFIED" ? "match" : "review"}">${esc(t.label)}: ${esc(t.state || t.tag)} (${esc(t.tag)})</span>`).join(" ");
+      `<span class="pill ${t.state === "VERIFIED" ? "match" : t.state === "MISMATCH" ? "mismatch" : "missing"}">${esc(t.label)}: ${esc(t.state || t.tag)} (${esc(t.tag)})</span>`).join(" ");
   }
   document.addEventListener("click", e => {
     const chip = e.target.closest && e.target.closest(".stage-chip");
@@ -2299,8 +2305,9 @@
         (lastResult.binary ? " \u00b7 " + lastResult.binary.badge : "");
       try { $("execGate3").textContent = DocTrust.govPortalStates(lastDocs)
         .map(g => g.label.split(" ")[0] + ": " + g.state).join(" \u00b7 "); } catch {}
-      const ov=Object.values((intakeNow&&intakeNow.manualOverrides)||{}); const eo=$("execOverride"); if(eo) eo.textContent=ov.length?ov.map(o=>o.reason).join("; "):"none";
+      const ov=Object.values((intake&&intake.manualOverrides)||manualOverrides||{}); const eo=$("execOverride"); if(eo) eo.textContent=ov.length?ov.map(o=>o.reason).join("; "):"none";
       $("execPrintBtn").disabled = false; $("jsonReceiptBtn").disabled = false;
+      const er = $("execReason"); if (er) er.textContent = "Print and JSON receipt are ready for this check.";
     }
   }
   function renderDiagnostics(intakeNow) {
@@ -2487,7 +2494,7 @@
           new File([f.text], f.name, { type: "text/plain" })));
       } finally { sandboxRun = false; }
       $("status").textContent = "Synthetic sample: " + pack.label +
-        " (expected " + pack.expect.toUpperCase() + "). Clear candidate to check a real pack.";
+        " (expected " + ({ready:"LEGIT",hold:"FAKE",review:"GOV CHECK PENDING"}[pack.expect] || pack.expect.toUpperCase()) + "). Clear candidate to check a real pack.";
     }));
   const govShot = $("govShot");
   if (govShot) govShot.addEventListener("change", async () => {
@@ -2558,7 +2565,7 @@
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
 
-  // v4.2.0 trust UI: restrained reveal-on-scroll + verdict stamp.
+  // v4.2.1 trust UI: restrained reveal-on-scroll + verdict stamp.
   try {
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const els = document.querySelectorAll(".reveal");

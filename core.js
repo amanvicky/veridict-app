@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.2.0";
+  const VERSION = "4.2.1";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -1955,11 +1955,16 @@
       { id: "chain", label: "Document chain + missing", state: !hasDocs && !hasFiles ? "blocked" : "done",
         detail: "Every identifier generates its next check; missing documents get alternatives." },
       { id: "gov", label: "Government evidence", state: govState,
-        detail: flow.pendingCount ? "Government checks waiting on a clearer read — identifiers not extracted yet."
+        detail: flow.steps.some(s => s.state === "mismatch" || s.outcome === "adverse")
+            ? "Government record MISMATCHES the submitted copy — see Gate 3 diff."
+          : flow.doneCount > 0
+            ? flow.doneCount + "/" + flow.neededCount + " official checks complete (CBP / USCIS / CEAC)" +
+              (flow.pendingCount ? "; remaining check waiting on a clearer read." : ".")
+          : flow.pendingCount ? "Government checks waiting on a clearer read — identifiers not extracted yet."
           : flow.neededCount === 0 ? "No government check generated for this basis."
           : flow.doneCount + "/" + flow.neededCount + " official checks complete (CBP / USCIS / CEAC)." },
       { id: "conclusion", label: "Final conclusion", state: !hasDocs && !hasFiles ? "blocked" : result.verdict === "hold" ? "failed" : "done",
-        detail: (result.conclusion || conclusion(result)).label },
+        detail: binaryVerdict(docs, result).badge + " — " + binaryVerdict(docs, result).reason },
       { id: "packet", label: "Submission Readiness Packet + audit",
         state: (docs.packetGenerated || docs.reportDownloaded) ? "done" : "blocked",
         detail: (docs.packetGenerated || docs.reportDownloaded)
@@ -4376,12 +4381,14 @@
     return { basis, steps, neededCount: needed.length, doneCount: done.length, pendingCount,
       complete: needed.length > 0 && done.length === needed.length && !adverse, adverse,
       nextStep: next ? next.id : "",
-      gate: pendingCount && done.length < needed.length ? "Government checks are waiting on a clearer read — identifiers were not extracted from the documents yet, so no official check can run. Re-drop clearer copies or type the missing values; the checks unlock automatically."
+      gate: needed.some(s => s.state === "mismatch") ? "Government record MISMATCHES the submitted copy — FAKE until the original/fresh record resolves it."
+        : adverse ? "Government evidence is ADVERSE (denied/refused/withdrawn) — FAKE on this record."
+        : done.length === needed.length && needed.length > 0 ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
+        : pendingCount && done.length < needed.length ? (done.length
+            ? done.length + "/" + needed.length + " government checks recorded; the remaining check is waiting on a clearer read — re-drop clearer copies or type the missing values."
+            : "Government checks are waiting on a clearer read — identifiers were not extracted from the documents yet, so no official check can run. Re-drop clearer copies or type the missing values; the checks unlock automatically.")
         : needed.length === 0 ? "No government check is generated yet — drop documents first; checks appear only for identifiers actually in the pack."
-        : needed.some(s => s.state === "mismatch") ? "Government record MISMATCHES the submitted copy — conclusion is WRONG until the original/fresh record resolves it."
-        : adverse ? "Government evidence is ADVERSE (denied/refused/withdrawn) — conclusion is WRONG. Verification failed on this record."
-        : done.length === needed.length ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
-        : "Government evidence is incomplete — conclusion cannot become RIGHT until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it WRONG." };
+        : "Government evidence is incomplete — conclusion cannot become LEGIT until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it FAKE." };
   }
 
   // Autofill packet for the Veridict Gov Helper extension: semantic fields
@@ -5492,9 +5499,9 @@
     const v = (result && result.verdict) || "review";
     stages[4].items = [{ sev: v === "ready" ? "ok" : v,
       area: "Verdict",
-      msg: v === "ready" ? "READY — consistent documents + fresh government record."
-        : v === "hold" ? "HOLD — material contradiction found. See red items."
-        : "REVIEW / NOT PROVEN YET — gaps or missing government check. See amber items.",
+      msg: v === "ready" ? "LEGIT — consistent documents + fresh government record."
+        : v === "hold" ? "FAKE — material contradiction found. See red items."
+        : "GOV CHECK PENDING — gaps or missing government check. See amber items.",
       region: "page" }];
     for (const st of stages) if (!st.items.length && st.id !== "verdict")
       st.items = [{ sev: "review", area: st.label, region: "fields",
@@ -5505,7 +5512,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v68-4.2.0";
+  const CACHE_VERSION = "veridict-v69-4.2.1";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],

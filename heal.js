@@ -7,7 +7,7 @@
 // of a dead page, and updates never reload away a loaded candidate pack.
 (function () {
   "use strict";
-  const VERSION = "4.2.0";
+  const VERSION = "4.2.1";
   const memory = new Map(); // fallback when storage is blocked/full
   let storageOk = null;
 
@@ -133,8 +133,28 @@
         if (bar) bar.remove(); bannerShown = false;
       }]]);
   }
-  window.addEventListener("error", () => onFault("error"));
-  window.addEventListener("unhandledrejection", () => onFault("rejection"));
+  // Banner only on real recovery: checker logic missing, a script
+  // load failure, or repeated faults. A single handled-elsewhere
+  // rejection (e.g. a render helper) must not alarm after a normal run.
+  let faultCount = 0;
+  function maybeFault(kind, fatal) {
+    faultCount++;
+    const logicGone = typeof window.DocTrust !== "object" || !window.DocTrust;
+    if (fatal || logicGone || faultCount >= 3) onFault(kind);
+    else {
+      try {
+        const log = JSON.parse(sessionStorage.getItem("veridict.faults") || "[]");
+        log.push({ kind, at: new Date().toISOString(), v: VERSION, banner: false });
+        sessionStorage.setItem("veridict.faults", JSON.stringify(log.slice(-10)));
+      } catch { /* session storage optional */ }
+      window.dispatchEvent(new CustomEvent("veridict:fault", { detail: { kind } }));
+    }
+  }
+  window.addEventListener("error", e => {
+    const t = e && e.target;
+    maybeFault("error", !!(t && t.tagName === "SCRIPT"));
+  }, true);
+  window.addEventListener("unhandledrejection", () => maybeFault("rejection", false));
 
   // ---- repair: fresh shell, keep settings + licence --------------------
   async function repair() {
