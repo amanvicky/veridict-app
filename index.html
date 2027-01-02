@@ -5,28 +5,28 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; frame-src blob:; base-uri 'none'; form-action 'none'">
-<meta name="veridict-version" content="4.3.2">
+<meta name="veridict-version" content="4.3.3">
 <meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
 <meta name="author" content="Aman Elugam">
-<title>Veridict — Catch edited I-94s &amp; fake candidate packs before client submission | US IT staffing</title>
-<meta name="description" content="For US IT staffing recruiters: drop a candidate pack, Veridict cross-checks passport, visa, I-94, I-797 and EAD against the fresh government record in your browser and answers LEGIT, FAKE or GOV CHECK PENDING. Nothing uploads. First 5 checks free.">
-<link rel="icon" href="favicon.svg?v=4.3.2" type="image/svg+xml">
-<link rel="icon" href="favicon-32.png?v=4.3.2" sizes="32x32" type="image/png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=4.3.2">
-<link rel="manifest" href="manifest.webmanifest?v=4.3.2">
+<title>Veridict — Catch edited I-94s &amp; fake candidate documents before client submission | US IT staffing</title>
+<meta name="description" content="For US IT staffing recruiters: drop the candidate documents, Veridict cross-checks passport, visa, I-94, I-797 and EAD against the fresh government record in your browser and answers LEGIT, FAKE or GOV CHECK PENDING. Nothing uploads. First 5 checks free.">
+<link rel="icon" href="favicon.svg?v=4.3.3" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png?v=4.3.3" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=4.3.3">
+<link rel="manifest" href="manifest.webmanifest?v=4.3.3">
 <meta name="theme-color" content="#0e1620">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Veridict">
-<meta property="og:title" content="Veridict — know if the pack is real before the client asks">
+<meta property="og:title" content="Veridict — know if the documents are real before the client asks">
 <meta property="og:description" content="Illustrative case: the submitted I-94 said 2028, the fresh CBP record said 2026. Free, local, nothing uploads.">
 <meta property="og:image" content="https://amanvicky.github.io/veridict-app/og.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:image" content="https://amanvicky.github.io/veridict-app/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Veridict — candidate document check for US staffing">
-<meta name="twitter:description" content="Drop the pack. Get ready, review or hold. Free and local — nothing uploads.">
+<meta name="twitter:description" content="Drop the documents. Get ready, review or hold. Free and local — nothing uploads.">
 <style>
-/* Veridict design system v4.3.2 — instrument ledger. One accent, hairlines, tabular telemetry. */
+/* Veridict design system v4.3.3 — instrument ledger. One accent, hairlines, tabular telemetry. */
 :root{
  --bg:#F6F7F9;--surface:#fff;--ink:#0e1620;--mut:#5b6774;--faint:#8a95a1;
  --line:#e1e6ec;--line2:#cdd5de;--accent:#0b6e63;--accent2:#084f47;--gold:#9a7b14;
@@ -154,7 +154,7 @@ ul{margin:6px 0;padding-left:20px}
 .scan-pct{font-size:26px;font-weight:760;font-variant-numeric:tabular-nums;color:var(--accent2)}
 .scan-count{font-size:13px;color:var(--mut);font-variant-numeric:tabular-nums}
 .scanbar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin:12px 0}
-.scanbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s ease-out}
+.scanbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .45s cubic-bezier(.22,.8,.3,1);will-change:width}
 .scanbar.error i{background:var(--hold)}
 .scan-stage{display:grid;grid-template-columns:minmax(190px,300px) 1fr;gap:18px;align-items:center;margin:12px 0}
 @media(max-width:640px){.scan-stage{grid-template-columns:1fr}}
@@ -170,10 +170,21 @@ ul{margin:6px 0;padding-left:20px}
 .scandoc .mrz{position:absolute;left:24px;right:24px;bottom:20px;display:grid;gap:6px}
 .scandoc .mrz i{height:6px;border-radius:99px;background:var(--faint)}
 .scandoc .seal{position:absolute;right:24px;bottom:46px;width:36px;height:36px;border-radius:50%;border:2.5px double var(--gold)}
-.scandoc .beam{position:absolute;left:0;right:0;top:-14px;height:14px;z-index:2;
- background:color-mix(in srgb,var(--accent) 32%,transparent);border-top:2px solid var(--accent);border-bottom:2px solid var(--accent)}
-.scanpanel.running .beam{animation:beam 1.7s ease-in-out infinite alternate}
-@keyframes beam{from{top:-14px}to{top:150px}}
+.scandoc .beam{position:absolute;left:0;right:0;top:0;height:16px;z-index:2;transform:translateY(-18px);
+ background:color-mix(in srgb,var(--accent) 30%,transparent);
+ border-top:2px solid var(--accent);border-bottom:2px solid var(--accent);will-change:transform}
+.scanpanel.running .beam{animation:beam 1.45s cubic-bezier(.45,.05,.55,.95) infinite alternate}
+@keyframes beam{from{transform:translateY(-18px)}to{transform:translateY(152px)}}
+.scandoc .photo,.scandoc .lines,.scandoc .mrz,.scandoc .seal{transition:box-shadow .35s ease,outline-color .35s ease;outline:2px solid transparent;outline-offset:3px;border-radius:8px}
+.scanpanel[data-stage="intake"] .photo,.scanpanel[data-stage="identity"] .photo{outline-color:var(--accent);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 18%,transparent)}
+.scanpanel[data-stage="forensics"] .seal,.scanpanel[data-stage="status"] .seal{outline-color:var(--gold);box-shadow:0 0 0 5px color-mix(in srgb,var(--gold) 22%,transparent)}
+.scanpanel[data-stage="chain"] .lines,.scanpanel[data-stage="gov"] .lines{outline-color:var(--accent);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 15%,transparent)}
+.scanpanel[data-stage="conclusion"] .mrz,.scanpanel[data-stage="packet"] .mrz{outline-color:var(--accent);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 18%,transparent)}
+.scan-stamp{animation:stampin .38s cubic-bezier(.2,1.5,.4,1) both}
+.scan-steps li{transition:opacity .3s ease,transform .3s ease}
+.scan-steps li.active{transform:translateX(3px)}
+.scan-steps li.done .dot,.scan-steps li.ready .dot{animation:tickpop .3s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes tickpop{from{transform:scale(.55)}to{transform:scale(1)}}
 .scan-stamp{position:absolute;z-index:4;right:16px;top:50px;padding:6px 12px;border:2.5px solid currentColor;
  border-radius:7px;font-weight:850;letter-spacing:.06em;transform:rotate(-7deg);background:var(--surface)}
 .scan-stamp[hidden]{display:none}
@@ -194,7 +205,8 @@ ul{margin:6px 0;padding-left:20px}
  font-size:12px;font-weight:800;border:2px solid var(--line2)}
 .scan-steps li.active{opacity:1}.scan-steps li.active .dot{border-color:var(--accent);border-top-color:transparent;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.scan-steps li.done{opacity:1}.scan-steps li.done .dot{background:var(--accent);border-color:var(--accent);color:#fff}
+.scan-steps li.done{opacity:1}.scan-steps li.done .dot,.scan-steps li.ready .dot{background:var(--accent);border-color:var(--accent);color:#fff}
+.scan-steps li.ready{opacity:1}
 .scan-steps li.blocked,.scan-steps li.failed{opacity:1}
 .scan-steps li.blocked .dot{border-color:var(--gold);color:var(--rev)}
 .scan-steps li.failed .dot{border-color:var(--hold);color:var(--hold)}
@@ -348,7 +360,7 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:22px;color:v
  .region span{max-width:calc(100% - 8px);white-space:normal;line-height:1.3}
  .stage-chip{overflow-wrap:anywhere;text-align:left}}
 
-/* v4.3.2 elevation: job flow dominant, calmer type, touch + focus */
+/* v4.3.3 elevation: job flow dominant, calmer type, touch + focus */
 .skip-link{position:absolute;left:-9999px;top:0;background:var(--ink);color:var(--bg);padding:10px 16px;z-index:200;border-radius:0 0 10px 0}
 .skip-link:focus{left:0}
 button,.btn,.btn-link,summary{min-height:44px}
@@ -377,7 +389,7 @@ details.collapse[open]>summary::after{content:" \2212"}
 dialog#unlockModal{border:1px solid var(--line2);border-radius:16px;background:var(--surface);color:var(--ink);max-width:420px;width:calc(100% - 40px);padding:24px}
 dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 
-/* v4.3.2 marketing: pain, before/after, comparison, use cases */
+/* v4.3.3 marketing: pain, before/after, comparison, use cases */
 .qualifier{font-size:14px;color:var(--mut);margin:14px 0 0}.qualifier b{color:var(--ink)}
 .mkt{margin:64px 0 0}.mkt h2{font-size:29px;letter-spacing:-.02em}
 .compare{border-top:2px solid var(--ink);margin-top:8px}
@@ -393,19 +405,19 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 <body>
 <a class="skip" href="#drop">Skip to document drop</a>
 <header class="topbar"><div class="topbar-in">
-  <span class="brand"><img class="brand-mark" src="logo.svg?v=4.3.2" alt="" width="32" height="32"><span class="wordmark">VERIDICT<i>.</i></span></span>
-  <span class="meta">v4.3.2 · v75</span>
+  <span class="brand"><img class="brand-mark" src="logo.svg?v=4.3.3" alt="" width="32" height="32"><span class="wordmark">VERIDICT<i>.</i></span></span>
+  <span class="meta">v4.3.3 · v76</span>
   <span class="meta">0 B uploaded · local triage</span>
   <nav aria-label="Page"><a href="#how">How</a><a href="#checks">Checks</a><a href="#proofs">Proofs</a><a href="#faq">FAQ</a><a href="#trust">Trust</a><a href="pricing.html">Premium</a></nav>
-  <button type="button" class="primary" id="updateReload" hidden>Reload v75</button>
+  <button type="button" class="primary" id="updateReload" hidden>Reload v76</button>
 </div></header>
 <a class="skip-link" href="#step1">Skip to the checker</a>
 <main class="wrap" id="main">
 <section class="hero" aria-label="Veridict in one line">
   <p class="kicker">For US IT staffing recruiters &amp; desk leads</p>
   <h1>One edited I-94 can cost you the client. Catch it <em>before</em> you submit.</h1>
-  <p class="sub">Drop the candidate pack — passport, visa, I-94, I-797, EAD. Veridict reads it <b>entirely inside this browser tab</b>, cross-checks every field against every other document and the fresh government record, and answers <b>LEGIT, FAKE, or GOV CHECK PENDING</b> with every reason shown. The client never has to be the one who finds the problem.</p>
-  <div class="cta-row"><a class="btn" href="#step1">Drop a pack — first 5 checks free</a><a class="btn ghostb" href="#pain">See what it catches</a></div>
+  <p class="sub">Drop the candidate documents — passport, visa, I-94, I-797, EAD. Veridict reads it <b>entirely inside this browser tab</b>, cross-checks every field against every other document and the fresh government record, and answers <b>LEGIT, FAKE, or GOV CHECK PENDING</b> with every reason shown. The client never has to be the one who finds the problem.</p>
+  <div class="cta-row"><a class="btn" href="#step1">Drop documents — first 5 checks free</a><a class="btn ghostb" href="#pain">See what it catches</a></div>
   <div class="proofstrip" aria-label="Verifiable proof">
     <div><b>0<i> B</i></b><span>uploaded. Documents and OCR never leave this device — watch the network tab.</span></div>
     <div><b>221</b><span>tests run before every release, including false-ready and false-hold cases.</span></div>
@@ -414,33 +426,33 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
   </div>
   <p class="boundary">Built by <b>Aman Elugam</b> (amanvicky) · 221 tests · <a href="#credentials">credentials &amp; evidence</a></p>
   <p class="boundary">Privacy boundary: local OCR &amp; checks · only licence heartbeats contact the licence server · triage only — not legal adjudication or forgery forensics</p>
-  <p class="qualifier">Built for <b>India-based US IT staffing desks</b> submitting H-1B, L-1, TN, O-1, EAD, Green Card and US citizen profiles. If you submit candidate packs to clients, this check belongs before the send button.</p>
+  <p class="qualifier">Built for <b>India-based US IT staffing desks</b> submitting H-1B, L-1, TN, O-1, EAD, Green Card and US citizen profiles. If you submit candidate documents to clients, this check belongs before the send button.</p>
 </section>
 <section class="card" id="step1">
-  <h2>Check a candidate pack</h2>
+  <h2>Check candidate documents</h2>
   <div class="attest">
     <label class="consent">
       <input type="checkbox" id="consent">
-      <span><b>I confirm these documents were received for verification</b> and I have the right to check them. Tick this yourself first — dropping or pasting never ticks it, and nothing is read until you do. Sample packs are fictional and exempt: no tick needed to run a sample.</span>
+      <span><b>I confirm these documents were received for verification</b> and I have the right to check them. Tick this yourself first — dropping or pasting never ticks it, and nothing is read until you do. Sample documents are fictional and exempt: no tick needed to run a sample.</span>
     </label>
   </div>
   <div class="dropzone" id="drop" tabindex="0" role="button"
        aria-label="Drop all candidate documents here, or press Enter to choose files">
-    <b>Drop pack</b>
+    <b>Drop documents</b>
     <span class="small">or click · <b>up to 25 files in one go</b> · max 25 MB each · 75 MB total</span>
     <span class="small">PDF, JPG, PNG, WEBP, HEIC, TXT · read on this device · drop anywhere on this page, or paste a screenshot/text</span>
     <input type="file" id="files" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.txt,.md" hidden>
   </div>
   <p class="drop-caption">Local OCR · licence heartbeats only · triage only · or <button type="button" class="sample-link" id="trySampleBtn">Run Clean sample</button></p>
-  <details class="ledger" aria-label="Sample packs"><summary>Sample packs — synthetic, fictional person, zero real data, never use a free check</summary><div class="ledger-body"><div class="row noprint">
-      <button type="button" class="ghost sandbox-btn" data-pack="clean">Clean H-1B Pack → LEGIT</button>
+  <details class="ledger" aria-label="Sample documents"><summary>Sample documents — synthetic, fictional person, zero real data, never use a free check</summary><div class="ledger-body"><div class="row noprint">
+      <button type="button" class="ghost sandbox-btn" data-pack="clean">Clean H-1B documents → LEGIT</button>
       <button type="button" class="ghost sandbox-btn" data-pack="altered">Altered I-94 Admit-Until → FAKE</button>
       <button type="button" class="ghost sandbox-btn" data-pack="badmrz">Bad MRZ / Passport-Number-Only → GOV CHECK PENDING</button>
     </div></div>
   </details>
-  <div class="state-strip" id="intakeStates" aria-label="Intake states"><span class="state-chip">Verified / Matched: awaiting pack</span><span class="state-chip review">UNREADABLE ≠ PASSED</span></div>
+  <div class="state-strip" id="intakeStates" aria-label="Intake states"><span class="state-chip">Verified / Matched: awaiting documents</span><span class="state-chip review">UNREADABLE ≠ PASSED</span></div>
   <details class="ledger"><summary>Seat &amp; offline lease</summary><div class="ledger-body"><p class="small telemetry" id="seatGraceStrip">7-day offline grace · blocked/revoked/expired never bypass · reset-license subject to reset_count cap</p></div></details>
-  <p class="small" id="status" role="status" aria-live="polite">No files yet — tick the confirmation, then drop the pack (or run a sample).</p>
+  <p class="small" id="status" role="status" aria-live="polite">No files yet — tick the confirmation, then drop the documents (or run a sample).</p>
   <p class="small" id="ocrWarn" role="alert"></p>
     <p class="small" id="freeStatus" aria-live="polite"></p>
   <div class="scanpanel" id="scanPanel" hidden>
@@ -551,11 +563,11 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
       <div class="row noprint" style="margin-top:10px"><button id="govPasteBtn" type="button" class="primary" hidden>Record result &amp; update conclusion</button><span class="small">Records automatically when pasted.</span><button id="govClipBtn" type="button" class="ghost">Paste from clipboard</button><label class="ghost" style="cursor:pointer">Upload result screenshot<input id="govShot" type="file" accept="image/*" hidden></label><span id="govPasteMsg" class="small" role="status"></span></div>
   <p class="small"><b>The CAPTCHA is the only manual step — by law and by design.</b> Government sites require a human to solve it; no lawful tool may solve, bypass, or scrape past it, and any tool claiming to is risking your account and the candidate's record. Veridict makes everything around it one-click: <b>Start</b> copies the first value (in the form's exact order and format) and opens the exact official form, <b>Copy next value</b> queues each next field, and when you come back the paste box is waiting — paste the result text <b>or a screenshot</b> and the conclusion updates automatically. Tips so you solve it once: do the check in one sitting (codes expire), don't refresh mid-check, and if a value is rejected check surname/given-name order first.</p>
   <ol class="small" style="line-height:1.7;padding-left:20px">
-    <li><b>CBP I-94 (most important):</b> open <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener"><b>i94.cbp.dhs.gov</b></a> → <b>Get Most Recent I-94</b> → enter name, date of birth, passport number and issuing country from the pack → download/print the fresh I-94 → drop it in Step 1, or fill class / admit-until / passport / admission number below.</li>
+    <li><b>CBP I-94 (most important):</b> open <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener"><b>i94.cbp.dhs.gov</b></a> → <b>Get Most Recent I-94</b> → enter name, date of birth, passport number and issuing country from the documents → download/print the fresh I-94 → drop it in Step 1, or fill class / admit-until / passport / admission number below.</li>
     <li><b>USCIS case status:</b> open <a href="https://egov.uscis.gov/" target="_blank" rel="noopener"><b>egov.uscis.gov</b></a> → enter the receipt number from the I-797 → copy the exact status wording below (example: “Case Was Approved”).</li>
     <li><b>CEAC visa status:</b> open <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener"><b>ceac.state.gov</b></a> → choose the visa location → enter the application / DS-160 ID → record the result below (example: “Issued”). CEAC proves the visa application, not current stay — CBP controls stay.</li>
   </ol>
-  <p class="small"><b>No government result recorded = stays REVIEW, never READY</b> for a work-visa pack. Never enter candidate passwords. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> is only after hire, through the employer.</p>
+  <p class="small"><b>No government result recorded = stays REVIEW, never READY</b> for a work-visthe documents. Never enter candidate passwords. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> is only after hire, through the employer.</p>
     <details class="small" style="margin-top:10px"><summary>Manual government fields — only if paste could not read the result</summary>
     <div class="grid">
     <label>Fresh CBP I-94 — name<input id="f_name"></label>
@@ -617,11 +629,11 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
       <div><dt>buyer</dt><dd id="execBuyer">Free check</dd></div>
       <div><dt>company</dt><dd id="execCompany">—</dd></div>
       <div><dt>fingerprint</dt><dd id="execFingerprint">—</dd></div>
-      <div><dt>version</dt><dd id="execBuild">v4.3.2 · v75</dd></div>
+      <div><dt>version</dt><dd id="execBuild">v4.3.3 · v76</dd></div>
       <div><dt>generated (UTC)</dt><dd id="execTime">—</dd></div>
       <div><dt>manual override</dt><dd id="execOverride">none</dd></div>
-      <div><dt>Gate 1</dt><dd id="execGate1">Pending pack</dd></div>
-      <div><dt>Gate 2</dt><dd id="execGate2">Pending pack</dd></div>
+      <div><dt>Gate 1</dt><dd id="execGate1">Pending documents</dd></div>
+      <div><dt>Gate 2</dt><dd id="execGate2">Pending documents</dd></div>
       <div><dt>Gate 3: CBP I-94 / USCIS / CEAC</dt><dd id="execGate3">GOV CHECK PENDING</dd></div>
     </dl>
     <div class="row noprint"><button type="button" class="ghost" id="execPrintBtn" disabled title="Run a check first">Print / PDF</button><button type="button" class="ghost" id="jsonReceiptBtn" disabled title="Run a check first">JSON Receipt (PII-safe)</button></div><p class="disabled-reason" id="execReason">Print and JSON receipt unlock after a check runs.</p>
@@ -769,20 +781,20 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 <section class="mkt" id="pain">
   <p class="eyebrow">The cost of finding out late</p>
   <h2>The client should never be the first to spot it.</h2>
-  <p class="lede">A bad pack rarely fails loudly. It fails after submission — in a client rejection, a lost slot, and a candidate sitting on bench while you explain. These are the three ways it usually happens.</p>
+  <p class="lede">A bad documents rarely fails loudly. It fails after submission — in a client rejection, a lost slot, and a candidate sitting on bench while you explain. These are the three ways it usually happens.</p>
   <div class="grid3">
     <div class="feat scenario"><span class="when">Scenario 1 · Edited date</span><h3>The I-94 says 2028. CBP says 2026.</h3><p>The submitted copy looks clean. Only the fresh government record shows the admit-until was moved. Veridict diffs submitted vs fresh and calls it <b>FAKE</b> before the client ever sees it.</p></div>
     <div class="feat scenario"><span class="when">Scenario 2 · Wrong petitioner</span><h3>H-1B approved — for a different employer.</h3><p>The I-797 is real, the visa is real, and neither covers your submission. Veridict checks petitioner and class logic against the basis, not just whether documents exist.</p></div>
-    <div class="feat scenario"><span class="when">Scenario 3 · Missing copy</span><h3>A passport number, no passport.</h3><p>Everything else lines up, so the pack goes out — and comes back. A number without the copy stays <b>review</b> here, with the exact document that closes the gap named.</p></div>
+    <div class="feat scenario"><span class="when">Scenario 3 · Missing copy</span><h3>A passport number, no passport.</h3><p>Everything else lines up, so the documents go out — and comes back. A number without the copy stays <b>review</b> here, with the exact document that closes the gap named.</p></div>
   </div>
-  <div class="cta-repeat"><a class="btn" href="#step1">Drop a pack — first 5 checks free</a><span class="small">First 5 candidate checks free in full · no account · nothing uploads</span></div>
+  <div class="cta-repeat"><a class="btn" href="#step1">Drop documents — first 5 checks free</a><span class="small">First 5 candidate checks free in full · no account · nothing uploads</span></div>
 </section>
 <section class="mkt" id="before-after">
   <p class="eyebrow">Before / after</p>
   <h2>Tab-switching is not verification.</h2>
   <div class="compare" role="table" aria-label="Manual checking compared with Veridict">
     <div class="crow chead"><span>Step</span><span>Manual way</span><span>With Veridict</span></div>
-    <div class="crow"><b>Reading the pack</b><span class="old">Open each PDF, eyeball names and dates across tabs</span><span class="new">Drop the pack once — every field read and cross-checked on this device</span></div>
+    <div class="crow"><b>Reading the documents</b><span class="old">Open each PDF, eyeball names and dates across tabs</span><span class="new">Drop the documents once — every field read and cross-checked on this device</span></div>
     <div class="crow"><b>Government record</b><span class="old">Re-type name, DOB and passport number into CBP / USCIS / CEAC</span><span class="new">Extracted-ID tray copies each value in form order; you solve the CAPTCHA, paste the result back</span></div>
     <div class="crow"><b>Spotting edits</b><span class="old">A clean-looking PDF passes because it looks clean</span><span class="new">Editor traces, barcode-vs-print and submitted-vs-fresh diffs flagged with reasons</span></div>
     <div class="crow"><b>When unsure</b><span class="old">Judgement call under submission pressure</span><span class="new">Fail-closed: unproven stays GOV CHECK PENDING, never dressed up as LEGIT</span></div>
@@ -793,22 +805,22 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
   <p class="eyebrow">Who uses it</p>
   <h2>Built for the desk, not the demo.</h2>
   <div class="grid3">
-    <div class="feat"><span class="tag">Recruiter</span><h3>Before you hit submit</h3><p>One pack, one answer — LEGIT, FAKE, or GOV CHECK PENDING — while the candidate is still yours to fix, not the client's to reject.</p></div>
-    <div class="feat"><span class="tag">Desk lead</span><h3>Same bar for every recruiter</h3><p>Fixed rules, same evidence standard on every pack, and a packet hash per check. No more “looked fine to me” varying by who was busy.</p></div>
+    <div class="feat"><span class="tag">Recruiter</span><h3>Before you hit submit</h3><p>One candidate, one answer — LEGIT, FAKE, or GOV CHECK PENDING — while the candidate is still yours to fix, not the client's to reject.</p></div>
+    <div class="feat"><span class="tag">Desk lead</span><h3>Same bar for every recruiter</h3><p>Fixed rules, same evidence standard on every candidate's documents, and a packet hash per check. No more “looked fine to me” varying by who was busy.</p></div>
     <div class="feat"><span class="tag">Compliance</span><h3>Evidence without the exposure</h3><p>Documents never upload and are never stored. The masked packet and audit hash give you a record to keep without keeping candidate files.</p></div>
   </div>
-  <div class="cta-repeat"><a class="btn" href="#step1">Drop a pack — first 5 checks free</a><span class="small">Run the synthetic sample first — fictional person, zero real data, never uses a free check</span></div>
+  <div class="cta-repeat"><a class="btn" href="#step1">Drop documents — first 5 checks free</a><span class="small">Run the synthetic sample first — fictional person, zero real data, never uses a free check</span></div>
 </section>
 
 
 <section class="mkt" id="credentials">
   <p class="eyebrow">Who built this</p>
   <h2>Built by one person, from the desk where the problem happens.</h2>
-  <p class="lede">Veridict was built by <b>Aman Elugam</b> (<a href="https://github.com/amanvicky" target="_blank" rel="noopener">github.com/amanvicky</a>) after checking US candidate documents by hand — tab-switching between passport copies, I-94 printouts and government portals, with a client submission waiting. That daily pain is the product spec: drop the pack, get one answer, keep the evidence.</p>
+  <p class="lede">Veridict was built by <b>Aman Elugam</b> (<a href="https://github.com/amanvicky" target="_blank" rel="noopener">github.com/amanvicky</a>) after checking US candidate documents by hand — tab-switching between passport copies, I-94 printouts and government portals, with a client submission waiting. That daily pain is the product spec: drop the documents, get one answer, keep the evidence.</p>
   <div class="grid3">
     <div class="feat"><span class="tag">Proof, not claims</span><h3>221 automated tests</h3><p>Run before every release, including false-ready and false-hold cases. Sample evidence packets with SHA-256 fingerprints are published in <a href="#proofs">Proofs</a> — check one yourself.</p></div>
     <div class="feat"><span class="tag">Architecture</span><h3>Local-only by design</h3><p>OCR and every check run inside your browser tab. No account, no analytics, no third-party scripts, candidate documents never stored. Verify it in your network tab.</p></div>
-    <div class="feat"><span class="tag">Record</span><h3>Versioned, dated, reachable</h3><p>Current build <b>v4.3.2 · cache v75</b> · rules reviewed <b>2026-12-31</b>. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with version, browser and document types — never attach candidate documents.</p></div>
+    <div class="feat"><span class="tag">Record</span><h3>Versioned, dated, reachable</h3><p>Current build <b>v4.3.3 · cache v76</b> · rules reviewed <b>2026-12-31</b>. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with version, browser and document types — never attach candidate documents.</p></div>
   </div>
   <p class="lede">No degrees, certifications, client logos or user counts are claimed here, because none are needed to judge Veridict: run the synthetic sample, watch the network tab, compare the packet hash. The evidence is the credential.</p>
 </section>
@@ -819,7 +831,7 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
   <h2>Drop files → live process → LEGIT / FAKE → report.</h2>
   <p class="lede">No forms at all. Drop the files anywhere, read the verdict, send the packet. Every field fills itself from the documents; typing exists only to correct a misread scan — fields are never guessed.</p>
   <div class="grid3">
-    <div class="feat"><div class="num">1</div><h3>Drop the pack</h3><p>Passport, visa, I-94, I-797, EAD, Green Card, state ID, resume — classified and read on this device.</p></div>
+    <div class="feat"><div class="num">1</div><h3>Drop the documents</h3><p>Passport, visa, I-94, I-797, EAD, Green Card, state ID, resume — classified and read on this device.</p></div>
     <div class="feat"><div class="num">2</div><h3>One final conclusion</h3><p>RIGHT only when documents agree and government evidence matches. WRONG on material contradiction. Otherwise INSUFFICIENT EVIDENCE — never dressed up as right.</p></div>
     <div class="feat"><div class="num">3</div><h3>Send the packet</h3><p>Masked Submission Readiness Packet with verdict reasons, missing documents, redaction checklist, checker, vendor, date, and SHA-256 hash. Audit log stays with your company.</p></div>
   </div>
@@ -828,7 +840,7 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 <details class="card collapse"><summary>More</summary>
 
   <div class="fit">
-    <div class="yes"><h3>Built for</h3><p>One recruiter checking one candidate pack before sending it to a client — especially H-1B, L-1, TN, O-1, EAD, Green Card and US citizen profiles.</p></div>
+    <div class="yes"><h3>Built for</h3><p>One recruiter checking one candidate's documents before sending it to a client — especially H-1B, L-1, TN, O-1, EAD, Green Card and US citizen profiles.</p></div>
     <div class="no"><h3>Not a substitute for</h3><p>Form I-9, E-Verify, a background check, immigration counsel, or a government authenticity lookup. It is a document-verification check.</p></div>
   </div>
 
@@ -880,12 +892,12 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
     <div class="feat"><span class="tag">Verify · privacy</span><h3>Nothing uploads — check the network tab</h3><p>Open your browser dev tools, watch the network while you run a check: no document leaves this device. The page runs under a strict content-security policy, loads no third-party script, no analytics, no tracker, and has no account or server to send anything to.</p></div>
     <div class="feat"><span class="tag">Verify · storage</span><h3>What is stored, what is not</h3><p>Stored in this browser only: your options and, if you type them, checker and vendor names. Never stored: candidate documents, extracted fields, or verdicts. On a shared device, clear checker/vendor after use. SSN numbers and wage amounts are never extracted at all.</p></div>
     <div class="feat"><span class="tag">Verify · packet</span><h3>Packet hash = audit hash</h3><p>Every client packet carries a SHA-256 integrity hash, and the audit log your company keeps carries the same hash plus file hashes, checker, vendor, date, tool version and verdict. Compare the two hashes: if they match, the packet was not changed after the check. It is an integrity hash, not a cryptographic signature, and the packet says so.</p></div>
-    <div class="feat"><span class="tag">Verify · verdict</span><h3>Ready is a contract</h3><p>Ready requires attestation, the standard set for the basis present, consistent name and birth date, and — for work visa — a fresh CBP record matching the submitted copy within 45 days and covering the assignment. Incomplete packs never go ready. A passport number without the copy stays review.</p></div>
+    <div class="feat"><span class="tag">Verify · verdict</span><h3>Ready is a contract</h3><p>Ready requires attestation, the standard set for the basis present, consistent name and birth date, and — for work visa — a fresh CBP record matching the submitted copy within 45 days and covering the assignment. Incomplete documents never go ready. A passport number without the copy stays review.</p></div>
     <div class="feat"><span class="tag">Verify · flags</span><h3>! means review, not fake</h3><p>Editor traces and re-saved PDFs are flagged <b>!</b> for review, because merging a PDF leaves the same traces. Hold is reserved for material disagreement: barcode vs print, submitted vs fresh government record, expired or denied status. A flag is a reason to ask for the original — never proof about the person.</p></div>
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v4.3.2</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v4.3.3</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample documentsets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026–2027 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 
@@ -894,12 +906,12 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 
   <p class="eyebrow">Proofs</p>
   <h2>See the proof yourself</h2>
-  <p class="lede">Four sample packets made by the real tool from made-up cases. No real person or company. Each packet has a hash (a fingerprint). The full fingerprints are in PROOFS.md — check one yourself and compare.</p>
+  <p class="lede">Four sample documentsets made by the real tool from made-up cases. No real person or company. Each packet has a hash (a fingerprint). The full fingerprints are in PROOFS.md — check one yourself and compare.</p>
   <div class="packet-pv" aria-label="Made-up examples (Illustrative) evidence packets">
-    <div class="pp-head"><b>Sample packets</b><span>Made-up examples (Illustrative)</span></div>
+    <div class="pp-head"><b>Sample documentsets</b><span>Made-up examples (Illustrative)</span></div>
     <table>
       <tr><td><b>Case</b></td><td><b>Verdict</b></td><td><b>Fingerprint (first 16)</b></td></tr>
-        <tr><td>Clean H-1B pack</td><td><b>LEGIT</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">ca25245160d802ce…</td></tr>
+        <tr><td>Clean H-1B documents</td><td><b>LEGIT</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">ca25245160d802ce…</td></tr>
         <tr><td>Edited I-94 (submitted 2028 vs fresh CBP 2026)</td><td><b>FAKE</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">d5a19da98af9b6d3…</td></tr>
         <tr><td>Green Card basis</td><td><b>LEGIT</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">1e0a2d34920a325a…</td></tr>
         <tr><td>US citizen basis</td><td><b>LEGIT</b></td><td style="font-family:ui-monospace,Menlo,monospace;font-size:12px">42da543148b4c12f…</td></tr>
@@ -907,7 +919,7 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
     <p class="small">Edited date = HOLD. Missing documents never = READY. The packet text is the real record; pictures from the same samples may show an older design.</p>
   </div>
   <div class="grid3">
-    <div class="feat"><span class="tag">Tests</span><h3>221 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good packs, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
+    <div class="feat"><span class="tag">Tests</span><h3>221 tests</h3><p>Run before every release. They check the tool does not say READY when it should not, does not block good documents, and packet and audit fingerprints match. Passing is good proof for those cases — not a safety certificate.</p></div>
     <div class="feat"><span class="tag">Governance</span><h3>30-role review, problems kept open</h3><p>Sequential CEO-to-Chief-of-Staff review recorded with honest blockers: OCR accuracy on poor scans, no enterprise controls or SLA, counsel review before company-wide use.</p></div>
     <div class="feat"><span class="tag">Hashes</span><h3>File fingerprints</h3><p>SHA256SUMS.txt lists every release file; check with <code>sha256sum -c SHA256SUMS.txt</code>. If fingerprints match, the file has not changed since the record was made. That is proof of no change — not a signature.</p></div>
   </div>
@@ -930,7 +942,7 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
   <h2>What it checks. What it never does.</h2>
   <p class="lede">Trust is not a badge on this page. It is the list of things Veridict refuses to claim.</p>
   <div class="trustgrid">
-    <div class="trustrow"><span class="tag">Checks</span><h3>Cross-document agreement</h3><p>Name, birth date, class, dates and numbers compared across the whole pack. Fields are never copied between documents to invent a match.</p></div>
+    <div class="trustrow"><span class="tag">Checks</span><h3>Cross-document agreement</h3><p>Name, birth date, class, dates and numbers compared across the whole set of documents. Fields are never copied between documents to invent a match.</p></div>
     <div class="trustrow"><span class="tag">Checks</span><h3>Barcode vs print, submitted vs fresh</h3><p>MRZ and PDF417 check digits, plus fresh CBP I-94 / USCIS / CEAC evidence diffed against the submitted copies. An edited admit-until cannot hide.</p></div>
     <div class="trustrow"><span class="tag">Checks</span><h3>File-edit traces</h3><p>Re-saves, replaced objects, editor traces and clone-stamp patches flagged for review — a flag means ask for the original, never proof about the person.</p></div>
     <div class="trustrow"><span class="tag">Checks</span><h3>Missing-document chain</h3><p>Exactly which document or official check closes each gap. A passport number without the copy stays review.</p></div>
@@ -945,7 +957,7 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
       <div><dt>Seller</dt><dd>Aman Elugam (amanvicky) — personal project</dd></div>
       <div><dt>Contact</dt><dd><a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a></dd></div>
     </dl>
-    <p class="small">No customer logos, no testimonials, no invented users. Judge Veridict by what you can verify: the network tab, the sandbox packs, the packet/audit hash match, and the limits above.</p>
+    <p class="small">No customer logos, no testimonials, no invented users. Judge Veridict by what you can verify: the network tab, the sandbox documents, the packet/audit hash match, and the limits above.</p>
   </div>
 
 </details>
@@ -957,22 +969,22 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
   <details><summary>Does a flag mean the document is fake?</summary><p>No. Strong traces are flagged <b>!</b> for review. Hold is reserved for material disagreement — barcode vs print, submitted vs fresh government record, expired or denied status.</p></details>
   <details><summary>Green Card and US citizen candidates?</summary><p>Different rules, no visa/I-94 demands. An expired 10-year Green Card or citizen passport is review for evidence strength, not a work-authorization hold.</p></details>
   <details><summary>What should I check before submitting an H-1B candidate?</summary><p>Passport copy, visa, submitted I-94, fresh CBP I-94, I-797 petitioner and validity, and whether the stay covers the assignment. A passport number without the copy stays review.</p></details>
-  <details><summary>Can it detect an edited I-94?</summary><p>It flags editor and re-save traces, then compares the submitted admit-until, class and numbers with a fresh CBP record in the pack. A mismatch is hold; a file flag alone is review, not proof.</p></details>
+  <details><summary>Can it detect an edited I-94?</summary><p>It flags editor and re-save traces, then compares the submitted admit-until, class and numbers with a fresh CBP record in the documents. A mismatch is hold; a file flag alone is review, not proof.</p></details>
   <details><summary>Is this AI judging the candidate?</summary><p>No. Veridict uses fixed, inspectable rules on this device. It checks document evidence for document verification; it does not score, rank, or judge the person.</p></details>
   <details><summary>Why are there no customer logos or testimonials?</summary><p>Because Veridict is new and will not invent them. Judge it by what you can verify: the network tab, the packet/audit hash match, the ready contract, and the stated limits.</p></details>
   <details><summary>How do I verify a client packet later?</summary><p>Compare the SHA-256 hash printed on the packet with the packet hash in the audit log kept by the checking company. Matching hashes mean the packet is unchanged since the check. The hash is integrity evidence, not a signature and not proof a document is genuine.</p></details>
   <details><summary>What happens after the free checks?</summary><p>Your first 5 candidate checks are free in full, no account needed — the complete verification and report, not a demo. After that, verification pauses until premium is activated: unlimited checks plus PDF packet, audit log, expiry watchlist, print, batch queue, saved history, expiry alerts and exports.</p></details>
-  <details><summary>What happens when I reach the free limit?</summary><p>After 5 full free checks, verification locks until premium is activated. Sandbox sample packs keep working and never consume a free check.</p></details>
+  <details><summary>What happens when I reach the free limit?</summary><p>After 5 full free checks, verification locks until premium is activated. Sandbox sample documents keep working and never consume a free check.</p></details>
   <details><summary>What if I am offline, or my licence is blocked?</summary><p>Premium stays active for a 7-day offline grace from the last successful licence heartbeat. A blocked, revoked or expired licence is never bypassed by grace — premium locks with a clear message and a reset route.</p></details>
 
-  <details><summary>We already eyeball every pack. Why change?</summary><p>Eyeballing catches missing pages. It does not catch an edited admit-until, a barcode that disagrees with the printed fields, or an H-1B that covers a different petitioner — those need the fresh government record and field-by-field comparison. Veridict does that part; your judgement still makes the submission call.</p></details>
-  <details><summary>Will this slow my submissions down?</summary><p>The check runs while you watch each stage. The only manual step is the government-site CAPTCHA, which no honest tool should bypass. Catching one bad pack before submission is faster than re-working a client rejection.</p></details>
+  <details><summary>We already eyeball every candidate's documents. Why change?</summary><p>Eyeballing catches missing pages. It does not catch an edited admit-until, a barcode that disagrees with the printed fields, or an H-1B that covers a different petitioner — those need the fresh government record and field-by-field comparison. Veridict does that part; your judgement still makes the submission call.</p></details>
+  <details><summary>Will this slow my submissions down?</summary><p>The check runs while you watch each stage. The only manual step is the government-site CAPTCHA, which no honest tool should bypass. Catching one bad documents before submission is faster than re-working a client rejection.</p></details>
   <details><summary>What if Veridict is wrong about a good candidate?</summary><p>Flags are review, not a finding about the person. Unreadable or unproven never becomes LEGIT, and a flag alone never becomes FAKE — FAKE needs a material contradiction, shown with the exact diff so you can re-check it yourself.</p></details>
-  <details><summary>Can I try it without real candidate documents?</summary><p>Yes. The synthetic sample packs use a fictional person and show a clean LEGIT, an edited-I-94 FAKE, and a GOV CHECK PENDING — without using any of your free checks.</p></details>
+  <details><summary>Can I try it without real candidate documents?</summary><p>Yes. The synthetic sample documents use a fictional person and show a clean LEGIT, an edited-I-94 FAKE, and a GOV CHECK PENDING — without using any of your free checks.</p></details>
   </section>
 
 <div class="final-cta">
-  <h2>Check the pack before the client does.</h2>
+  <h2>Check the documents before the client does.</h2>
   <p>Free, local, nothing uploads. Ready, review, or hold — with every reason.</p>
   <div class="share-row"><a href="#step1">Drop documents</a><button type="button" id="shareBtn">Share Veridict</button></div>
   <p class="small" id="shareStatus" aria-live="polite"></p>
@@ -1021,7 +1033,7 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
     <li>Read on this device. Nothing uploads or is stored.</li>
     <li>Cannot prove a document genuine. Flags are signals, not proof.</li>
     <li>Passport number without copy stays <b>review</b>.</li>
-    <li>Apply the same check consistently; do not demand specific or extra documents because of citizenship, immigration status or national origin.</li>
+    <li>Apply the same check consistently; do not demand specific or extrthe documents because of citizenship, immigration status or national origin.</li>
     <li>Review/hold means resolve the evidence — it is not a finding about the person.</li>
     <li>Only options, checker/vendor names and your free-check count persist in this browser; candidate documents and verdicts are not stored. Clear them on a shared device.</li>
     <li>Keep packet, audit log and fresh official copies together only as long as company policy and counsel require; send the masked packet, not full identity documents, when it answers the client.</li>
@@ -1034,10 +1046,10 @@ dialog#unlockModal::backdrop{background:rgba(6,20,38,.55)}
 
 
 <dialog id="unlockModal" aria-labelledby="unlockTitle"><h2 id="unlockTitle">Free limit reached</h2><p class="small" id="unlockText">Your free candidate checks are used. Premium unlocks unlimited verification, the PDF packet, audit log, history and exports.</p><div class="row" style="margin-top:14px"><button type="button" class="primary" id="unlockGo">Unlock premium</button><button type="button" class="ghost" id="unlockClose">Not now</button></div></dialog>
-<footer>Free to use · Local · © 2026–2027 Aman Elugam. All rights reserved · v4.3.2 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
+<footer>Free to use · Local · © 2026–2027 Aman Elugam. All rights reserved · v4.3.3 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
 </main>
-<script src="core.js?v=4.3.2"></script>
-<script src="heal.js?v=4.3.2"></script>
-<script src="app.js?v=4.3.2"></script>
+<script src="core.js?v=4.3.3"></script>
+<script src="heal.js?v=4.3.3"></script>
+<script src="app.js?v=4.3.3"></script>
 </body>
 </html>

@@ -10,7 +10,7 @@
 //   hold   — a material problem: edited-looking mismatch against fresh government
 //            evidence, expired status, denied case, no recruiter attestation.
 //   review — something is missing or unproven. Resolve it, then re-run.
-//   ready  — recruiter attestation recorded, standard document set for the candidate's basis
+//   ready  — recruiter attestation recorded, standard documents for the candidate's basis
 //            present and consistent. Work-visa: fresh CBP I-94 matches, stay
 //            covers assignment. Green Card / US citizen: work authorization
 //            does not expire with the card or passport; see check() branches.
@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.3.2";
+  const VERSION = "4.3.3";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -1145,7 +1145,7 @@
     const weak = (docs.fileFindings || []).filter(f => f.sev === "review" &&
       /editor|incremental|re-?saved|replaced|clone|noise|sharpness|resampl|metadata|font|invisible|layer|annotation/i.test(f.msg));
     if (weak.length >= 3)
-      add("review", "Tamper accuracy", `${weak.length} independent tamper signals in this pack (${weak.slice(0, 3).map(f => f.area).join(", ")}…). One signal is common after scanning; several together need the first-save originals before verification can complete.`);
+      add("review", "Tamper accuracy", `${weak.length} independent tamper signals in these documents (${weak.slice(0, 3).map(f => f.area).join(", ")}…). One signal is common after scanning; several together need the first-save originals before verification can complete.`);
     // Timeline logic across documents.
     const T = (label, s) => ({ label, dt: d(s), s });
     const seq = [T("passport issue", p.issueDate), T("visa issue", v.issueDate),
@@ -1154,12 +1154,12 @@
       T("EAD valid from", e.validFrom), T("state ID issue", sid.issueDate)].filter(x => x.dt);
     const before = (a, b, msg) => { const x = seq.find(s => s.label === a), y = seq.find(s => s.label === b);
       if (x && y && x.dt > y.dt) add("review", "Timeline accuracy", msg(x, y)); };
-    before("passport issue", "visa issue", (x, y) => `Visa issued ${y.s} before the passport in the pack was issued ${x.s}. Renewed passport can explain it — ask for the old passport/visa transfer evidence.`);
+    before("passport issue", "visa issue", (x, y) => `Visa issued ${y.s} before the passport in the documents was issued ${x.s}. Renewed passport can explain it — ask for the old passport/visa transfer evidence.`);
     before("I-797 received", "I-797 notice", (x, y) => `I-797 notice date ${y.s} is before its received date ${x.s}. Impossible sequence.`);
     before("visa issue", "entry", (x, y) => `Entry ${y.s} predates visa issue ${x.s} for this foil. Confirm this entry was on an earlier visa.`);
     if (sid.issueDate && d(sid.issueDate) && i.entryDate && d(i.entryDate) && d(sid.issueDate) < d(i.entryDate) &&
         !gc.residentSince)
-      add("review", "Timeline accuracy", `State ID issued ${sid.issueDate}, before the latest entry ${i.entryDate} in the pack. Earlier stay can explain it — confirm the candidate's US timeline.`);
+      add("review", "Timeline accuracy", `State ID issued ${sid.issueDate}, before the latest entry ${i.entryDate} in the documents. Earlier stay can explain it — confirm the candidate's US timeline.`);
     if (e.validFrom && e.validTo && d(e.validFrom) && d(e.validTo) &&
         days(d(e.validFrom), d(e.validTo)) > 5 * 366)
       add("review", "Timeline accuracy", `EAD validity ${e.validFrom} to ${e.validTo} is over 5 years, longer than standard EAD periods. Verify category and dates on the card.`);
@@ -1185,7 +1185,7 @@
     const workAuth = workAuthorization(docs, todayStr);
 
     // Explicit attestation only: supplying documents is not consent and
-    // never ticks the box. The recruiter attests they received the pack
+    // never ticks the box. The recruiter attests they received the documents
     // for this submission. `consent` is kept as a legacy alias.
     if (!(docs.recruiterAttested ?? docs.consent))
       F.push({ sev: "hold", area: "Attestation", msg: "Recruiter attestation is not recorded. The recruiter must explicitly tick that these documents were received for verification — a drop never ticks it." });
@@ -1588,9 +1588,9 @@
       else if (!ret) F.push({ sev: "review", area: "Fresh I-94", msg: `Retrieved-on date "${fr.retrievedOn}" is not a real calendar date.` });
       else if (ret > today) F.push({ sev: "review", area: "Fresh I-94", msg: `Fresh CBP I-94 retrieval date ${fr.retrievedOn} is in the future. A field was misread.` });
       else if (days(ret, today) > 45) F.push({ sev: "review", area: "Fresh I-94", msg: `Fresh CBP I-94 was retrieved ${days(ret, today)} days ago. Retrieve it again for this submission.` });
-      else F.push({ sev: "ok", area: "Fresh I-94", msg: `Fresh CBP I-94 in the pack is dated ${fr.retrievedOn}.` });
+      else F.push({ sev: "ok", area: "Fresh I-94", msg: `Fresh CBP I-94 in the documents is dated ${fr.retrievedOn}.` });
     } else {
-      F.push({ sev: "review", area: "Fresh I-94", msg: "No fresh CBP I-94 comparison yet. Add a fresh CBP printout to the pack or record its fields below. This is the check that catches an edited admit-until date." });
+      F.push({ sev: "review", area: "Fresh I-94", msg: "No fresh CBP I-94 comparison yet. Add a fresh CBP printout to the documents or record its fields below. This is the check that catches an edited admit-until date." });
     }
 
     // Expiry timeline. An I-797 extension can lawfully extend stay past the
@@ -1651,7 +1651,7 @@
     if (gb.ceacStale)
       F.push({ sev: "review", area: "CEAC", msg: "! Application / DS-160 ID changed after the CEAC status was recorded, so that status is stale and no longer counts. Re-check CEAC for the current ID." });
     if (n.receipt && !gb.uscisStatus && !isGC && !isCitizen)
-      F.push({ sev: "review", area: "USCIS", msg: `Receipt ${mask(n.receipt)} supplied but no USCIS case status recorded. Check egov.uscis.gov from the receipt in the pack and record the result.` });
+      F.push({ sev: "review", area: "USCIS", msg: `Receipt ${mask(n.receipt)} supplied but no USCIS case status recorded. Check egov.uscis.gov from the receipt in the documents and record the result.` });
     if (gb.uscisStatus) {
       const s = gb.uscisStatus.toLowerCase();
       if (/denied|revoked|rejected|terminated|withdrawn|dismissed|card was returned|notice was returned|intent to deny/.test(s))
@@ -1747,7 +1747,7 @@
 
 
   // ---- Per-document genuineness evidence score ----
-  // The pack can be INSUFFICIENT (missing passport/gov evidence) while each
+  // The documents can be INSUFFICIENT (missing passport/gov evidence) while each
   // GIVEN document still gets judged on its own traces, by several ways:
   // file structure, readable content, internal fields, cross-document
   // agreement, and government evidence. The score is evidence strength,
@@ -1759,7 +1759,7 @@
     // Only files actually dropped are scored. Typed/pasted fields and a
     // recorded government result are evidence inputs, not given documents:
     // inventing documents from them gave phantom scores (and phantom
-    // file-forensics passes) for packs where no file existed. Fresh CBP
+    // file-forensics passes) for documents where no file existed. Fresh CBP
     // is government evidence, scored through the gov stage, not as a
     // submitted document.
     const classified = ((intake && intake.classified) || docs.classified || [])
@@ -1898,7 +1898,7 @@
             : (found.length ? "fields read: " + found.join(", ") : "no internal fields read") },
         { id:"cross", label:"Cross-document agreement", score:crossScore, max:20,
           state: mismatches ? "fail" : matches ? "pass" : "unproven",
-          detail: myRows.length ? `${matches} match(es), ${mismatches} mismatch(es) against the rest of the pack`
+          detail: myRows.length ? `${matches} match(es), ${mismatches} mismatch(es) against the rest of the documents`
             : "no comparable field pair read yet — neither agreement nor contradiction" },
         { id:"gov", label:"Government evidence", score:govScore, max:15,
           state: govState, detail: govDetail }
@@ -1941,12 +1941,12 @@
           && ["us-citizen","green-card"].includes(flow.basis) ? "done" : "blocked";
     const stages = [
       { id: "intake", label: "Intake + OCR reading", state: docs.sample ? "done" : !hasFiles || !fieldsRead ? "blocked" : "done",
-        detail: docs.sample ? "Sample pack — synthetic documents read in this browser tab; no real candidate, no free check used." : hasFiles && !fieldsRead ? "Files received, but no fields could be read from them yet — clearer copies are needed before checks can run."
+        detail: docs.sample ? "Sample documents — synthetic documents read in this browser tab; no real candidate, no free check used." : hasFiles && !fieldsRead ? "Files received, but no fields could be read from them yet — clearer copies are needed before checks can run."
           : hasFiles ? "Files classified, scans read on-device, fields extracted. Nothing uploads."
           : hasDocs ? "Fields were pasted/typed — no file was read, so no OCR or file evidence exists for this check."
           : "No documents given yet — nothing has been read." },
       { id: "forensics", label: "File + pixel forensics", state: docs.sample ? "done" : !(docs.fileFindings || []).length ? "blocked" : has("hold", /file|image|editor|incremental|metadata|font|patch|noise/i) ? "failed" : "done",
-        detail: docs.sample ? "Sample pack — synthetic files checked the same way; no real document forensics claimed." : (docs.fileFindings || []).length ? "Editor traces, re-saves, pasted patches and metadata checked on every file." : "No file dropped yet — typed fields alone get no file forensics." },
+        detail: docs.sample ? "Sample documents — synthetic files checked the same way; no real document forensics claimed." : (docs.fileFindings || []).length ? "Editor traces, re-saves, pasted patches and metadata checked on every file." : "No file dropped yet — typed fields alone get no file forensics." },
       { id: "identity", label: "Identity cross-check", state: !(docs.candidate || {}).name ? "blocked" : has("hold", /name|dob|passport|mrz|barcode|mismatch/i) ? "failed" : "done",
         detail: "Name, birth date, passport, MRZ and barcode compared across documents." },
       { id: "status", label: "Status, class + dates",
@@ -1999,7 +1999,7 @@
   // official check or document to ask for, with a link to the
   // official site and the fields to compare when the evidence comes back.
   // Nothing is scraped, no captcha is solved, nobody logs in as the candidate.
-  // Fresh official copies arrive as documents in the pack; the tool compares.
+  // Fresh official copies arrive as documents in the documents; the tool compares.
   const OFFICIAL = {
     cbpI94: "https://i94.cbp.dhs.gov/",
     uscisStatus: "https://egov.uscis.gov/",
@@ -2035,17 +2035,17 @@
           "", ["name spelling", "date of birth", "expiry", "MRZ check digits"], "needed");
       if (p.number)
         step("fresh-cbp-i94", "Passport number + name + date of birth", p.number,
-          "Get the fresh CBP most-recent-I-94 printout in the document pack and drop it here; it is auto-detected and compared with the submitted copy.",
+          "Get the fresh CBP most-recent-I-94 printout in the document documents and drop it here; it is auto-detected and compared with the submitted copy.",
           OFFICIAL.cbpI94, ["admit-until", "class of admission", "admission number", "passport number"],
           fr.admitUntil ? "done" : "needed");
       if (n.receipt)
         step("uscis-case-status", "I-797 receipt number", n.receipt,
-          "Check USCIS case status from the receipt in the pack and record the exact wording.",
+          "Check USCIS case status from the receipt in the documents and record the exact wording.",
           OFFICIAL.uscisStatus, ["approved vs pending/denied", "form type", "petitioner", "validity dates"],
           govBinding(docs).uscisStatus ? "done" : "needed");
       if (v.applicationId || (docs.ds160 || {}).applicationId)
         step("ceac-visa-status", "Visa application / DS-160 ID", v.applicationId || "",
-          "Record CEAC visa application status for the application ID in the pack. Covers the application, not current stay.",
+          "Record CEAC visa application status for the application ID in the documents. Covers the application, not current stay.",
           OFFICIAL.ceac, ["issued vs refused/processing", "visa class"],
           govBinding(docs).ceacStatus ? "done" : "needed");
       if (e.receipt)
@@ -2108,7 +2108,7 @@
       const doc = conn(k);
       if (doc.receipt)
         step(k + "-case-status", CONNECTING_LABELS[k] + " receipt number", doc.receipt,
-          `Check the ${form} case status on USCIS from the receipt in the pack and record the exact wording.`,
+          `Check the ${form} case status on USCIS from the receipt in the documents and record the exact wording.`,
           OFFICIAL.uscisStatus, ["approved vs pending/denied", "form type", "name", "dates"],
           govBinding(docs).uscisStatus ? "done" : "needed");
       else if (Object.values(doc).some(v => v !== "" && v != null && v !== false))
@@ -2129,12 +2129,12 @@
       receiptStep("i539", "I-539", OFFICIAL.i539);
       if (conn("ds160").applicationId)
         step("ds160-ceac", "DS-160 application ID", conn("ds160").applicationId,
-          "Record CEAC visa status for the DS-160 ID in the pack; issued/refused/processing.",
+          "Record CEAC visa status for the DS-160 ID in the documents; issued/refused/processing.",
           OFFICIAL.ceac, ["issued vs refused", "visa class", "location"],
           govBinding(docs).ceacStatus ? "done" : "needed");
       if (conn("i20").sevisId)
         step("sevis-dso", "SEVIS ID on I-20", conn("i20").sevisId,
-          "SEVIS is not a public lookup: use the DSO confirmation document in the pack. Do not log in as the student.",
+          "SEVIS is not a public lookup: use the DSO confirmation document in the documents. Do not log in as the student.",
           OFFICIAL.sevis, ["program dates", "OPT recommendation", "employer on STEM I-20"], "needed");
     }
     receiptStep("i140", "I-140", OFFICIAL.i140);
@@ -2150,7 +2150,7 @@
         OFFICIAL.ssaCard, ["legend wording", "name"], "done");
     if (conn("travelHistory").latestEntry || conn("travelHistory").entries)
       step("travel-history-compare", "CBP travel history", (docs.passport || {}).number,
-        "Compare the CBP travel-history copy in the pack: latest entry against the submitted I-94.",
+        "Compare the CBP travel-history copy in the documents: latest entry against the submitted I-94.",
         OFFICIAL.cbpTravel, ["latest entry date", "class", "admit-until"],
         fr.admitUntil ? "done" : "needed");
     for (const k of ["offerLetter","paystub","w2"])
@@ -2209,7 +2209,7 @@
   // document unlocks: identifiers read from it (passport number, receipt,
   // application ID, class, employer...) generate the related government
   // records and companion documents to fetch next, in priority order, so
-  // the whole pack is gathered as early as possible. A route whose
+  // the whole set of documents is gathered as early as possible. A route whose
   // identifier was not read yet is "needs-read" (clearer scan / type it),
   // never a blocker for the other routes. A route with no lawful fetch
   // (no public lookup exists) is listed once as ignore — tried, closed,
@@ -2418,7 +2418,7 @@
         "EAD card issued from this recommendation.");
       add("i20", "sevisLookup", "SEVIS record lookup", "SEVIS ID",
         (docs.i20 || {}).sevisId, "ignore", 9,
-        "SEVIS is not a public lookup — ignored. DSO confirmation document in the pack carries this; never log in as the student.", "");
+        "SEVIS is not a public lookup — ignored. DSO confirmation document in the documents carries this; never log in as the student.", "");
     }
     if (present.has("lca"))
       add("lca", "lcaDisclosure", "DOL LCA disclosure comparison", "LCA case number",
@@ -2663,7 +2663,7 @@
       if (present.has(k))
         add(k, "taxTranscript", "IRS tax transcript", "employer on " + label(k),
           (docs[k] || {}).employer, "ignore", 9,
-          "IRS transcripts are the candidate's own record, not a recruiter fetch — ignored. Employer/year agreement in the pack carries this.", "");
+          "IRS transcripts are the candidate's own record, not a recruiter fetch — ignored. Employer/year agreement in the documents carries this.", "");
     if (present.has("travelHistory"))
       ask("travelHistory", "passport", "entries on travel history", name, 2,
         "passport entry stamps/pages must agree with the government entry list.");
@@ -3153,7 +3153,7 @@
     const { sur, giv } = surnameGiven(t);
     if (sur && giv) set(out.candidate, "name", (giv + " " + sur).replace(/\s+/g, " ").trim(), "name (given + surname)");
     // Labelled fields land on their own document, not only the candidate:
-    // a pasted pack stating passport/visa/I-94/I-797 fields must fill
+    // a pasted documents stating passport/visa/I-94/I-797 fields must fill
     // those documents so cross-checks compare real per-document values.
     const dateAfter = labels => firstDateAfter(t, labels);
     set(out.passport, "name", grab(/passport name\s*[:\-]\s*([A-Za-z][A-Za-z .,'-]{2,60})/i), "passport name");
@@ -3221,7 +3221,7 @@
       if (doc.name) doc.name = trimLabelTail(doc.name);
     if (out.i797.employer) out.i797.employer = trimLabelTail(out.i797.employer);
     if (out.candidate.submittingEmployer) out.candidate.submittingEmployer = trimLabelTail(out.candidate.submittingEmployer);
-    // Sectioned pack ("Passport\n...\nI-94\n...\nI-797\n..."): run the
+    // Sectioned documents ("Passport\n...\nI-94\n...\nI-797\n..."): run the
     // per-document extractor on each section so generic labels (Name,
     // Expiry, Class, Valid From) map to the document they sit under.
     if (!_inSection) {
@@ -3343,7 +3343,7 @@
         class: cls, passportNo: passNo || base.i94.passportNo || "",
         dob: i94Dob,
         // CBP printout says Country of Citizenship; the fetch form asks
-        // issuing country — same value for the passport in the pack.
+        // issuing country — same value for the passport in the documents.
         countryIssuance: grab(/country of (?:issuance|citizenship|nationality)\s*[:\-]?\s*([A-Za-z][A-Za-z .'-]{1,50})/i),
         entryDate: i94Entry,
         admitUntil: i94Admit,
@@ -3388,7 +3388,7 @@
       }
       // Composite EAD scans (front + back / approval letter on one page)
       // read the receipt token and TD1 card MRZ even when the small
-      // front-of-card labels garble; both are real fields on the pack.
+      // front-of-card labels garble; both are real fields on the documents.
       out.ead.receipt = base.i797.receipt || (grab(/\b([A-Z]{3}\d{10})\b/) || "").toUpperCase();
       const mrzLines = t.toUpperCase().split(/\r?\n/).map(x => x.replace(/\s+/g, ""))
         .filter(x => x.length >= 24 && x.length <= 36 && /^[A-Z0-9<]+$/.test(x));
@@ -3697,7 +3697,7 @@
     if (basis === "work-visa") {
       if (!present.has("passport") || p.numberOnly)
         add("Passport bio page", [
-          alt("Fresh CBP I-94 printout in the pack", "Passport number, class and admit-until as CBP recorded them",
+          alt("Fresh CBP I-94 printout in the documents", "Passport number, class and admit-until as CBP recorded them",
             "Does not show name spelling, date of birth, passport expiry or edits on the bio page", "review until bio page seen", OFFICIAL.cbpI94),
           alt("Visa foil copy", "Name, class, passport number the visa was issued into",
             "Visa expiry is entry validity, not stay; no date of birth/expiry of passport", "review"),
@@ -3718,14 +3718,14 @@
         ]);
       if (!present.has("i94"))
         add("Submitted I-94 copy", [
-          alt("Fresh CBP I-94 printout in the pack", "The official current record: class, admit-until, admission number",
+          alt("Fresh CBP I-94 printout in the documents", "The official current record: class, admit-until, admission number",
             "Nothing to compare an edited copy against, so ask what the candidate originally sent", "replaces the submitted copy", OFFICIAL.cbpI94),
           alt("I-797 with attached I-94 (approval notice tear-off)", "Stay granted by USCIS after extension/change of status",
             "CBP site may not show a USCIS-issued I-94; a CBP no-result is not proof of a fake", "supporting evidence")
         ]);
       if (["H1B", "L1", "L1A", "L1B", "O1", "O1A", "O1B"].includes(k) && !present.has("i797"))
         add("I-797 approval notice", [
-          alt("USCIS case status recorded as Approved (receipt number in the pack)",
+          alt("USCIS case status recorded as Approved (receipt number in the documents)",
             "A case with that receipt was approved", "Does not show petitioner, class validity dates or beneficiary name as printed", "review until notice seen", OFFICIAL.uscisStatus),
           alt("Visa foil annotation + I-94 class", "Class and often petitioner name at issuance",
             "Petitioner/validity may have changed since issuance (transfer, amendment)", "review")
@@ -3745,7 +3745,7 @@
         ]);
       if (!fr.admitUntil)
         add("Fresh CBP I-94 comparison", [
-          alt("Fresh CBP I-94 printout in the pack", "Official record compared field by field",
+          alt("Fresh CBP I-94 printout in the documents", "Official record compared field by field",
             "No public API exists for agencies; anyone offering passport-number lookup is guessing", "required for ready", OFFICIAL.cbpI94)
         ]);
     }
@@ -3775,7 +3775,7 @@
       if (!present.has("stateId"))
         add("State ID", [
           alt("Green Card alone", "Form I-9 List A: identity and work authorization together",
-            "Nothing else is needed for I-9; do not demand extra documents", "not required")
+            "Nothing else is needed for I-9; do not demand extrthe documents", "not required")
         ]);
     }
     if (basis === "us-citizen") {
@@ -3827,7 +3827,7 @@
       ]);
     if (!connHas("i485") && normalizeCategory((docs.ead || {}).category) === "C09")
       add("I-485 receipt notice", [
-        alt("USCIS case status for the I-485 receipt (receipt in the pack)", "Adjustment case pending/approved",
+        alt("USCIS case status for the I-485 receipt (receipt in the documents)", "Adjustment case pending/approved",
           "Needs the receipt number from the candidate", "review until receipt seen", OFFICIAL.uscisStatus)
       ], "A C09 EAD rests on a pending I-485; without the receipt the chain has a gap.");
     if (!connHas("ead") && connHas("i765"))
@@ -3869,7 +3869,7 @@
       ]);
     if (basis === "work-visa" && !connHas("travelHistory"))
       add("CBP travel history", [
-        alt("Fresh CBP I-94 printout in the pack", "Most recent admission, class and admit-until",
+        alt("Fresh CBP I-94 printout in the documents", "Most recent admission, class and admit-until",
           "Travel history adds entry pattern; the latest I-94 controls stay", "supporting evidence", OFFICIAL.cbpTravel)
       ]);
     if (!present.has("resume"))
@@ -3901,7 +3901,7 @@
       if (["H1B", "L1", "L1A", "L1B", "O1", "O1A", "O1B"].includes(k)) required.push(["i797", "I-797 approval notice"]);
       if (k === "F1" || k === "H4") required.push(["ead", "EAD card"]);
       if (!present.has("freshI94") && !(docs.freshI94 || {}).admitUntil)
-        recommended.push({ type: "freshI94", label: "Fresh CBP I-94 printout in the pack" });
+        recommended.push({ type: "freshI94", label: "Fresh CBP I-94 printout in the documents" });
     }
     const missing = required.filter(([type]) => !present.has(type)).map(([type, label]) => ({ type, label }));
     if (!present.has("resume")) recommended.push({ type: "resume", label: "Resume for the client packet" });
@@ -3930,7 +3930,7 @@
   }
   function intakePack(files, opts) {
     opts = opts || {};
-    const docs = { recruiterAttested: !!(opts.recruiterAttested ?? opts.consent), consent: !!(opts.recruiterAttested ?? opts.consent), basis: opts.basis || "",
+    const docs = { sample: !!opts.sample, recruiterAttested: !!(opts.recruiterAttested ?? opts.consent), consent: !!(opts.recruiterAttested ?? opts.consent), basis: opts.basis || "",
       candidate: { name: "", dob: "", assignmentEnd: opts.assignmentEnd || "",
         submittingEmployer: opts.submittingEmployer || "" },
       passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {}, resume: {}, stateId: {},
@@ -4269,9 +4269,9 @@
   }
 
   // ---- One-flow government verification ----
-  // The buyable flow: drop pack -> Veridict tells you exactly which official
+  // The buyable flow: drop documents -> Veridict tells you exactly which official
   // checks this candidate needs, hands you copy-ready values read from the
-  // pack, you check on the government site (human/CAPTCHA, no scraping),
+  // documents, you check on the government site (human/CAPTCHA, no scraping),
   // paste/drop the result back, and the conclusion updates by itself.
   function govFlow(docs, dateStr) {
     docs = docs || {};
@@ -4281,14 +4281,14 @@
     const receipt = n.receipt || e.receipt || "";
     const ds160 = (docs.ds160 || {}).applicationId || v.applicationId || "";
     // No invented checks: CBP is generated only when work-visa evidence is
-    // actually in the pack (or the basis was picked explicitly), and CEAC
+    // actually in the documents (or the basis was picked explicitly), and CEAC
     // only when a DS-160/application ID exists to check — a visa class
     // alone cannot run CEAC, so counting it inflates the total.
     const workEvidence = ["WORKVISA","VISA","EAD","NONIMMIGRANT"].includes(norm(docs.basis || c.basis || ""))
       || !!(v.class || i94.class || fr.class || n.class || n.receipt || e.category || e.receipt || ds160);
     // A classified visa/I-94/I-797/EAD file whose fields OCR could not
     // read still generates its government check — as NEEDS-READ, never
-    // "NOT NEEDED" (that closed the gov stage as done on unread packs).
+    // "NOT NEEDED" (that closed the gov stage as done on unread documents).
     const present = new Set(docs.presentTypes || []);
     for (const x of docs.classified || []) if (x && x.type) present.add(x.type);
     const cbpDocPresent = ["visa","i94","i797","ead","ds160"].some(k => present.has(k));
@@ -4306,7 +4306,7 @@
       : (fr.class || fr.admitUntil || fr.passportNo || fr.admissionNo) ? "recorded" : "not-recorded";
     const cf = pairs => pairs.filter(([, val]) => val).map(([label, value]) => ({ label, value: String(value) }));
     // CBP's Country of Citizenship is a typeahead showing "India (IND)".
-    // The pack may carry the name ("INDIA") or the MRZ code ("IND") —
+    // The documents may carry the name ("INDIA") or the MRZ code ("IND") —
     // either alone can pick the wrong suggestion, so send CBP's own format.
     const cbpCountry = raw => {
       const MAP = { IND:"India",PAK:"Pakistan",BGD:"Bangladesh",NPL:"Nepal",LKA:"Sri Lanka",CHN:"China",PHL:"Philippines",VNM:"Vietnam",MEX:"Mexico",CAN:"Canada",GBR:"United Kingdom",USA:"United States",ARE:"United Arab Emirates",SAU:"Saudi Arabia",KOR:"South Korea",JPN:"Japan",AUS:"Australia",DEU:"Germany",FRA:"France",ESP:"Spain",ITA:"Italy",BRA:"Brazil",NGA:"Nigeria",KEN:"Kenya",ETH:"Ethiopia",IDN:"Indonesia",MYS:"Malaysia",SGP:"Singapore",THA:"Thailand",MMR:"Myanmar",AFG:"Afghanistan",IRN:"Iran",IRQ:"Iraq",TUR:"Turkey",RUS:"Russia",UKR:"Ukraine",POL:"Poland",ROU:"Romania",COL:"Colombia",PER:"Peru",VEN:"Venezuela",GTM:"Guatemala",HND:"Honduras",SLV:"El Salvador",DOM:"Dominican Republic",JAM:"Jamaica",HTI:"Haiti",CUB:"Cuba",ARG:"Argentina",CHL:"Chile",ZAF:"South Africa",EGY:"Egypt",MAR:"Morocco",DZA:"Algeria",ISR:"Israel",JOR:"Jordan",LBN:"Lebanon",KWT:"Kuwait",QAT:"Qatar",OMN:"Oman",NZL:"New Zealand",IRL:"Ireland",NLD:"Netherlands",BEL:"Belgium",CHE:"Switzerland",AUT:"Austria",SWE:"Sweden",NOR:"Norway",DNK:"Denmark",FIN:"Finland",PRT:"Portugal",GRC:"Greece",CZE:"Czechia",SVK:"Slovakia",HUN:"Hungary",BGR:"Bulgaria",HRV:"Croatia",SRB:"Serbia",ALB:"Albania",GEO:"Georgia",ARM:"Armenia",AZE:"Azerbaijan",KAZ:"Kazakhstan",UZB:"Uzbekistan",MNG:"Mongolia",KHM:"Cambodia",LAO:"Laos",FJI:"Fiji",GUY:"Guyana",TTO:"Trinidad and Tobago",CRI:"Costa Rica",PAN:"Panama",ECU:"Ecuador",BOL:"Bolivia",PRY:"Paraguay",URY:"Uruguay",GHA:"Ghana",CMR:"Cameroon",SEN:"Senegal",UGA:"Uganda",TZA:"Tanzania",ZWE:"Zimbabwe",AGO:"Angola" };
@@ -4349,8 +4349,8 @@
           : (present.has("i797") || present.has("ead")) ? "needs-read" : "not-needed",
         captcha: "If USCIS shows a CAPTCHA, only a human may solve it — Veridict never solves or bypasses it. The automatic API option below avoids this check entirely.",
         instruction: receipt ? "One click copies the receipt number and opens USCIS Case Status. Paste, solve any CAPTCHA once, check — then copy the status wording and paste it back here (or paste a screenshot). Or use the automatic API option below: no CAPTCHA at all."
-          : (present.has("i797") || present.has("ead")) ? "An approval/EAD file is in the pack but its receipt number was not read yet — this check unlocks when the receipt is read or typed."
-          : "No receipt number in this pack, so no USCIS case check is generated.",
+          : (present.has("i797") || present.has("ead")) ? "An approval/EAD file is in the documents but its receipt number was not read yet — this check unlocks when the receipt is read or typed."
+          : "No receipt number in these documents, so no USCIS case check is generated.",
         copyFields: cf([["Receipt number", receipt]]) },
       { id: "ceac", label: "CEAC — visa application status", url: "https://ceac.state.gov/ceacstattracker/status.aspx",
         needed: basis === "work-visa" && (!!ds160 || !!gov.ceacStatus || present.has("visa") || present.has("ds160")),
@@ -4384,11 +4384,11 @@
       nextStep: next ? next.id : "",
       gate: needed.some(s => s.state === "mismatch") ? "Government record MISMATCHES the submitted copy — FAKE until the original/fresh record resolves it."
         : adverse ? "Government evidence is ADVERSE (denied/refused/withdrawn) — FAKE on this record."
-        : done.length === needed.length && needed.length > 0 ? "Government evidence recorded for every generated check. The conclusion above is final for this pack."
+        : done.length === needed.length && needed.length > 0 ? "Government evidence recorded for every generated check. The conclusion above is final for these documents."
         : pendingCount && done.length < needed.length ? (done.length
             ? done.length + "/" + needed.length + " government checks recorded; the remaining check is waiting on a clearer read — re-drop clearer copies or type the missing values."
             : "Government checks are waiting on a clearer read — identifiers were not extracted from the documents yet, so no official check can run. Re-drop clearer copies or type the missing values; the checks unlock automatically.")
-        : needed.length === 0 ? "No government check is generated yet — drop documents first; checks appear only for identifiers actually in the pack."
+        : needed.length === 0 ? "No government check is generated yet — drop documents first; checks appear only for identifiers actually in the documents."
         : "Government evidence is incomplete — conclusion cannot become LEGIT until the government check" + (needed.length - done.length > 1 ? "s" : "") + " above " + (needed.length - done.length > 1 ? "are" : "is") + " recorded" + (needed.some(s => s.id === "cbp" && s.state === "recorded") ? " in full (fresh CBP class + admit-until must match the submitted copy)" : "") + ". A mismatch turns it FAKE." };
   }
 
@@ -4564,7 +4564,7 @@
     const received = (intake.classified || []).map(x =>
       `- ${oneLine(x.label)}${x.sha256 ? " (sha256 " + String(x.sha256).slice(0, 16) + "…)" : ""}`);
     const missingLabels = (intake.missing || []).map(x => x.label);
-    // Alternatives only for documents actually missing in this pack. The old
+    // Alternatives only for documents actually missing in these documents. The old
     // packet listed alternatives for present documents next to "nothing
     // missing" — a contradiction in client-facing output.
     const missingTypes = new Set((intake.missing || []).map(x => x.type));
@@ -4583,7 +4583,7 @@
         keyDates.push(`- Passport ${mask(docs.passport.number)} expires ${docs.passport.expiry || "—"}${docs.passport.numberOnly ? " (number only, copy not seen)" : ""}`);
       if ((docs.visa || {}).class) keyDates.push(`- Visa ${docs.visa.class} expires ${docs.visa.expiry || "—"}`);
       if ((docs.i94 || {}).admitUntil || (docs.freshI94 || {}).admitUntil)
-        keyDates.push(`- I-94 admit until ${(docs.i94 || {}).admitUntil || "—"}; fresh CBP admit until ${(docs.freshI94 || {}).admitUntil || "not in pack"}${(docs.freshI94 || {}).retrievedOn ? " (dated " + docs.freshI94.retrievedOn + ")" : ""}`);
+        keyDates.push(`- I-94 admit until ${(docs.i94 || {}).admitUntil || "—"}; fresh CBP admit until ${(docs.freshI94 || {}).admitUntil || "not in documents"}${(docs.freshI94 || {}).retrievedOn ? " (dated " + docs.freshI94.retrievedOn + ")" : ""}`);
       if ((docs.i797 || {}).validTo || (docs.i797 || {}).employer)
         keyDates.push(`- I-797 petitioner ${oneLine(docs.i797.employer) || "—"}, valid to ${docs.i797.validTo || "—"}, receipt ${mask(docs.i797.receipt)}`);
       if ((docs.ead || {}).category) keyDates.push(`- EAD ${docs.ead.category} valid to ${docs.ead.validTo || "—"}`);
@@ -4715,7 +4715,7 @@
       "- [ ] If the verdict is NOT PROVEN YET or REVIEW, resolve the reasons above before submission — do not forward as ready.",
       "", "## Limits",
       "Trust-nobody verification: documents are assumed possibly fake or unauthorized until independent traces agree.",
-      "Local document checks plus official-source copies in the pack. Not a government determination, not Form I-9, not E-Verify, not legal advice. Documents were not uploaded by Veridict."
+      "Local document checks plus official-source copies in the documents. Not a government determination, not Form I-9, not E-Verify, not legal advice. Documents were not uploaded by Veridict."
     ];
     const body = scrubIdentifiers(lines.join("\n"), docs);
     const hash = packetHash(body, docs, result, intake);
@@ -4962,7 +4962,7 @@
       "## What Veridict is",
       "A pre-submission risk and compliance packet for candidate documents supplied for verification: one readiness verdict (ready / review / NOT PROVEN YET) with reasons, missing documents and a redaction checklist, produced locally on the recruiter's device.",
       "It is not a government determination, Form I-9, E-Verify, background-check report, or legal advice.",
-      "Ready, review and hold describe submission readiness from the documents and evidence in the pack.", "",
+      "Ready, review and hold describe submission readiness from the documents and evidence in the documents.", "",
       "## Security and privacy",
       "- Documents are read in the browser on the recruiter's device and are not uploaded by Veridict.",
       "- No account, analytics, advertising tracker or third-party script is used by the checker page.",
@@ -4977,7 +4977,7 @@
       "- File-format flags are review signals, not proof of forgery. Material disagreement can hold submission.",
       "- Government sites are not scraped; captchas are not solved; nobody logs in as the candidate.",
       "- E-Verify and Form I-9 are after-hire employer processes and must not be used to pre-screen.",
-      "- Apply the same verification check consistently. Do not demand a specific document, or extra documents, because of citizenship, immigration status or national origin; have counsel review the request list.",
+      "- Apply the same verification check consistently. Do not demand a specific document, or extrthe documents, because of citizenship, immigration status or national origin; have counsel review the request list.",
       "- A hold or review is a reason to resolve evidence, not a finding about the person and not an instruction to reject them.", "",
       "## Licence",
       "- Premium licence is single-seat: one named individual, one workspace. Sharing a key across desks, devices or recruiters is a licence breach and may result in revocation without refund.",
@@ -5050,17 +5050,17 @@
 
   const CHECKLISTS = {
     "H-1B": ["Passport bio page + MRZ", "H-1B visa foil (if stamped)", "Submitted I-94 copy",
-      "Fresh CBP I-94 printout in the pack", "I-797 approval notice with receipt", "I-129 petition + certified LCA (supporting)", "Resume"],
+      "Fresh CBP I-94 printout in the documents", "I-797 approval notice with receipt", "I-129 petition + certified LCA (supporting)", "Resume"],
     "OPT": ["Passport bio page + MRZ", "F-1 visa foil", "Submitted I-94 copy",
-      "Fresh CBP I-94 printout in the pack", "EAD card", "I-20 with OPT recommendation", "I-765 receipt if EAD pending", "Resume"],
+      "Fresh CBP I-94 printout in the documents", "EAD card", "I-20 with OPT recommendation", "I-765 receipt if EAD pending", "Resume"],
     "STEM OPT": ["Passport bio page + MRZ", "F-1 visa foil", "Submitted I-94 copy",
-      "Fresh CBP I-94 printout in the pack", "STEM EAD card", "I-20 with STEM recommendation", "Resume"],
+      "Fresh CBP I-94 printout in the documents", "STEM EAD card", "I-20 with STEM recommendation", "Resume"],
     "TN": ["Passport bio page + MRZ", "Submitted I-94 copy showing TN",
-      "Fresh CBP I-94 printout in the pack", "Support letter / credentials", "Resume"],
+      "Fresh CBP I-94 printout in the documents", "Support letter / credentials", "Resume"],
     "L-1": ["Passport bio page + MRZ", "L-1 visa foil", "Submitted I-94 copy",
-      "Fresh CBP I-94 printout in the pack", "I-797 / blanket L evidence", "Resume"],
+      "Fresh CBP I-94 printout in the documents", "I-797 / blanket L evidence", "Resume"],
     "O-1": ["Passport bio page + MRZ", "O-1 visa foil", "Submitted I-94 copy",
-      "Fresh CBP I-94 printout in the pack", "I-797 approval (petitioner/agent)", "Petition work plan / itinerary", "Resume"],
+      "Fresh CBP I-94 printout in the documents", "I-797 approval (petitioner/agent)", "Petition work plan / itinerary", "Resume"],
     "EAD": ["EAD card front and back", "Category check against status", "Receipt notice if renewal/auto-extension claimed",
       "Passport or state ID for identity", "Resume"],
     "Green Card": ["Green Card front (name, USCIS/A-number, category, resident since, card expires)",
@@ -5079,7 +5079,7 @@
       : /^H-?1/i.test(cls || "") ? "H-1B" : null);
     return k ? { class: k, items: CHECKLISTS[k] }
       : { class: cls || "General", items: ["Passport bio page + MRZ", "Visa foil", "Submitted I-94 copy",
-          "Fresh CBP I-94 printout in the pack", "Approval notice / EAD if applicable", "Resume"] };
+          "Fresh CBP I-94 printout in the documents", "Approval notice / EAD if applicable", "Resume"] };
   }
 
   // Text inside a file, read locally. Plain text directly; PDF text-showing
@@ -5213,7 +5213,7 @@
   // ---- Free limit: premium is the verification itself ----
   // First FREE_CHECK_LIMIT candidate checks are free in full (reading,
   // forensics, cross-checks, government evidence, verdict, report) so the
-  // value is proven on real packs. After that the core locks until a
+  // value is proven on real candidate's documents. After that the core locks until a
   // premium licence is activated; premium is unlimited checks plus the
   // team outputs. Only a count is stored locally — never candidate data.
   // The count is sealed: editing it down without the seal is tampering
@@ -5238,7 +5238,7 @@
 
   // Real scanned PDFs: page images are DCTDecode (JPEG) or FlateDecode
   // (raw RGB/gray, common for state-ID scans). JPEG-only extraction left
-  // Flate packs with zero fields. Parse image XObjects with exact stream
+  // Flate documents with zero fields. Parse image XObjects with exact stream
   // offsets; tiny strips/logos are not document pages.
   function pdfImageXObjects(bytes) {
     const s = Array.from(bytes || [], b => String.fromCharCode(b)).join("");
@@ -5300,7 +5300,7 @@
   }
   // Stop OCR passes once fields are actually read — a card with every
   // field in 400 chars must not run seven passes chasing 1200 chars
-  // (the real-time stall on genuine packs).
+  // (the real-time stall on genuine documents).
   // Fields a clean read of each document should yield. OCR passes keep
   // running (budget-guarded) until the target is met: stopping at a
   // char count left real driver licences at 2 fields and visa foils at
@@ -5334,7 +5334,7 @@
   // Anchor keywords prove a text layer / OCR pass actually read a document,
   // not just page furniture. A PDF whose embedded text has no anchors (or
   // no extracted fields for its type) is treated as a scan and OCR'd —
-  // previously >=40 chars of anything skipped OCR, leaving scanned packs
+  // previously >=40 chars of anything skipped OCR, leaving scanned documents
   // with a header/footer text layer at 0 fields.
   const ANCHORS = ["PASSPORT","VISA","ADMIT UNTIL","CLASS OF ADMISSION","I-94","I94",
     "I-797","RECEIPT","PETITIONER","DATE OF BIRTH","EXPIR","MRZ","EMPLOYMENT AUTHORIZATION",
@@ -5513,7 +5513,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v75-4.3.2";
+  const CACHE_VERSION = "veridict-v76-4.3.3";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
@@ -5580,7 +5580,7 @@
     if (verdictNow === "hold") return { ok: false, recorded: true, verdict: verdictNow,
       reason: "All-Green sign-off blocked: the automated verdict is HOLD (material contradiction). Resolve the HOLD findings and re-run — a sign-off cannot override them." };
     // Recomputed from evidence every time: a stored/tampered sign-off can
-    // never stamp a FAKE pack.
+    // never stamp a FAKE documents.
     if (binaryVerdict(docs, result, {}).badge === "FAKE")
       return { ok: false, recorded: true, verdict: verdictNow,
         reason: "All-Green sign-off blocked: binary verdict is FAKE (deterministic failure). No sign-off, stored or new, can override it." };
@@ -5644,7 +5644,7 @@
     return out;
   }
   // 3-doc baseline: passport/travel ID + photo ID + visa/EAD is a valid
-  // starting pack. No incomplete-pack penalty for <full set; the verdict
+  // starting documents. No incomplete-documents penalty for <full set; the verdict
   // stays honest (missing government evidence still blocks READY).
   function threeDocBaseline(docs, presentTypes) {
     const present = new Set(presentTypes || (docs && docs.presentTypes) || []);
@@ -5655,7 +5655,7 @@
     const isBaseline = groups.travelId && groups.photoId && groups.statusDoc;
     return { isBaseline, groups,
       message: isBaseline
-        ? "3-doc baseline pack (travel ID + photo ID + visa/EAD) — a valid starting pack. No incomplete-pack penalty; pull the secondary documents below to finish verification."
+        ? "3-doc baseline documents (travel ID + photo ID + visa/EAD) — a valid starting documents. No incomplete-documents penalty; pull the secondary documents below to finish verification."
         : "Not yet a 3-doc baseline (travel ID + photo ID + visa/EAD).",
       secondary: secondaryDocs(docs, presentTypes) };
   }
@@ -5794,10 +5794,10 @@
         : "Verification is incomplete; no deterministic fake signal and no government proof yet." };
   }
 
-  // ---- v4.0 synthetic sandbox packs (zero real PII, ICAO specimen) ----
+  // ---- v4.0 synthetic sandbox documents (zero real PII, ICAO specimen) ----
   // Run through the exact intakePack engine. Clean reaches READY only
   // because it carries a labelled synthetic fresh CBP record; the hard
-  // lock (no fresh gov check = REVIEW) is unchanged for real packs.
+  // lock (no fresh gov check = REVIEW) is unchanged for real candidate's documents.
   function sandboxPacks(todayStr) {
     const pp = "PASSPORT\nSurname ERIKSSON Given Names ANNA MARIA\nDate of Birth 12 AUG 1974 Nationality UTO\nPassport No L898902C3 Date of Expiry 15 APR 2032\nP<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<\nL898902C36UTO7408122F3204153ZE184226B<<<<<16";
     const visa = "UNITED STATES OF AMERICA VISA\nSurname ERIKSSON Given Name ANNA MARIA\nVisa Type/Class H-1B Expiration Date 30SEP2028\nPassport Number L898902C3 Control Number 20261234567890";
@@ -5812,7 +5812,7 @@
       gov: { uscisStatus: "Case Was Approved", ceacStatus: "Issued" } };
     const F = (name, text, extra) => ({ name, text, ...(extra || {}) });
     return [
-      { id: "clean", label: "Clean H-1B Pack", expect: "ready", opts,
+      { id: "clean", label: "Clean H-1B documents", expect: "ready", opts,
         files: [F("passport.txt", pp), F("visa.txt", visa), F("i94.txt", i94("09/30/2028")),
           F("fresh-cbp-i94.txt", fresh), F("i797.txt", n)] },
       { id: "altered", label: "Altered I-94 Admit-Until", expect: "hold", opts,
@@ -5843,7 +5843,7 @@
     return o === "https://amanvicky.github.io" ||
       /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
   }
-  // Minimal per-portal payload: whitelist only, never the whole pack.
+  // Minimal per-portal payload: whitelist only, never the whole set of documents.
   function companionPayload(docs, portal, runId, nowMs) {
     const spec = COMPANION_PORTALS[portal];
     if (!spec || !runId) return null;

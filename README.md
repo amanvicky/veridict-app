@@ -3,7 +3,7 @@
 ![Veridict logo](logo.svg)
 
 Candidate document check for US staffing, before you rely on them.
-Drop the pack — passport, visa, I-94, I-797, EAD, Green Card or US
+Drop the documents — passport, visa, I-94, I-797, EAD, Green Card or US
 citizen documents — and get one verdict: ready, review, or hold, with
 every reason. Work visa, Green Card and US citizen bases have different
 rules. A passport number without the copy stays review, never ready.
@@ -26,18 +26,18 @@ resale or derivative rights. See LICENSE.
 Install from the browser (**Install & health → Install Veridict**) or run the
 installer in `install/` for your system — no admin rights, safe to re-run to
 repair. Works offline after the first load, updates itself without reloading
-away a loaded pack, and self-heals: corrupt saved values are quarantined,
+away a loaded documents, and self-heals: corrupt saved values are quarantined,
 full storage is pruned/retried, faults show a repair path, and a check fault
 falls back to REVIEW, never ready. See `INSTALL.md`.
 
 Final conclusion is plain: **RIGHT — documents verified** only when documents agree and required government evidence matches; **WRONG — verification failed** on material contradiction/expired/denied/government mismatch; otherwise **INSUFFICIENT EVIDENCE — verification incomplete** (missing, OCR-unreadable, or government evidence not recorded), with the exact items needed.
 
-Government verification is one guided flow: Veridict generates only the official checks this candidate needs (CBP I-94, USCIS, CEAC), gives copy-ready values read from the pack, and you paste the government result back — the RIGHT / WRONG / INSUFFICIENT EVIDENCE conclusion updates automatically. Government sites require a human/CAPTCHA, so Veridict never logs in or scrapes; USCIS also offers an official Case Status API for agencies with an approved backend.
+Government verification is one guided flow: Veridict generates only the official checks this candidate needs (CBP I-94, USCIS, CEAC), gives copy-ready values read from the documents, and you paste the government result back — the RIGHT / WRONG / INSUFFICIENT EVIDENCE conclusion updates automatically. Government sites require a human/CAPTCHA, so Veridict never logs in or scrapes; USCIS also offers an official Case Status API for agencies with an approved backend.
 
 
 ## Per-document genuineness evidence score
 
-Every given document is judged on its own, by various ways — file structure and editor traces, readable OCR content, internal fields and date/class logic, cross-document agreement, and government evidence — and gets a score out of 100 with the method breakdown, even when the pack as a whole is INSUFFICIENT EVIDENCE. The score is evidence strength, not a probability and not proof a copy is genuine: no government match caps it, unread fields cap it, and a contradiction caps it hard.
+Every given document is judged on its own, by various ways — file structure and editor traces, readable OCR content, internal fields and date/class logic, cross-document agreement, and government evidence — and gets a score out of 100 with the method breakdown, even when the documents as a whole is INSUFFICIENT EVIDENCE. The score is evidence strength, not a probability and not proof a copy is genuine: no government match caps it, unread fields cap it, and a contradiction caps it hard.
 
 ## Veridict Complete Verification
 

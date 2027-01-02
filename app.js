@@ -98,7 +98,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.3.2) ----
+  // ---- Online licence activation / heartbeat (v4.3.3) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -384,7 +384,7 @@
   function fillForm(s) {
     s = { candidate: {}, passport: {}, visa: {}, i94: {}, freshI94: {}, i797: {}, ead: {}, gov: {}, ...s };
     // Do NOT clear the attestation here: it was explicitly ticked before
-    // this pack was read and must stay ticked for the gov-evidence step
+    // these documents was read and must stay ticked for the gov-evidence step
     // of the same candidate. Clear candidate resets it for the next one.
     // (v4.1.2: unchecking here silently blocked gov paste/screenshot and
     // flipped refreshes to an attestation hold.)
@@ -456,7 +456,7 @@
     const bin0 = result.binary || (DocTrust.binaryVerdict
       ? DocTrust.binaryVerdict(docs, result, intake || {}) : null);
     const NEXT = {
-      ready: "Next: download the report, or clear candidate for the next pack.",
+      ready: "Next: download the report, or clear candidate for the next candidate's documents.",
       hold: "Next: get fresh/original copies for the red reasons below, then re-run.",
       review: "Next: finish the amber item below — the verdict re-runs itself."
     };
@@ -466,7 +466,7 @@
     const srb = $("simpleReportBtn"); if (srb) { srb.disabled = false; srb.removeAttribute("title"); }
     const srr = $("simpleReportReason"); if (srr) srr.textContent =
       "Report ready — premium packet/audit/print unlock with a licence.";
-    v.innerHTML = (who ? esc(who) : "Candidate pack") +
+    v.innerHTML = (who ? esc(who) : "Candidate documents") +
       "<small>" + esc((bin0 && bin0.reason) ||
         (result.conclusion && result.conclusion.detail) || "") + "</small>";
 
@@ -536,7 +536,7 @@
     try { const rf = result.relatedFetch || DocTrust.relatedFetchChain(docs);
       $("fetchOut").innerHTML = rf.items.length
         ? "<h3>One document fetches the rest — related documents, in fetch order</h3>" +
-          `<p class='small'>From the document(s) given, Veridict tries every related fetch: <b>${rf.counts.fetchableNow} government fetch(es) open now</b>, ${rf.counts.askNow} to ask for now, ${rf.counts.needsRead} waiting on a clearer read, ${rf.counts.inPack} already in the pack, ${rf.counts.ignored} cannot be fetched lawfully (ignored, not chased).</p>` +
+          `<p class='small'>From the document(s) given, Veridict tries every related fetch: <b>${rf.counts.fetchableNow} government fetch(es) open now</b>, ${rf.counts.askNow} to ask for now, ${rf.counts.needsRead} waiting on a clearer read, ${rf.counts.inPack} already in the documents, ${rf.counts.ignored} cannot be fetched lawfully (ignored, not chased).</p>` +
           rf.items.map(x =>
             `<div class="finding ${x.status === "fetchable-now" || x.status === "in-pack" ? "ok" : x.status === "ignore" ? "" : "review"}">` +
             `<b>${esc(x.status)} · ${esc(x.fromLabel)}${x.alsoFrom && x.alsoFrom.length ? " (also " + esc(x.alsoFrom.join(", ")) + ")" : ""} → ${esc(x.targetLabel)}</b><br>` +
@@ -561,7 +561,7 @@
     const baselineNow = intake && intake.baseline;
     $("missingOut").innerHTML =
       (baselineNow && baselineNow.isBaseline
-        ? "<h3>3-doc baseline — valid starting pack</h3><p class='small'>" + esc(baselineNow.message) + "</p>" +
+        ? "<h3>3-doc baseline — valid starting documents</h3><p class='small'>" + esc(baselineNow.message) + "</p>" +
           (baselineNow.secondary.length ? baselineNow.secondary.map(x =>
             `<div class="finding review"><b>pull next</b> ${esc(x.label)} — ${esc(x.why)} <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.portal)}</a></div>`).join("") : "")
         : "") +
@@ -653,7 +653,7 @@
     catch {
       result = { verdict: "review", conclusion: { code: "insufficient-evidence", label: "FINAL CONCLUSION: INSUFFICIENT EVIDENCE — verification incomplete", detail: "Check fault recovered safely; re-run for a right/wrong conclusion." }, timeline: [], chain: [], alternatives: [],
         findings: [{ sev: "review", area: "Check",
-          msg: "The check hit a fault and recovered safely. Verdict is REVIEW, never ready, until a clean re-run. Drop the pack again or use Repair under Install & health." }] };
+          msg: "The check hit a fault and recovered safely. Verdict is REVIEW, never ready, until a clean re-run. Drop the documents again or use Repair under Install & health." }] };
     }
     try { render(docs, result); scanFinish(docs, result, true); }
     catch {
@@ -1089,7 +1089,7 @@
   const ocrText = (bmp, hint, budgetMs) => Heal ? Heal.withTimeout(ocrTextRaw(bmp, hint, budgetMs), (budgetMs || 90000) + 15000, "") : ocrTextRaw(bmp, hint, budgetMs);
   const barcodeText = bmp => Heal ? Heal.withTimeout(barcodeTextRaw(bmp), 6000, "") : barcodeTextRaw(bmp);
   // Scanned PDFs are image-only: pull the embedded JPEG page images out and
-  // OCR those, instead of returning no fields for the commonest real pack.
+  // OCR those, instead of returning no fields for the commonest real candidate's documents.
   async function inflatePdf(data) {
     if (!("DecompressionStream" in window)) return null;
     for (const fmt of ["deflate", "deflate-raw"]) {
@@ -1327,19 +1327,19 @@
   // trust comes from seeing the work, not from a spinner. Stages map
   // to completeVerification so the live view and the final record agree.
   const SCAN_STAGES = [
-    ["intake", "Reading documents (OCR)", "Scans read on this device; fields extracted, never guessed."],
-    ["forensics", "File + pixel forensics", "Editor traces, re-saves, pasted patches, metadata."],
-    ["identity", "Identity cross-check", "Name, birth date, passport, MRZ and barcode across documents."],
-    ["status", "Status, class + dates", "Class, validity and admit-until judged against today."],
-    ["chain", "Document chain + fetch routes", "Every detail maps to the next document or official check."],
-    ["gov", "Government evidence", "CBP / USCIS / CEAC — guided; your CAPTCHA, automatic compare."],
-    ["conclusion", "Final conclusion", "LEGIT, FAKE, NEEDS_UNMASK, or GOV CHECK PENDING — with reasons."],
-    ["packet", "Report / packet", "Download the report with reasons and hash."]
+    ["intake", "Reading", "Scans read on this device; fields extracted, never guessed."],
+    ["forensics", "Extracting · file traces", "Editor traces, re-saves, pasted patches, metadata."],
+    ["identity", "Cross-checking", "Name, birth date, passport, MRZ and barcode across documents."],
+    ["status", "Status & dates", "Class, validity and admit-until judged against today."],
+    ["chain", "Document chain", "Every detail maps to the next document or official check."],
+    ["gov", "Government diff", "CBP / USCIS / CEAC — guided; your CAPTCHA, automatic compare."],
+    ["conclusion", "Verdict", "LEGIT, FAKE, NEEDS_UNMASK, or GOV CHECK PENDING — with reasons."],
+    ["packet", "Report ready", "Download the report with reasons and hash."]
   ];
   let scan = null;
   const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches
     || navigator.webdriver; // headless/test runs bypass animation
-  const scanTick = () => new Promise(r => setTimeout(r, reducedMotion() ? 0 : 150));
+  const scanTick = (ms) => new Promise(r => setTimeout(r, reducedMotion() ? 0 : (ms || 430))); // perceptible staged sequence, ~3s total
   // Stage-driven live layer: emitted from real pipeline events only,
   // never artificial timers. Pills highlight as each pass completes.
   const stageEvents = [];
@@ -1383,6 +1383,8 @@
       panel.classList.toggle(c, !scan.running && scan.finishKind === c.slice(9));
     const doneCount = SCAN_STAGES.filter(([id]) => ["done","failed","ready"].includes((scan.stages[id] || {}).state)).length;
     scan.percent = Math.round(doneCount / SCAN_STAGES.length * 100);
+    const activeStage = SCAN_STAGES.find(([id]) => (scan.stages[id] || {}).state === "active");
+    panel.dataset.stage = activeStage ? activeStage[0] : (scan.running ? "intake" : "packet");
     if ($("scanCount")) $("scanCount").textContent = doneCount + " of " + SCAN_STAGES.length + " stages";
     if ($("scanLive")) $("scanLive").textContent = scan.running ? "Live" : "Finished";
     const stamp = $("scanStamp");
@@ -1418,6 +1420,7 @@
     runAbort = ("AbortController" in window) ? new AbortController() : null;
     const pills = $("orientPills"); if (pills) pills.innerHTML = "";
     renderScan(); setBar(0);
+    const panel = $("scanPanel"); if (panel) panel.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   }
   function scanStage(id, state, detail, percent, now) {
     if (!scan) scanStart();
@@ -1462,7 +1465,7 @@
     if (panel) { panel.hidden = true; panel.classList.remove("running", "finished-ok", "finished-bad", "finished-wait"); }
   }
   function clearCandidate() {
-    if (processing) { $("status").textContent = "A pack is still being read — wait for its verdict, then Clear candidate."; return; }
+    if (processing) { $("status").textContent = "A documents is still being read — wait for its verdict, then Clear candidate."; return; }
     candidateEpoch++; // async work for the old candidate must never repopulate this page
     intake = null; connectingDocs = {}; fileFindings = []; lastDocs = null; lastResult = null; pendingFiles = null;
     for (const x of packItems) if (x.viewUrl) try { URL.revokeObjectURL(x.viewUrl); } catch {}
@@ -1490,7 +1493,7 @@
     $("resultCard").hidden = true;
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn","simpleReportBtn"]) { const el = $(id); if (el) el.disabled = true; }
     $("packetHint").textContent = "Run a check first. Packet carries the verdict, evidence, and a SHA-256 hash.";
-    for (const [id, txt] of [["execGate1","Pending pack"],["execGate2","Pending pack"],["execGate3","GOV CHECK PENDING"],["execTime","—"],["simpleReportReason","Report unlocks after a check runs."]]) { const el = $(id); if (el) el.textContent = txt; }
+    for (const [id, txt] of [["execGate1","Pending documents"],["execGate2","Pending documents"],["execGate3","GOV CHECK PENDING"],["execTime","—"],["simpleReportReason","Report unlocks after a check runs."]]) { const el = $(id); if (el) el.textContent = txt; }
     renderFreeStatus();
     $("status").textContent = "Candidate cleared from this page. Checker, vendor and options were kept.";
     scanReset();
@@ -1506,7 +1509,7 @@
     } else if ($("pasteBox").value.trim()) $("pasteBtn").click();
   });
   async function processFiles(fileList) {
-    if (processing) { $("status").textContent = "A pack is already being read. Wait for its verdict, then drop the next pack."; return; }
+    if (processing) { $("status").textContent = "A documents is already being read. Wait for its verdict, then drop the next candidate's documents."; return; }
     let files = [...fileList];
     if (!files.length) return;
     if (!sandboxRun && !(await canVerifyNewCandidate())) return; // core locked at free limit; sandbox always runs, never gated, never burns
@@ -1527,9 +1530,9 @@
       return true;
     });
     const room = Math.max(0, MAX_FILES - packItems.length);
-    if (files.length > room) { rejected.push((files.length - room) + " extra file(s) over the 25-file pack limit (Clear candidate to start a new pack)"); files = files.slice(0, room); }
+    if (files.length > room) { rejected.push((files.length - room) + " extra file(s) over the 25-file limit (Clear candidate to start a new candidate)"); files = files.slice(0, room); }
     if (files.reduce((a, f) => a + f.size, 0) > MAX_TOTAL) {
-      $("status").textContent = "Pack is over 75 MB total. Drop the documents in a smaller set — nothing was read.";
+      $("status").textContent = "Documents is over 75 MB total. Drop the documents in a smaller set — nothing was read.";
       return;
     }
     if (!files.length) {
@@ -1553,7 +1556,7 @@
         "Reading file " + fileIndex + " of " + files.length + ": " + f.name,
         13 + 12 * (fileIndex - 1) / files.length,
         "Stage 2 of 8 · Reading " + f.name + " (" + fileIndex + "/" + files.length + ") — OCR on this device, nothing uploads.");
-      await scanTick();
+      await scanTick(160);
       let buf;
       try { buf = new Uint8Array(await f.arrayBuffer()); }
       catch { buf = new Uint8Array(await f.arrayBuffer()); } // one retry
@@ -1604,6 +1607,7 @@
     const dupes = items.length - freshItems.length;
     packItems = [...packItems, ...freshItems];
     const intakeOpts = {
+      sample: sandboxActive,
       recruiterAttested: $("consent").checked || sandboxRun,
       basis: val("basisPick"),
       submittingEmployer: (sandboxOpts && sandboxOpts.submittingEmployer) || val("c_employer"),
@@ -1620,13 +1624,13 @@
     try { intake = DocTrust.intakePack(packItems, intakeOpts); }
     catch {
       // Heal: retry without pixel-forensics findings; if even that fails,
-      // the pack is REVIEW with a plain reason — never ready, never dead.
+      // the documents is REVIEW with a plain reason — never ready, never dead.
       try {
         intake = DocTrust.intakePack(
           packItems.map(x => ({ ...x, fileFindings: [] })), intakeOpts);
       } catch {
         packItems = packItems.filter(x => !freshItems.includes(x));
-        $("status").textContent = "This pack could not be checked safely, so no verdict was given. Split it into a smaller set and drop it again.";
+        $("status").textContent = "This documents could not be checked safely, so no verdict was given. Split it into a smaller set and drop it again.";
         return;
       }
     }
@@ -1643,7 +1647,7 @@
     const unread = intake.classified.filter(x => !x.found.length).map(x => x.filename);
     const ocrMissing = settings.ocrMode !== "off" && bundledOcrFailed && unread.length;
     $("status").textContent =
-      `${packItems.length} file(s) in this pack (${freshItems.length} added${dupes ? ", " + dupes + " duplicate(s) ignored" : ""}). Drop more documents to add them; Clear candidate starts a new pack. Fields are under “Verify fields”. ` +
+      `${packItems.length} file(s) in these documents (${freshItems.length} added${dupes ? ", " + dupes + " duplicate(s) ignored" : ""}). Drop more documents to add them; Clear candidate starts a new candidate. Fields are under “Verify fields”. ` +
       ([...rejected, ...failed].length ? "Skipped: " + [...rejected, ...failed].join(", ") + ". " : "") +
       (ocrMissing ? "The bundled OCR engine could not load, so photos/scans were not read — paste text under “Verify fields” or type the fields. "
         : unread.length ? `No fields read from: ${unread.join(", ")} — check by eye under “Verify fields”. ` : "") +
@@ -1652,17 +1656,21 @@
     // so the user sees identity → status → chain → government → conclusion.
     scanStage("forensics", "done", null, 25, "Stage 3 of 8 · Cross-checking identity across documents…");
     await scanTick();
-    scanStage("identity", "active", null, 25);
+    scanStage("identity", "active", null, 25, "Stage 3 of 8 · Cross-checking identity across documents…");
     await scanTick();
+    scanStage("identity", "done", null, 38);
     scanStage("status", "active", null, 38, "Stage 4 of 8 · Judging class, validity and dates…");
     await scanTick();
+    scanStage("status", "done", null, 50);
     scanStage("chain", "active", null, 50, "Stage 5 of 8 · Mapping every detail to its fetch route…");
     await scanTick();
+    scanStage("chain", "done", null, 63);
     emitStage("mask-check", intake.maskedFields && intake.maskedFields.length ? "Mask check \u00b7 masked field found" : "Mask check \u00b7 no masked fields");
     emitStage("gov-diff", "UTC .gov diff \u00b7 comparing government evidence");
     scanStage("gov", "active", null, 63, "Stage 6 of 8 · Government evidence — what is recorded, what is yours to fetch…");
     await scanTick();
-    scanStage("conclusion", "active", null, 75, "Stage 7 of 8 · Concluding…");
+    scanStage("gov", "done", null, 75);
+    scanStage("conclusion", "active", null, 75, "Stage 7 of 8 · Verdict…");
     await scanTick();
     render(intake.docs, intake.result);
     scanFinish(intake.docs, intake.result);
@@ -1672,7 +1680,7 @@
     try { maybeAutoUscis(); } catch {}
     scrollToResult();
     } catch {
-      $("status").textContent = "The pack could not be checked. Nothing was uploaded. Drop the files again, or split the pack into a smaller set.";
+      $("status").textContent = "The documents could not be checked. Nothing was uploaded. Drop the files again, or split the documents into a smaller set.";
       if (lastDocs) for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = false;
     } finally { processing = false; setBusy(!!lastDocs); $("files").value = ""; }
   }
@@ -1798,7 +1806,7 @@
       ? `<h3>Batch queue — ${c.total} candidate(s): ${c.ready} ready · ${c.review} review · ${c.hold} hold</h3>` +
         `<div class="scrollx"><table><tr><th>Candidate</th><th>Final conclusion</th><th>Verdict</th><th>Hold</th><th>Review</th><th>Missing</th></tr>` +
         batchRows.map(r => `<tr><td>${esc(r.candidate)}</td><td><b>${esc(r.conclusion === "right" ? "RIGHT" : r.conclusion === "wrong" ? "WRONG" : "INSUFFICIENT")}</b></td><td>${esc(r.verdict.toUpperCase())}</td><td>${r.hold}</td><td>${r.review}</td><td>${esc((r.missing || []).map(m => m.label || m).join(", ") || "—")}</td></tr>`).join("") +
-        `</table></div><p class="small">Batch lives in this tab only. Download the CSV before closing. Clear candidate between packs; the batch stays.</p>`
+        `</table></div><p class="small">Batch lives in this tab only. Download the CSV before closing. Clear candidate between documents; the batch stays.</p>`
       : "";
   }
   const _refresh = refresh;
@@ -1814,7 +1822,7 @@
       verdict: lastResult.verdict, conclusion: lastResult.conclusion && lastResult.conclusion.code, hold: counts.hold || 0, review: counts.review || 0,
       passed: counts.passed || 0, missing: ((intake && intake.missing) || []).map(m => m.label || m), checkedOn: today() });
     renderBatch();
-    $("status").textContent = "Added to batch queue (" + batchRows.length + "). Clear candidate for the next pack.";
+    $("status").textContent = "Added to batch queue (" + batchRows.length + "). Clear candidate for the next candidate's documents.";
   });
   $("batchCsvBtn").addEventListener("click", async () => {
     if (!(await requirePremium("auditLog"))) return;
@@ -1913,7 +1921,7 @@
 
 
   // One-flow government verification: guided cards, copy-ready values from
-  // the pack, paste-the-result-back, conclusion updates automatically.
+  // the documents, paste-the-result-back, conclusion updates automatically.
   let govCopyValues = [];
   function renderGovFlow(docs) {
     const el = $("govFlow"); if (!el || !DocTrust.govFlow) return;
@@ -1944,7 +1952,7 @@
     const step = flow.steps.find(x => x.id === stepId);
     if (!step || !step.copyFields.length) {
       const q0 = document.querySelector(`[data-queue="${stepId}"]`);
-      if (q0) q0.textContent = "No values read from the pack yet — drop the documents first, then start this check.";
+      if (q0) q0.textContent = "No values read from the documents yet — drop the documents first, then start this check.";
       return null;
     }
     const i = Math.min(govQueue[stepId] || 0, step.copyFields.length - 1);
@@ -2065,7 +2073,7 @@
     const m = $("govPasteMsg");
     if (m) m.textContent = started
       ? "Official portal tab opening autofilled — solve the CAPTCHA and click Submit there."
-      : "No portal fields extracted yet — drop the pack first, or use the paste box below.";
+      : "No portal fields extracted yet — drop the documents first, or use the paste box below.";
   });
   const govPasteBtn = $("govPasteBtn");
   // Paste anywhere on the page: if the clipboard text looks like a
@@ -2360,7 +2368,7 @@
     const baseline = intake && intake.baseline;
     el.innerHTML = tray.length
       ? "<h3>Extracted-ID Pull Tray — copy into the official portals</h3>" +
-        "<p class='small'>Every identifier read from this pack, unmasked on this device only. Never stored, never in share links. " +
+        "<p class='small'>Every identifier read from these documents, unmasked on this device only. Never stored, never in share links. " +
         (baseline && baseline.isBaseline ? esc(baseline.message) : "") + "</p>" +
         tray.map((x, i) =>
           `<div class="finding"><b>${esc(x.label)}:</b> ${esc(x.value)} <span class="small">(${esc(x.source)} → <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.portal)}</a>)</span> ` +
@@ -2380,7 +2388,7 @@
     const so = DocTrust.validateSignOff(docs, result, docs.signOff);
     msg.textContent = so.ok ? so.stamp
       : so.recorded ? so.reason
-      : "Optional: sign off only if you personally checked the government record or the client accepted the REVIEW items. HOLD packs can never be signed off; the automated verdict never changes.";
+      : "Optional: sign off only if you personally checked the government record or the client accepted the REVIEW items. HOLD documents can never be signed off; the automated verdict never changes.";
   }
   for (const id of ["signoff_reason", "signoff_checker", "signoff_confirm"]) {
     const el = $(id);
@@ -2426,7 +2434,7 @@
         setTimeout(() => location.reload(), 300); });
     }).catch(() => {});
   }
-  // Sandbox: synthetic packs, same engine, never consumes a free check.
+  // Sandbox: synthetic documents, same engine, never consumes a free check.
   document.querySelectorAll(".sandbox-btn").forEach(btn =>
     btn.addEventListener("click", async () => {
       const pack = DocTrust.sandboxPacks().find(x => x.id === btn.dataset.pack);
@@ -2435,14 +2443,14 @@
       sandboxRun = true; sandboxActive = true; sandboxOpts = pack.opts;
       set("c_end", pack.opts.assignmentEnd); set("c_employer", pack.opts.submittingEmployer);
       set("g_uscis", pack.opts.gov.uscisStatus); set("g_ceac", pack.opts.gov.ceacStatus);
-      $("status").textContent = "Synthetic sample pack: " + pack.label +
+      $("status").textContent = "Synthetic sample documents: " + pack.label +
         " — fictional person, zero real data, does not use a free check.";
       try {
         await processFiles(pack.files.map(f =>
           new File([f.text], f.name, { type: "text/plain" })));
       } finally { sandboxRun = false; }
       $("status").textContent = "Synthetic sample: " + pack.label +
-        " (expected " + ({ready:"LEGIT",hold:"FAKE",review:"GOV CHECK PENDING"}[pack.expect] || pack.expect.toUpperCase()) + "). Clear candidate to check a real pack.";
+        " (expected " + ({ready:"LEGIT",hold:"FAKE",review:"GOV CHECK PENDING"}[pack.expect] || pack.expect.toUpperCase()) + "). Clear candidate to check a real candidate's documents.";
     }));
   const govShot = $("govShot");
   if (govShot) govShot.addEventListener("change", async () => {
@@ -2513,7 +2521,7 @@
     }catch(e){msg.textContent="API check failed — use egov.uscis.gov and record the status. Nothing was concluded from this attempt.";}
   });
 
-  // v4.3.2 trust UI: restrained reveal-on-scroll + verdict stamp.
+  // v4.3.3 trust UI: restrained reveal-on-scroll + verdict stamp.
   try {
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const els = document.querySelectorAll(".reveal");
