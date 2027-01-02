@@ -2147,7 +2147,7 @@
     const statusHtml = all.length ? "<h3>File status</h3>" + all.map(x =>
       `<div class="finding ${/^FAILED/.test(x.status || "") ? "review" : x.status === "PARSED" ? "ok" : ""}"><b>${esc(x.status || DocTrust.fileStatus(x))}</b> · ${esc(x.filename)} · ${x.found.length} field(s) read${x.orientation ? " · orientation " + x.orientation + "\u00b0" : ""}</div>`).join("") : "";
     const lowConf = all.some(x => x.status === "LOW_CONFIDENCE");
-    const caveatHtml = lowConf ? `<div class="finding review"><b>Low confidence — manual review needed.</b> Some fields on card documents (driver's licence / EAD) could not be read reliably. Check every field against the document yourself before relying on this result; paste raw text or a clearer scan to re-check.</div>` : "";
+    const caveatHtml = lowConf ? `<div class="finding review"><b>Manual review recommended.</b> Low-confidence read: Some fields on card documents (driver's licence / EAD) could not be read reliably. Check every field against the document yourself before relying on this result; paste raw text or a clearer scan to re-check.</div>` : "";
     if (all.some(x => /^FAILED/.test(x.status || ""))) emitStage("failed", "Halted \u2014 a file failed; no free check used.");
     const bad = all.filter(x => !x.found.length);
     if (!bad.length) { el.innerHTML = statusHtml + caveatHtml; return; }
