@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.5";
+  const VERSION = "4.1.6";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -4458,6 +4458,16 @@
       version: VERSION, rulesReviewed: RULES_REVIEWED
     };
   }
+  // Licence identity stamp: exports permanently carry who the licence
+  // was issued to, so a shared key leaves an audit trail on every packet.
+  // Free/sandbox exports say so honestly instead of implying a licence.
+  function licenceStampOf(docs, intake) {
+    const lic = (intake && intake.licence) || (docs && docs.licence) ||
+      ((intake && intake.meta) || {}).licence || ((docs && docs.meta) || {}).licence || null;
+    const buyer = lic && oneLine(lic.buyer), company = lic && oneLine(lic.company);
+    return buyer ? `Licensed to: ${buyer}${company ? ` (${company})` : ""}`
+      : "Free check \u2014 no license";
+  }
   function clientPacket(docs, result, intake, dateStr) {
     intake = intake || {};
     result = result || check(docs, dateStr);
@@ -4530,6 +4540,7 @@
       `Basis: ${basis}${detectedClass(docs) ? " · " + detectedClass(docs) : ""}`,
       `Work authorization: ${(result.workAuth || workAuthorization(docs, dateStr)).label}`,
       `Checked by: ${meta.checker} · Vendor: ${meta.vendor} · Checked at: ${meta.checkedAt}`,
+      licenceStampOf(docs, intake),
       `Veridict v${meta.version} · Rules reviewed ${meta.rulesReviewed}`,
       "Recruiter attestation: documents were received for verification.",
       "Government evidence sources: " + govSourceTags(docs).map(t => t.label + " = " + t.tag).join(" · "),
@@ -4623,7 +4634,7 @@
     const body = scrubIdentifiers(lines.join("\n"), docs);
     const hash = packetHash(body, docs, result, intake);
     return body + `\n\nPacket SHA-256: ${hash}\n` +
-      `Recorded by: ${meta.checker} (${meta.vendor}), ${meta.checkedAt}. Hash is over the canonical packet (whitespace/date/name-order normalised) bound to government source tags, sign-off, app v${VERSION} and cache ${CACHE_VERSION}. This hash is an integrity check, not a cryptographic signature. ` +
+      `Recorded by: ${meta.checker} (${meta.vendor}), ${meta.checkedAt}. Hash is over the canonical packet (whitespace/date/name-order normalised) bound to government source tags, sign-off, license stamp, app v${VERSION} and cache ${CACHE_VERSION}. This hash is an integrity check, not a cryptographic signature. ` +
       "Compare this hash with the audit log copy; any edit after generation changes it.\n";
   }
   const report = (docs, result, dateStr) => clientPacket(docs, result, {}, dateStr);
@@ -4644,6 +4655,7 @@
       maskedFields: (intake && intake.maskedFields) || detectMaskedFields(docs, []),
       fileStatuses: (intake.classified || []).map(x => ({ filename: scrubIdentifiers(oneLine(x.filename), docs), status: x.status || fileStatus(x) })),
       checkedAt: meta.checkedAt, checker: meta.checker, vendor: meta.vendor,
+      licenceStamp: licenceStampOf(docs, intake),
       recruiterAttested: !!(docs.recruiterAttested ?? docs.consent),
       candidate: oneLine((docs.candidate || {}).name),
       basis: result.basis || authBasis(docs), statusClass: detectedClass(docs) || "",
@@ -4858,6 +4870,11 @@
       "- E-Verify and Form I-9 are after-hire employer processes and must not be used to pre-screen.",
       "- Apply the same verification check consistently. Do not demand a specific document, or extra documents, because of citizenship, immigration status or national origin; have counsel review the request list.",
       "- A hold or review is a reason to resolve evidence, not a finding about the person and not an instruction to reject them.", "",
+      "## Licence",
+      "- Premium licence is single-seat: one named individual, one workspace. Sharing a key across desks, devices or recruiters is a licence breach and may result in revocation without refund.",
+      "- Exported packets and audit logs permanently carry the licensed buyer's identity (Licensed to: name, company) as an audit stamp, bound into the packet hash. Free checks are stamped as free checks with no licence.",
+      "- Teams: desk bundles of 5, 10 or 20 individually-named keys are available on one combined invoice — email elugam.labs@gmail.com.",
+      "- Signed licence keys are emailed back usually within 24 hours on working days after payment verification; 7-day refund window from payment.", "",
       "## Retention guidance",
       "- Keep the packet, audit log and fresh official copies together only for the period your company policy and counsel require.",
       "- Restrict access to people with a submission, audit or contract need; delete local downloads when that need ends.",
@@ -5387,7 +5404,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v61-4.1.5";
+  const CACHE_VERSION = "veridict-v62-4.1.6";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
@@ -5474,7 +5491,8 @@
       version: VERSION, cache: CACHE_VERSION,
       verdict: (result && result.verdict) || "",
       govTags: govSourceTags(docs).map(t => t.id + ":" + t.tag),
-      signOff: signOffOf(docs, intake) }));
+      signOff: signOffOf(docs, intake),
+      licenceStamp: licenceStampOf(docs, intake) }));
   }
   // Every file ends in one explicit status — never a silent 0-fields.
   function fileStatus(x) {
@@ -5777,7 +5795,7 @@
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
 
-CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge };
+CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge, licenceStampOf };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

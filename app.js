@@ -124,6 +124,14 @@
       : v.reason + " Premium features are locked.";
     return v;
   }
+  // Stamp exports with the verified licence identity (or honest free
+  // label via core) so packets/audit/print carry the audit stamp.
+  async function stampLicenceIntoIntake() {
+    const v = await verifiedLicence();
+    if (intake) intake = { ...intake,
+      licence: v.ok ? { buyer: v.payload.buyer, company: v.payload.company } : null };
+    return v;
+  }
   // Price stays hidden during free use. It appears only when a premium
   // limit is reached, or when the user opens Pricing to buy directly.
   function revealPrice(reason) {
@@ -1644,7 +1652,7 @@
         "PDF packet is premium. Activate a licence below, or turn off “PDF client packet” in Options for the free Markdown packet.";
       return;
     }
-    refresh();
+    refresh(); await stampLicenceIntoIntake();
     if (settings.pdfPacket) {
       let okPdf = false;
       try {
@@ -1666,7 +1674,7 @@
   $("auditBtn").addEventListener("click", async () => {
     if (!lastDocs || !packetIdentityReady()) return;
     if (!(await requirePremium("auditLog"))) return;
-    refresh(); downloadAudit();
+    refresh(); await stampLicenceIntoIntake(); downloadAudit();
   });
   $("termsBtn").addEventListener("click", () =>
     download("veridict-terms-security-retention.md", DocTrust.termsSecuritySheet(), "text/markdown"));
@@ -1688,7 +1696,10 @@
   $("printBtn").addEventListener("click", async () => {
     if (!lastDocs || !packetIdentityReady()) return;
     if (!(await requirePremium("printPacket"))) return;
-    refresh(); window.print();
+    refresh(); await stampLicenceIntoIntake();
+    const el = $("printLicenceStamp");
+    if (el) el.textContent = DocTrust.licenceStampOf(lastDocs, intake || {});
+    window.print();
   });
 
   // Stale-cache guard: if the page shell and the logic disagree on version,
