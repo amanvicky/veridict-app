@@ -93,7 +93,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.1.8) ----
+  // ---- Online licence activation / heartbeat (v4.1.9) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -647,7 +647,7 @@
     for (const id of ["packetBtn","printBtn","auditBtn","watchBtn","missingBtn"]) $(id).disabled = false;
     $("packetHint").textContent = ((result.conclusion && result.conclusion.label) || result.verdict.toUpperCase()) +
       " · Packet + audit log carry checker, vendor, version, and hash.";
-    renderChecklist();
+    renderChecklist(); try { renderExecCard(); } catch {}
   }
   function renderChecklist() {
     const cls = val("classPick") ||
@@ -2263,11 +2263,51 @@
       if (box) box.scrollIntoView({ block: "center", behavior: "smooth" });
     }
   });
+
+  const manualOverrides = {};
+  function renderIntakeStates(intakeNow) {
+    const el = $("intakeStates"); if (!el) return;
+    const all = (intakeNow && intakeNow.classified) || [];
+    const ok = all.filter(x => x.status === "PARSED").length;
+    const bad = all.filter(x => !x.found.length || /^FAILED/.test(x.status || "")).length;
+    const low = all.filter(x => x.status === "LOW_CONFIDENCE").length;
+    el.innerHTML =
+      `<span class="state-chip ${ok ? "ok" : ""}">Verified / Matched: ${ok} file(s) parsed</span>` +
+      `<span class="state-chip ${bad || low ? "review" : ""}">UNREADABLE \u2260 PASSED: ${bad} unreadable, ${low} low-confidence</span>` +
+      (Object.keys(manualOverrides).length
+        ? `<span class="state-chip review">Manual override recorded: ${Object.keys(manualOverrides).length} (audit only, verdict unchanged)</span>` : "");
+  }
+  async function renderExecCard() {
+    const card = $("execCard"); if (!card) return;
+    let lic = (intake && intake.licence) || null;
+    if (!lic && typeof storedLicence === "function") {
+      try { const s = storedLicence();
+        if (s) lic = { buyer: s.buyer, company: s.company,
+          fingerprint: typeof licenceFingerprint === "function" ? await licenceFingerprint(s.key) : "" };
+      } catch {}
+    }
+    $("execBuyer").textContent = (lic && lic.buyer) || "Free check";
+    $("execCompany").textContent = (lic && lic.company) || val("meta_vendor") || "\u2014";
+    $("execFingerprint").textContent = (lic && lic.fingerprint) || "\u2014";
+    $("execBuild").textContent = "v" + DocTrust.VERSION + " \u00b7 " + DocTrust.CACHE_VERSION;
+    $("execTime").textContent = new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
+    if (lastDocs && lastResult) {
+      const all = (intake && intake.classified) || [];
+      $("execGate1").textContent = all.length
+        ? all.filter(x => x.found.length).length + "/" + all.length + " file(s) read" : "Form entry";
+      $("execGate2").textContent = lastResult.verdict.toUpperCase() +
+        (lastResult.binary ? " \u00b7 " + lastResult.binary.badge : "");
+      try { $("execGate3").textContent = DocTrust.govPortalStates(lastDocs)
+        .map(g => g.label.split(" ")[0] + ": " + g.state).join(" \u00b7 "); } catch {}
+      $("execPrintBtn").disabled = false; $("jsonReceiptBtn").disabled = false;
+    }
+  }
   function renderDiagnostics(intakeNow) {
     const el = $("diagOut"); if (!el) return;
     const all = intakeNow.classified || [];
     const statusHtml = all.length ? "<h3>File status</h3>" + all.map(x =>
       `<div class="finding ${/^FAILED/.test(x.status || "") ? "review" : x.status === "PARSED" ? "ok" : ""}"><b>${esc(x.status || DocTrust.fileStatus(x))}</b> · ${esc(x.filename)} · ${x.found.length} field(s) read${x.orientation ? " · orientation " + x.orientation + "\u00b0" : ""}</div>`).join("") : "";
+    try { renderIntakeStates(intakeNow); } catch {}
     const lowConf = all.some(x => x.status === "LOW_CONFIDENCE");
     const caveatHtml = lowConf ? `<div class="finding review"><b>Manual review recommended.</b> Low-confidence read: Some fields on card documents (driver's licence / EAD) could not be read reliably. Check every field against the document yourself before relying on this result; paste raw text or a clearer scan to re-check.</div>` : "";
     if (all.some(x => /^FAILED/.test(x.status || ""))) emitStage("failed", "Halted \u2014 a file failed; no free check used.");
@@ -2282,6 +2322,9 @@
         `<div class="row noprint" style="margin-top:8px">` +
         `<button type="button" class="ghost diag-rotate" data-name="${esc(x.filename)}">Rotate / Re-OCR</button>` +
         `<button type="button" class="ghost diag-paste-toggle" data-name="${esc(x.filename)}">Paste raw text instead</button></div>` +
+        `<div class="row noprint" style="margin-top:8px"><input class="diag-override-reason" placeholder="Manual override reason (required, recorded in audit)" aria-label="Manual override reason for ${esc(x.filename)}" style="flex:1;min-width:220px">` +
+        `<button type="button" class="ghost diag-override" data-name="${esc(x.filename)}">Manual Override</button></div>` +
+        `<p class="small">UNREADABLE \u2260 PASSED: an override records your reason for audit only — it never converts this file or the verdict to LEGIT/READY.</p>` +
         `<div class="diag-paste" hidden><textarea rows="5" placeholder="Paste the document text here — it feeds the exact same extraction and rule engine"></textarea>` +
         `<button type="button" class="primary diag-paste-go" data-name="${esc(x.filename)}">Use this text</button></div></div>`;
     }).join("");
@@ -2297,6 +2340,19 @@
       const base = go.dataset.name.replace(/\.[^.]+$/, "");
       const pf = new File([text], base + ".txt", { type: "text/plain" }); pf.__fallbackText = true;
       await processFiles([pf]);
+      return;
+    }
+    const ov = e.target.closest && e.target.closest(".diag-override");
+    if (ov) {
+      const input = ov.closest(".finding").querySelector(".diag-override-reason");
+      const reason = input ? input.value.trim() : "";
+      if (reason.length < 8) { $("status").textContent =
+        "Manual Override is reason-locked: type a real reason (8+ characters) first. Nothing was recorded."; if (input) input.focus(); return; }
+      manualOverrides[ov.dataset.name] = { reason, at: new Date().toISOString() };
+      if (intake) intake.manualOverrides = manualOverrides;
+      $("status").textContent = "Manual override recorded for " + ov.dataset.name +
+        " (audit only). Verdict unchanged — UNREADABLE still does not pass.";
+      try { renderIntakeStates(intake); } catch {}
       return;
     }
     const rot = e.target.closest && e.target.closest(".diag-rotate");
@@ -2384,6 +2440,36 @@
     const show = () => { fb.hidden = false; };
     img.addEventListener("error", show);
     if (img.complete && img.naturalWidth === 0) show(); })();
+  const trySample = $("trySampleBtn");
+  if (trySample) trySample.addEventListener("click", () => {
+    const b = document.querySelector('.sandbox-btn[data-pack="clean"]'); if (b) b.click(); });
+  const execPrint = $("execPrintBtn");
+  if (execPrint) execPrint.addEventListener("click", () => { const b = $("printBtn"); if (b && !b.disabled) b.click(); });
+  const jsonBtn = $("jsonReceiptBtn");
+  if (jsonBtn) jsonBtn.addEventListener("click", async () => {
+    if (!lastDocs || !lastResult) return;
+    refresh(); if (typeof stampLicenceIntoIntake === "function") await stampLicenceIntoIntake();
+    if (intake) intake.manualOverrides = manualOverrides;
+    download("veridict-json-receipt.json",
+      DocTrust.jsonReceipt(lastDocs, lastResult, intake || {}, today()), "application/json");
+  });
+  // Update-ready banner: only when a new service worker is waiting.
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.getRegistration().then(reg => {
+      if (!reg) return;
+      const show = () => { const b = $("updateBanner"); if (b) b.hidden = false; };
+      if (reg.waiting && navigator.serviceWorker.controller) show();
+      reg.addEventListener("updatefound", () => {
+        const nw = reg.installing; if (!nw) return;
+        nw.addEventListener("statechange", () => {
+          if (nw.state === "installed" && navigator.serviceWorker.controller) show(); });
+      });
+      const rb = $("updateReload");
+      if (rb) rb.addEventListener("click", () => {
+        if (reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
+        setTimeout(() => location.reload(), 300); });
+    }).catch(() => {});
+  }
   // Sandbox: synthetic packs, same engine, never consumes a free check.
   document.querySelectorAll(".sandbox-btn").forEach(btn =>
     btn.addEventListener("click", async () => {

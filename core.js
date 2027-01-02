@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.8";
+  const VERSION = "4.1.9";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -4718,6 +4718,28 @@
   const report = (docs, result, dateStr) => clientPacket(docs, result, {}, dateStr);
   // Tamper-evident audit record the company keeps (the tool stores nothing):
   // who checked, when, which files (hashes), which version, what verdict.
+
+  // PII-safe JSON receipt: verdict/gates/stamp/hashes only. No candidate
+  // name, no document numbers, no filenames.
+  function jsonReceipt(docs, result, intake, dateStr) {
+    intake = intake || {}; result = result || check(docs, dateStr);
+    const meta = packetMeta(docs, intake, dateStr);
+    const bin = result.binary || binaryVerdict(docs, result, intake);
+    return JSON.stringify({
+      tool: "Veridict", version: VERSION, cacheVersion: CACHE_VERSION,
+      generatedAtUtc: new Date().toISOString(), checkedAt: meta.checkedAt,
+      verdict: result.verdict, conclusion: (result.conclusion || conclusion(result)).code,
+      binaryBadge: bin.badge, licenceStamp: licenceStampOf(docs, intake),
+      gates: { documents: (intake.classified || []).map(x => x.status || fileStatus(x)),
+        government: govPortalStates(docs).map(g => ({ portal: g.id, state: g.state })) },
+      manualOverrides: Object.values(intake.manualOverrides || {}).length,
+      findings: { hold: result.findings.filter(f => f.sev === "hold").length,
+        review: result.findings.filter(f => f.sev === "review").length,
+        ok: result.findings.filter(f => f.sev === "ok").length },
+      packetSha256: packetHash(docs, result, intake, dateStr),
+      scope: "Triage only; not legal adjudication or forgery forensics. No candidate identifiers in this receipt."
+    }, null, 2);
+  }
   function auditLog(docs, result, intake, dateStr) {
     intake = intake || {}; result = result || check(docs, dateStr);
     const meta = packetMeta(docs, intake, dateStr);
@@ -4734,6 +4756,7 @@
       fileStatuses: (intake.classified || []).map(x => ({ filename: scrubIdentifiers(oneLine(x.filename), docs), status: x.status || fileStatus(x) })),
       checkedAt: meta.checkedAt, checker: meta.checker, vendor: meta.vendor,
       licenceStamp: licenceStampOf(docs, intake),
+      manualOverrides: Object.entries((intake && intake.manualOverrides) || {}).map(([filename, o]) => ({ filename: scrubIdentifiers(oneLine(filename), docs), reason: scrubIdentifiers(oneLine(o && o.reason), docs), at: (o && o.at) || "", effect: "audit-only; verdict unchanged" })),
       recruiterAttested: !!(docs.recruiterAttested ?? docs.consent),
       candidate: oneLine((docs.candidate || {}).name),
       basis: result.basis || authBasis(docs), statusClass: detectedClass(docs) || "",
@@ -5482,7 +5505,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v64-4.1.8";
+  const CACHE_VERSION = "veridict-v65-4.1.9";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
@@ -5873,7 +5896,7 @@
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
 
-CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge, licenceStampOf, licenceOnlineDecision, licenceSeatDecision, licenceAdminDecision, licenceKeyFormatOk };
+CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge, licenceStampOf, licenceOnlineDecision, licenceSeatDecision, licenceAdminDecision, licenceKeyFormatOk, jsonReceipt };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
