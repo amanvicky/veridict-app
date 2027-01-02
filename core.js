@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.6";
+  const VERSION = "4.1.7";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -4465,8 +4465,25 @@
     const lic = (intake && intake.licence) || (docs && docs.licence) ||
       ((intake && intake.meta) || {}).licence || ((docs && docs.meta) || {}).licence || null;
     const buyer = lic && oneLine(lic.buyer), company = lic && oneLine(lic.company);
-    return buyer ? `Licensed to: ${buyer}${company ? ` (${company})` : ""}`
+    const fp = lic && /^[a-f0-9]{8,16}$/i.test(String(lic.fingerprint || ""))
+      ? String(lic.fingerprint).toLowerCase() : "";
+    return buyer ? `Licensed to: ${buyer}${company ? ` (${company})` : ""}` +
+        (fp ? ` \u00b7 key ${fp}` : "")
       : "Free check \u2014 no license";
+  }
+  // Online licence decision: a server "blocked" answer is final and
+  // locks premium (never bypassed). Activated/verified, offline grace,
+  // and a not-yet-reached server keep the signed licence usable; the UI
+  // shows which state applies. Documents never leave the device.
+  function licenceOnlineDecision(status) {
+    if (status === "blocked") return { allow: false, state: "blocked",
+      label: "Licence blocked: this key is already activated on another device. Premium is locked. Email elugam.labs@gmail.com to reset your device." };
+    if (status === "OFFLINE_GRACE") return { allow: true, state: "OFFLINE_GRACE",
+      label: "Offline grace: licence server unreachable, premium stays active for up to 7 days from the last successful check." };
+    if (status === "activated" || status === "verified") return { allow: true, state: status,
+      label: "Licence verified online for this device." };
+    return { allow: true, state: "pending",
+      label: "Online licence check pending (server unreachable); signed licence active, will retry." };
   }
   function clientPacket(docs, result, intake, dateStr) {
     intake = intake || {};
@@ -5404,7 +5421,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v62-4.1.6";
+  const CACHE_VERSION = "veridict-v63-4.1.7";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
@@ -5795,7 +5812,7 @@
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
 
-CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge, licenceStampOf };
+CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge, licenceStampOf, licenceOnlineDecision };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);

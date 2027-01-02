@@ -93,6 +93,71 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
+  // ---- Online licence activation / heartbeat (v4.1.7) ----
+  // Disclosure: documents and OCR stay 100% local. Only licence
+  // activation/heartbeat sends the licence key (stored server-side
+  // only as a SHA-256 hash), a random device id, and the licensed
+  // buyer/company names to the licence server, so one single-seat key
+  // cannot be shared across devices. No candidate data is ever sent.
+  const LICENCE_ENDPOINT =
+    "https://gxmlrcowdrmdjloyovlv.supabase.co/functions/v1/verify-license";
+  const DEVICE_ID_KEY = "veridict_device_id";
+  const GRACE_KEY = "veridict_license_grace";
+  const OFFLINE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+  let onlineLicence = { status: "pending", key: "" };
+  let lastOnlineCheck = 0;
+  function deviceId() {
+    try {
+      const existing = localStorage.getItem(DEVICE_ID_KEY);
+      if (existing) return existing;
+      const id = crypto.randomUUID ? crypto.randomUUID()
+        : "dev-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+      localStorage.setItem(DEVICE_ID_KEY, id);
+      return id;
+    } catch { return "dev-session-" + Math.random().toString(36).slice(2); }
+  }
+  async function licenceFingerprint(key) {
+    try {
+      const buf = await crypto.subtle.digest("SHA-256",
+        new TextEncoder().encode(key));
+      return [...new Uint8Array(buf)].map(b =>
+        b.toString(16).padStart(2, "0")).join("").slice(0, 12);
+    } catch { return ""; }
+  }
+  async function checkLicenceOnline(stored, force) {
+    if (!stored || !stored.key) return onlineLicence;
+    if (!force && Date.now() - lastOnlineCheck < 5 * 60 * 1000 &&
+        onlineLicence.key === stored.key) return onlineLicence;
+    lastOnlineCheck = Date.now();
+    let result;
+    try {
+      const res = await fetch(LICENCE_ENDPOINT, { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ license_key: stored.key,
+          device_id: deviceId(), buyer: stored.buyer || null,
+          company: stored.company || null }) });
+      let data = {}; try { data = await res.json(); } catch { /* empty */ }
+      if (res.status === 403 || data.status === "blocked") {
+        try { localStorage.removeItem(GRACE_KEY); } catch { /* ok */ }
+        result = { status: "blocked", key: stored.key };
+      } else if (data.status === "activated" || data.status === "verified") {
+        try { localStorage.setItem(GRACE_KEY,
+          JSON.stringify({ key: stored.key, at: Date.now() })); } catch { /* ok */ }
+        result = { status: data.status, key: stored.key };
+      } else result = { status: "error", key: stored.key };
+    } catch {
+      let grace = null;
+      try { grace = JSON.parse(localStorage.getItem(GRACE_KEY) || "null"); }
+      catch { /* ok */ }
+      result = grace && grace.key === stored.key &&
+          Date.now() - grace.at < OFFLINE_GRACE_MS
+        ? { status: "OFFLINE_GRACE", key: stored.key }
+        : { status: "error", key: stored.key };
+    }
+    onlineLicence = result;
+    return result;
+  }
+
   let sessionLicence = null; // kept in memory if storage is full/blocked
   function storedLicence() {
     if (sessionLicence) return sessionLicence;
@@ -114,13 +179,18 @@
         return { ok: false, tampered: true,
           reason: "Tampered licence removed. Premium is locked and exports are blocked until a valid licence is activated. Your candidate data was not touched." };
       }
+      if (v.ok && onlineLicence.key === stored.key &&
+          !DocTrust.licenceOnlineDecision(onlineLicence.status).allow)
+        return { ok: false, blocked: true,
+          reason: DocTrust.licenceOnlineDecision(onlineLicence.status).label };
       return v;
     } catch { return { ok: false, reason: "Licence could not be verified in this browser." }; }
   }
   async function renderLicenceStatus() {
     const v = await verifiedLicence();
     $("licStatus").textContent = v.ok
-      ? `Premium active — ${v.plan} plan, ${v.seats} seat(s), licensed to ${v.payload.buyer} (${v.payload.company}). Verified offline.`
+      ? `Premium active — ${v.plan} plan, ${v.seats} seat(s), licensed to ${v.payload.buyer} (${v.payload.company}). ` +
+        DocTrust.licenceOnlineDecision(onlineLicence.status).label
       : v.reason + " Premium features are locked.";
     return v;
   }
@@ -128,8 +198,10 @@
   // label via core) so packets/audit/print carry the audit stamp.
   async function stampLicenceIntoIntake() {
     const v = await verifiedLicence();
+    const stored = storedLicence();
     if (intake) intake = { ...intake,
-      licence: v.ok ? { buyer: v.payload.buyer, company: v.payload.company } : null };
+      licence: v.ok ? { buyer: v.payload.buyer, company: v.payload.company,
+        fingerprint: stored ? await licenceFingerprint(stored.key) : "" } : null };
     return v;
   }
   // Price stays hidden during free use. It appears only when a premium
@@ -217,6 +289,7 @@
       if (!$("meta_checker").value && stored.buyer) $("meta_checker").value = stored.buyer;
       if (!$("meta_vendor").value && stored.company) $("meta_vendor").value = stored.company;
     }
+    if (stored) await checkLicenceOnline(stored, true);
     const v = await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
     // Already at the free limit on load: pricing shows immediately,
     // no click needed and no copy contradicting the counter.
@@ -225,6 +298,9 @@
   // bfcache restore / tab return / SW controller change: counter may have
   // reached the limit elsewhere — pricing and status must not go stale.
   async function refreshPricingOnReturn() {
+    const stored = storedLicence();
+    if (stored) { await checkLicenceOnline(stored, false);
+      await renderLicenceStatus(); }
     const v = await verifiedLicence();
     await renderFreeStatus();
     if (!DocTrust.licenceAllows(v, "unlimitedChecks") && freeState().reached) revealPrice("limit");
@@ -237,6 +313,14 @@
     const key = val("lic_key"), buyer = val("lic_buyer"), company = val("lic_company");
     const v = await DocTrust.verifyLicence(key, { buyer, company });
     if (!v.ok) { $("licStatus").textContent = v.reason; return; }
+    const online = await checkLicenceOnline({ key, buyer, company }, true);
+    if (!DocTrust.licenceOnlineDecision(online.status).allow) {
+      sessionLicence = null;
+      if (Heal) Heal.safeRemove(LICENCE_KEY);
+      $("licStatus").textContent =
+        DocTrust.licenceOnlineDecision(online.status).label;
+      await renderFreeStatus(); renderHistory(); return;
+    }
     sessionLicence = { key, buyer, company };
     const how = Heal ? Heal.safeSet(LICENCE_KEY, JSON.stringify(sessionLicence)) : "session";
     if (how !== "saved")
@@ -257,7 +341,7 @@
       }, 700);
     });
   $("licRemove").addEventListener("click", async () => {
-    sessionLicence = null;
+    sessionLicence = null; onlineLicence = { status: "pending", key: "" };
     if (Heal) Heal.safeRemove(LICENCE_KEY);
     $("lic_key").value = "";
     await renderLicenceStatus(); await renderFreeStatus(); renderHistory();
