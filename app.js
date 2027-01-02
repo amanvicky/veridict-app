@@ -93,7 +93,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.1.7) ----
+  // ---- Online licence activation / heartbeat (v4.1.8) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -126,6 +126,11 @@
   }
   async function checkLicenceOnline(stored, force) {
     if (!stored || !stored.key) return onlineLicence;
+    if (!DocTrust.licenceKeyFormatOk(stored.key)) {
+      onlineLicence = { status: "error", error: "invalid_key_format",
+        key: stored.key };
+      return onlineLicence;
+    }
     if (!force && Date.now() - lastOnlineCheck < 5 * 60 * 1000 &&
         onlineLicence.key === stored.key) return onlineLicence;
     lastOnlineCheck = Date.now();
@@ -137,9 +142,16 @@
           device_id: deviceId(), buyer: stored.buyer || null,
           company: stored.company || null }) });
       let data = {}; try { data = await res.json(); } catch { /* empty */ }
-      if (res.status === 403 || data.status === "blocked") {
+      if (res.status === 403 || data.status === "blocked" ||
+          data.status === "revoked" || data.status === "expired") {
+        // Blocked/revoked is final: clear grace so offline fallback
+        // can never resurrect this key.
         try { localStorage.removeItem(GRACE_KEY); } catch { /* ok */ }
-        result = { status: "blocked", key: stored.key };
+        result = { status: data.status === "revoked" ||
+            data.error === "license_revoked" ? "revoked"
+            : data.status === "expired" ||
+              data.error === "license_expired" ? "expired" : "blocked",
+          error: data.error || "", key: stored.key };
       } else if (data.status === "activated" || data.status === "verified") {
         try { localStorage.setItem(GRACE_KEY,
           JSON.stringify({ key: stored.key, at: Date.now() })); } catch { /* ok */ }
@@ -151,7 +163,8 @@
       catch { /* ok */ }
       result = grace && grace.key === stored.key &&
           Date.now() - grace.at < OFFLINE_GRACE_MS
-        ? { status: "OFFLINE_GRACE", key: stored.key }
+        ? { status: "OFFLINE_GRACE", key: stored.key,
+            graceDays: (grace.at + OFFLINE_GRACE_MS - Date.now()) / 86400000 }
         : { status: "error", key: stored.key };
     }
     onlineLicence = result;
@@ -180,9 +193,9 @@
           reason: "Tampered licence removed. Premium is locked and exports are blocked until a valid licence is activated. Your candidate data was not touched." };
       }
       if (v.ok && onlineLicence.key === stored.key &&
-          !DocTrust.licenceOnlineDecision(onlineLicence.status).allow)
+          !DocTrust.licenceOnlineDecision(onlineLicence.status, onlineLicence.error, onlineLicence).allow)
         return { ok: false, blocked: true,
-          reason: DocTrust.licenceOnlineDecision(onlineLicence.status).label };
+          reason: DocTrust.licenceOnlineDecision(onlineLicence.status, onlineLicence.error, onlineLicence).label };
       return v;
     } catch { return { ok: false, reason: "Licence could not be verified in this browser." }; }
   }
@@ -190,7 +203,7 @@
     const v = await verifiedLicence();
     $("licStatus").textContent = v.ok
       ? `Premium active — ${v.plan} plan, ${v.seats} seat(s), licensed to ${v.payload.buyer} (${v.payload.company}). ` +
-        DocTrust.licenceOnlineDecision(onlineLicence.status).label
+        DocTrust.licenceOnlineDecision(onlineLicence.status, onlineLicence.error, onlineLicence).label
       : v.reason + " Premium features are locked.";
     return v;
   }
@@ -314,11 +327,11 @@
     const v = await DocTrust.verifyLicence(key, { buyer, company });
     if (!v.ok) { $("licStatus").textContent = v.reason; return; }
     const online = await checkLicenceOnline({ key, buyer, company }, true);
-    if (!DocTrust.licenceOnlineDecision(online.status).allow) {
+    if (!DocTrust.licenceOnlineDecision(online.status, online.error).allow) {
       sessionLicence = null;
       if (Heal) Heal.safeRemove(LICENCE_KEY);
       $("licStatus").textContent =
-        DocTrust.licenceOnlineDecision(online.status).label;
+        DocTrust.licenceOnlineDecision(online.status, online.error).label;
       await renderFreeStatus(); renderHistory(); return;
     }
     sessionLicence = { key, buyer, company };

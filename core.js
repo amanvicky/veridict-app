@@ -18,7 +18,7 @@
 // reasons to ask for the original, not proof of a fake.
 (function (root) {
   "use strict";
-  const VERSION = "4.1.7";
+  const VERSION = "4.1.8";
   const RULES_REVIEWED = "2026-12-31";
 
   const norm = s => (s || "").toString().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -4471,19 +4471,80 @@
         (fp ? ` \u00b7 key ${fp}` : "")
       : "Free check \u2014 no license";
   }
+  // Client-side key-format/checksum-shape pre-validation: VRD1 keys are
+  // VRD1.<base64url JSON payload>.<base64url 64-byte ECDSA signature>.
+  // Reject malformed keys before any network call; the real signature
+  // check stays in verifyLicence.
+  function licenceKeyFormatOk(key) {
+    const parts = String(key || "").trim().split(".");
+    if (parts.length !== 3 || parts[0] !== "VRD1") return false;
+    if (!/^[A-Za-z0-9_-]+$/.test(parts[1]) || !/^[A-Za-z0-9_-]+$/.test(parts[2]))
+      return false;
+    try {
+      const payload = JSON.parse(new TextDecoder().decode(b64urlBytes(parts[1])));
+      if (!payload || payload.product !== "veridict" ||
+          !["single", "team"].includes(payload.plan) ||
+          !Array.isArray(payload.features) || !payload.licenceId) return false;
+      return b64urlBytes(parts[2]).length === 64;
+    } catch { return false; }
+  }
   // Online licence decision: a server "blocked" answer is final and
   // locks premium (never bypassed). Activated/verified, offline grace,
   // and a not-yet-reached server keep the signed licence usable; the UI
   // shows which state applies. Documents never leave the device.
-  function licenceOnlineDecision(status) {
+  function licenceOnlineDecision(status, error, extra) {
+    if (status === "revoked" || error === "license_revoked")
+      return { allow: false, state: "revoked",
+        label: "Licence revoked: this key has been revoked by the seller. Premium is locked. Email elugam.labs@gmail.com if you believe this is a mistake." };
+    if (status === "blocked" && error === "seat_limit")
+      return { allow: false, state: "blocked",
+        label: "Licence blocked: all seats for this key are in use on other devices. Premium is locked. Email elugam.labs@gmail.com to reset a device or add seats." };
     if (status === "blocked") return { allow: false, state: "blocked",
       label: "Licence blocked: this key is already activated on another device. Premium is locked. Email elugam.labs@gmail.com to reset your device." };
-    if (status === "OFFLINE_GRACE") return { allow: true, state: "OFFLINE_GRACE",
-      label: "Offline grace: licence server unreachable, premium stays active for up to 7 days from the last successful check." };
+    if (status === "expired" || error === "license_expired")
+      return { allow: false, state: "expired",
+        label: "Licence expired: this key has passed its expiry date. Premium is locked. Email elugam.labs@gmail.com to renew." };
+    if (status === "OFFLINE_GRACE") {
+      const days = extra && typeof extra.graceDays === "number"
+        ? Math.max(0, Math.ceil(extra.graceDays)) : null;
+      return { allow: true, state: "OFFLINE_GRACE",
+        label: "Offline grace: licence server unreachable, premium stays active" +
+          (days === null ? " for up to 7 days from the last successful check."
+            : ` for ${days} more day${days === 1 ? "" : "s"} (7 days from the last successful check).`) };
+    }
     if (status === "activated" || status === "verified") return { allow: true, state: status,
       label: "Licence verified online for this device." };
     return { allow: true, state: "pending",
       label: "Online licence check pending (server unreachable); signed licence active, will retry." };
+  }
+  // Pure seat-pool decision mirroring verify-license (tested offline).
+  function licenceSeatDecision(row, devices, deviceId) {
+    if (!row) return { status: "activated", seats_used: 1, seat_cap: 1 };
+    if (row.status === "revoked") return { status: "revoked", error: "license_revoked" };
+    if (row.status === "blocked") return { status: "blocked", error: "license_blocked" };
+    if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now())
+      return { status: "expired", error: "license_expired" };
+    const cap = [1, 5, 10, 20].includes(row.seat_cap) ? row.seat_cap : 1;
+    const pool = [...(devices || [])];
+    if (row.device_id && !pool.includes(row.device_id)) pool.push(row.device_id);
+    if (pool.includes(deviceId))
+      return { status: "verified", seats_used: pool.length, seat_cap: cap };
+    if (pool.length >= cap)
+      return { status: "blocked", error: "seat_limit", seats_used: pool.length, seat_cap: cap };
+    return { status: "activated", seats_used: pool.length + 1, seat_cap: cap };
+  }
+  // Pure admin-action decision mirroring reset-license.
+  function licenceAdminDecision(row, action, seatCap) {
+    if (!row) return { status: "error", error: "license_not_found" };
+    if (action === "revoke") return { status: "revoked" };
+    if (action === "unrevoke") return { status: "active" };
+    if (action === "set_seats")
+      return [1, 5, 10, 20].includes(seatCap)
+        ? { status: row.status, seat_cap: seatCap }
+        : { status: "error", error: "invalid_seat_cap" };
+    if ((row.reset_count || 0) >= 10)
+      return { status: "blocked", error: "reset_limit", reset_count: row.reset_count };
+    return { status: "reset", reset_count: (row.reset_count || 0) + 1 };
   }
   function clientPacket(docs, result, intake, dateStr) {
     intake = intake || {};
@@ -5421,7 +5482,7 @@
   }
 
   // ---- v4.1: 3-doc baseline, pull tray, sign-off, canonical hashing ----
-  const CACHE_VERSION = "veridict-v63-4.1.7";
+  const CACHE_VERSION = "veridict-v64-4.1.8";
   const SIGNOFF_REASONS = [
     ["gov-checked-manually", "Government record checked manually on the official portal"],
     ["client-accepted-review", "Client accepted the REVIEW items in writing"],
@@ -5812,7 +5873,7 @@
     expiryWatchlist, watchlistCsv, watchlistIcs, DEFAULT_SETTINGS, normalizeSettings, termsSecuritySheet, packetPdf, VERSION, RULES_REVIEWED, DOC_LABELS, authBasis, workAuthorization, i9Guidance, documentChain, govBinding, OFFICIAL,
     EAD_CATEGORIES, employerMatch, isConditionalCategory, missingAlternatives,
 
-CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge, licenceStampOf, licenceOnlineDecision };
+CONNECTING, CONNECTING_LABELS, connectingFindings, documentChainGraph, gcExtensionEvidence, validateFileSignature, govCompare, govFlow, govAutofillPacket, completeVerification, documentGenuineness, relatedFetchChain, verificationOrder, detailTabs, repeatedDetails, parseGovPaste, batchCsv, batchCounts, accuracyChecks, templateScore, parseVisaMRZ, verifyLicence, licenceAllows, FREE_CHECK_LIMIT, sealFreeRecord, freeLimitState, historyEntry, normalizeHistory, historyAlerts, historyCsv, historyJson, alertsCsv, alertsIcs, batchJson, pdfImageXObjects, pdfMediaBox, pdfVectorWorth, pdfPathOps, ocrEnough, freeCheckCountable, anchorScore, pdfTextNeedsOcr, rotationPlan, intakeDiagnostic, nameOrderSwap, govSourceTags, regionForFinding, evidenceChain, sandboxPacks, CACHE_VERSION, SIGNOFF_REASONS, canonicalDate, canonicalValue, canonicalHashInput, packetHash, signOffOf, validateSignOff, fileStatus, secondaryDocs, threeDocBaseline, pullTray, detectMaskedFields, binaryVerdict, orientationPick, stitchOcrText, lowDpiRetry, govPortalStates, UPI_VPA, upiFallback, COMPANION_TTL_MS, COMPANION_PORTALS, companionOriginOk, companionPayload, companionSessionValid, companionResultCheck, parsePortalResult, companionMerge, licenceStampOf, licenceOnlineDecision, licenceSeatDecision, licenceAdminDecision, licenceKeyFormatOk };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DocTrust = api;
 })(typeof window !== "undefined" ? window : globalThis);
