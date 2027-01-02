@@ -93,7 +93,7 @@
   // buyer/company binding from storage, so editing localStorage to
   // {"premium":true} or swapping plan/seats in the payload unlocks nothing.
   const LICENCE_KEY = "veridict.licence.v1";
-  // ---- Online licence activation / heartbeat (v4.1.9) ----
+  // ---- Online licence activation / heartbeat (v4.1.10) ----
   // Disclosure: documents and OCR stay 100% local. Only licence
   // activation/heartbeat sends the licence key (stored server-side
   // only as a SHA-256 hash), a random device id, and the licensed
@@ -2299,6 +2299,7 @@
         (lastResult.binary ? " \u00b7 " + lastResult.binary.badge : "");
       try { $("execGate3").textContent = DocTrust.govPortalStates(lastDocs)
         .map(g => g.label.split(" ")[0] + ": " + g.state).join(" \u00b7 "); } catch {}
+      const ov=Object.values((intakeNow&&intakeNow.manualOverrides)||{}); const eo=$("execOverride"); if(eo) eo.textContent=ov.length?ov.map(o=>o.reason).join("; "):"none";
       $("execPrintBtn").disabled = false; $("jsonReceiptBtn").disabled = false;
     }
   }
@@ -2324,7 +2325,7 @@
         `<button type="button" class="ghost diag-paste-toggle" data-name="${esc(x.filename)}">Paste raw text instead</button></div>` +
         `<div class="row noprint" style="margin-top:8px"><input class="diag-override-reason" placeholder="Manual override reason (required, recorded in audit)" aria-label="Manual override reason for ${esc(x.filename)}" style="flex:1;min-width:220px">` +
         `<button type="button" class="ghost diag-override" data-name="${esc(x.filename)}">Manual Override</button></div>` +
-        `<p class="small">UNREADABLE \u2260 PASSED: an override records your reason for audit only — it never converts this file or the verdict to LEGIT/READY.</p>` +
+        `<p class="small">HOLD: 0 fields extracted — rotate or enter manual reason before stamp. An override records your reason for audit only — it never converts this file or the verdict to LEGIT/READY.</p>` +
         `<div class="diag-paste" hidden><textarea rows="5" placeholder="Paste the document text here — it feeds the exact same extraction and rule engine"></textarea>` +
         `<button type="button" class="primary diag-paste-go" data-name="${esc(x.filename)}">Use this text</button></div></div>`;
     }).join("");

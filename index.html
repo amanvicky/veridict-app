@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; frame-src blob:; base-uri 'none'; form-action 'none'">
-<meta name="veridict-version" content="4.1.9">
+<meta name="veridict-version" content="4.1.10">
 <meta name="copyright" content="Copyright (c) 2026 Aman Elugam. All rights reserved.">
 <meta name="author" content="Aman Elugam">
 <title>Veridict — H-1B, I-94 & candidate document check for US staffing</title>
 <meta name="description" content="Free local check before you rely on them: compare passport, visa, I-94, I-797, EAD, Green Card or US citizen documents and get ready, review or hold. Nothing uploads.">
-<link rel="icon" href="logo.svg?v=4.1.9" type="image/svg+xml">
-<link rel="manifest" href="manifest.webmanifest?v=4.1.9">
+<link rel="icon" href="logo.svg?v=4.1.10" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest?v=4.1.10">
 <meta name="theme-color" content="#0b2440">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Veridict">
@@ -141,7 +141,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .scandoc .mrz{position:absolute;left:24px;right:24px;bottom:22px;display:grid;gap:6px}
 .scandoc .mrz i{display:block;height:7px;border-radius:99px;background:rgba(10,35,66,.45)}
 .scandoc .seal{position:absolute;right:24px;bottom:48px;width:38px;height:38px;border-radius:50%;border:3px double rgba(199,154,43,.75)}
-.scandoc .beam{position:absolute;left:0;right:0;top:-18px;height:18px;z-index:2;background:rgba(11,122,110,.55);border-top:2px solid #19d3b4;border-bottom:2px solid #19d3b4;box-shadow:0 0 22px 8px rgba(11,122,110,.45)}
+.scandoc .beam{position:absolute;left:0;right:0;top:-18px;height:18px;z-index:2;background:rgba(11,122,110,.55);border-top:2px solid #19d3b4;border-bottom:2px solid #19d3b4;box-shadow:none}
 .scanpanel.running .beam{animation:scanbeam 1.7s ease-in-out infinite alternate}
 @keyframes scanbeam{from{top:-18px}to{top:150px}}
 .scan-stamp{position:absolute;z-index:4;right:18px;top:52px;padding:7px 12px;border:3px solid currentColor;border-radius:8px;font-weight:900;letter-spacing:.06em;transform:rotate(-8deg);background:rgba(255,255,255,.82)}
@@ -381,6 +381,20 @@ table{min-width:0}
 .state-strip{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .state-chip{border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:13px}
 .state-chip.ok{border-color:#1a7f37}.state-chip.review{border-color:#b54708}.state-chip.hold{border-color:#b42318}
+
+.telemetry,.boundary,.exec-card dd,.proofbar{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+.boundary{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0;font-size:13px;margin:14px 0 6px}
+.hero h1{font-size:28px;letter-spacing:0}
+.update-banner{border:1px solid var(--line);border-radius:0}
+.exec-card{border:1px solid var(--line);border-radius:0;padding:0;background:transparent}
+.exec-card>b{display:block;padding:10px 14px;border-bottom:1px solid var(--line);font-family:ui-monospace,Menlo,monospace;font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+.exec-card dl{display:block;margin:0}
+.exec-card dl>div{display:grid;grid-template-columns:220px 1fr;gap:12px;padding:7px 14px;border-bottom:1px solid var(--line)}
+.exec-card dt{text-transform:none;letter-spacing:0}
+.exec-card .row{padding:10px 14px}
+.state-chip{border-radius:0}
+#step1 .dropzone{border-radius:0}
+@media print{.exec-card{border:1px solid #000}.exec-card dl>div{border-bottom:1px solid #999}}
 </style>
 </head>
 <body>
@@ -388,7 +402,7 @@ table{min-width:0}
 
 <header class="topbar">
   <div class="topbar-in">
-    <img src="logo.svg?v=4.1.9" alt="" width="52" height="52">
+    <img src="logo.svg?v=4.1.10" alt="" width="52" height="52">
     <div>
       <div class="brand">Veri<span>dict</span></div>
       <div class="tagline">Document verification · US staffing</div>
@@ -403,27 +417,13 @@ table{min-width:0}
 <main class="wrap" id="main">
 
 <section class="hero simple-hero">
-  <p class="eyebrow">Veridict it before the client sees it</p>
-  <h1>Zero-Upload Verification. Defensible in One Click.</h1>
-  <p class="sub"><b>OCR and consistency checks stay inside your browser tab; only license heartbeats ping Supabase.</b></p>
-  <p class="sub">Staffing teams lose submissions to unreadable packs, silent mismatches and evidence nobody can defend later. Veridict reads the pack locally, cross-checks every trace and fails closed when proof is missing — nothing candidate-side ever uploads. One click then produces the audit packet your manager, client or compliance reviewer can actually inspect.</p>
-  <p class="sub">Tick one attestation, drop the files — then the process starts itself: reading, forensics, cross-checks and government evidence, live on this device. Nothing uploads. Then one answer — ready, review, or NOT PROVEN YET with reasons — and one Submission Readiness Packet for the internal gatekeeper file (candidate consent via call/email before internal submission to manager). First 5 candidate checks are free in full — no account, no card.</p>
-  <ol class="steps four"><li><b>1 · Drop files</b>Whatever the candidate sent</li><li><b>2 · Live process</b>Watch each stage run</li><li><b>3 · Real or fake</b>One direct answer</li><li><b>4 · Report</b>Download for the client</li></ol>
-</section>
+    <h1>Veridict</h1>
+  <p class="telemetry">v4.1.10 · v66 · 0 B out</p>
+      </section>
 
-<div class="update-banner" id="updateBanner" hidden><b>Update ready (cache v65)</b><span>A newer Veridict shell is waiting.</span><button type="button" class="primary" id="updateReload">Reload</button></div>
-<div class="proofbar" aria-label="Live proof">
-  <span><b>0 B Uploaded</b> candidate documents</span>
-  <span><b>Cache v65 (v61 Frozen)</b></span>
-  <span><b>Fail-Closed Gates</b> unproven never passes</span>
-  <span>Licence ping only: <b>gxmlrcowdrmdjloyovlv.supabase.co</b></span>
-</div>
-<p class="scope-note">Triage only: Veridict checks consistency and evidence completeness. It is not legal adjudication, not Form I-9/E-Verify, and not MRZ or forgery forensics — a human still owns the submission decision.</p>
-<div class="proof">
-  <div><b>4 traces</b><span>file, pixels, barcode and government record compared</span></div>
-  <div><b>0 uploads</b><span>documents never leave this device</span></div>
-  <div><b>221 tests</b><span>regression suite run before every release — false-ready and false-hold cases included</span></div>
-</div>
+<div class="update-banner" id="updateBanner" hidden><b>Update ready (v66)</b><span>A newer Veridict shell is waiting.</span><button type="button" class="primary" id="updateReload">Reload</button></div>
+<p class="boundary">Local-only triage · 0 bytes uploaded · license pings only (gxmlrcowdrmdjloyovlv.supabase.co)</p>
+<p class="scope-note">Triage only — not legal adjudication or MRZ/forgery forensics</p>
 
 
 
@@ -444,7 +444,7 @@ table{min-width:0}
     <input type="file" id="files" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.txt,.md" hidden>
   </div>
   <div class="sandbox" aria-label="Try a tampered pack">
-    <button type="button" class="primary" id="trySampleBtn">Try Sample Pack</button> <b>or try a tampered pack</b> <span class="small">Synthetic sample packs — fictional person, zero real data, never use a free check. Watch the forensic stage below.</span>
+    <button type="button" class="primary" id="trySampleBtn">Load Sample Pack</button> <span class="small">Synthetic sample packs — fictional person, zero real data, never use a free check. Watch the forensic stage below.</span>
     <div class="row noprint" style="margin-top:8px">
       <button type="button" class="ghost sandbox-btn" data-pack="clean">Clean H-1B Pack → READY</button>
       <button type="button" class="ghost sandbox-btn" data-pack="altered">Altered I-94 Admit-Until → HOLD</button>
@@ -452,9 +452,10 @@ table{min-width:0}
     </div>
   </div>
   <div class="state-strip" id="intakeStates" aria-label="Intake states"><span class="state-chip">Verified / Matched: awaiting pack</span><span class="state-chip review">UNREADABLE \u2260 PASSED</span></div>
-  <p class="small" id="seatGraceStrip">Seats: one licence binds its seat pool (1/5/10/20); offline grace 7 days, never past blocked/revoked/expired. Device resets are capped (reset_count, max 10) via reset-license — contact the seller to reset or add seats.</p>
+  <p class="small telemetry" id="seatGraceStrip">7-day offline grace · blocked/revoked/expired never bypass · reset-license subject to reset_count cap</p>
   <p class="small" id="status" role="status" aria-live="polite">No files yet.</p>
   <p class="small" id="ocrWarn" role="alert"></p>
+  <p class="small">First 5 candidate checks are free in full; after that, verification itself locks until premium.</p>
   <p class="small" id="freeStatus" aria-live="polite"></p>
   <div class="scanpanel" id="scanPanel" hidden>
     <div class="scan-head"><b>2 · Verifying live — watch each stage</b><span class="scan-live"><i aria-hidden="true"></i><span id="scanLive">Live</span></span><span class="scan-count" id="scanCount">0 of 8 stages</span><span class="scan-pct" id="scanPct">0%</span></div>
@@ -625,16 +626,17 @@ table{min-width:0}
     <p class="small" id="signoffMsg" aria-live="polite"></p>
   </details>
   <div class="exec-card" id="execCard" aria-label="Executive packet summary">
-    <b>Executive packet card</b>
+    <b>Audit slip</b>
     <dl>
-      <div><dt>Licensed buyer</dt><dd id="execBuyer">Free check</dd></div>
-      <div><dt>Company</dt><dd id="execCompany">—</dd></div>
-      <div><dt>Key fingerprint</dt><dd id="execFingerprint">—</dd></div>
-      <div><dt>Build</dt><dd id="execBuild">v4.1.9 · cache v65</dd></div>
-      <div><dt>Generated (UTC)</dt><dd id="execTime">—</dd></div>
-      <div><dt>Gate 1 · Documents</dt><dd id="execGate1">Pending pack</dd></div>
-      <div><dt>Gate 2 · Consistency</dt><dd id="execGate2">Pending pack</dd></div>
-      <div><dt>Gate 3 · CBP I-94 / USCIS / CEAC</dt><dd id="execGate3">GOV CHECK PENDING</dd></div>
+      <div><dt>buyer</dt><dd id="execBuyer">Free check</dd></div>
+      <div><dt>company</dt><dd id="execCompany">—</dd></div>
+      <div><dt>fingerprint</dt><dd id="execFingerprint">—</dd></div>
+      <div><dt>version</dt><dd id="execBuild">v4.1.10 · v66</dd></div>
+      <div><dt>generated (UTC)</dt><dd id="execTime">—</dd></div>
+      <div><dt>manual override</dt><dd id="execOverride">none</dd></div>
+      <div><dt>Gate 1</dt><dd id="execGate1">Pending pack</dd></div>
+      <div><dt>Gate 2</dt><dd id="execGate2">Pending pack</dd></div>
+      <div><dt>Gate 3: CBP I-94 / USCIS / CEAC</dt><dd id="execGate3">GOV CHECK PENDING</dd></div>
     </dl>
     <div class="row noprint"><button type="button" class="ghost" id="execPrintBtn" disabled>Print / PDF</button><button type="button" class="ghost" id="jsonReceiptBtn" disabled>JSON Receipt (PII-safe)</button></div>
     <p class="small">Receipt carries verdict, gates, licence stamp and hashes only — no candidate names or document numbers.</p>
@@ -874,7 +876,7 @@ table{min-width:0}
     <div class="feat"><span class="tag">Verify · sources</span><h3>Official routes only</h3><p>Fresh evidence comes from official sites — <a href="https://i94.cbp.dhs.gov/" target="_blank" rel="noopener">CBP I-94</a>, <a href="https://egov.uscis.gov/" target="_blank" rel="noopener">USCIS case status</a>, <a href="https://ceac.state.gov/ceacstattracker/status.aspx" target="_blank" rel="noopener">CEAC</a>. No scraping, no captcha solving, no logging in as the candidate. <a href="https://www.e-verify.gov/" target="_blank" rel="noopener">E-Verify</a> stays after hire, through the employer.</p></div>
   </div>
   <div class="fit">
-    <div class="yes"><h3>Release record</h3><p>Version <b>v4.1.9</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
+    <div class="yes"><h3>Release record</h3><p>Version <b>v4.1.10</b> · rules reviewed <b>2026-12-31</b> · 221 tests, including false-ready and false-hold cases, run before release. Sample packets are generated from fictional sample cases and labelled illustrative. A sequential 30-role governance review (CEO to Chief of Staff) is recorded with its honest blockers — OCR limits, no enterprise controls, counsel review for company-wide use.</p></div>
     <div class="no"><h3>Owner, rights, support</h3><p>Veridict is proprietary software, © 2026 Aman Elugam, all rights reserved; free to use on the official site, no copy, host, or resale rights. Found a wrong verdict? Email <a href="mailto:elugam.labs@gmail.com">elugam.labs@gmail.com</a> with the version, browser, document types and expected vs actual verdict — never attach candidate documents or identifiers. No SLA is promised.</p></div>
   </div>
 </section>
@@ -987,11 +989,11 @@ table{min-width:0}
   <button class="ghost noprint" id="termsBtn">Download terms sheet</button>
 </details>
 
-<footer>Free to use · Local · © 2026 Aman Elugam. All rights reserved · v4.1.9 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
+<footer>Free to use · Local · © 2026 Aman Elugam. All rights reserved · v4.1.10 · Rules reviewed 2026-12-31 · <a href="#trust">Trust notes</a> · Found a wrong verdict? <a href="mailto:elugam.labs@gmail.com">Report it — never attach candidate documents</a></footer>
 
 </main>
-<script src="core.js?v=4.1.9"></script>
-<script src="heal.js?v=4.1.9"></script>
-<script src="app.js?v=4.1.9"></script>
+<script src="core.js?v=4.1.10"></script>
+<script src="heal.js?v=4.1.10"></script>
+<script src="app.js?v=4.1.10"></script>
 </body>
 </html>
